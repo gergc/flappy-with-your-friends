@@ -12,6 +12,7 @@ namespace FlappyServer;
 public class GameHub
 {
     private readonly Action<string> _log;
+    private readonly Leaderboard _leaderboard;
     private readonly object _lock = new();
     private readonly List<Client> _clients = new();
     private bool _roundActive;
@@ -23,6 +24,12 @@ public class GameHub
         public int Score;
         public bool Finished;
         public bool Ready;
+        /// <summary>
+        /// True while the client took part in the current round. Players who
+        /// join mid-round don't block round-end: the results screen used to
+        /// hang forever when a late joiner never finished.
+        /// </summary>
+        public bool InRound;
         private readonly SemaphoreSlim _send = new(1, 1);
 
         public async Task SendAsync(string json)
@@ -38,7 +45,11 @@ public class GameHub
         }
     }
 
-    public GameHub(Action<string> log) { _log = log; }
+    public GameHub(Action<string> log, Leaderboard leaderboard)
+    {
+        _log = log;
+        _leaderboard = leaderboard;
+    }
 
     public int PlayerCount() { lock (_lock) return _clients.Count; }
 
@@ -95,6 +106,7 @@ public class GameHub
                         break;
                     case Protocol.ScoreMsg s:
                         lock (_lock) { client.Score = s.Score; client.Finished = s.Finished; }
+                        _leaderboard.Submit(client.Name, s.Score);
                         _ = CheckRoundEndAsync();
                         break;
                     case Protocol.FlapMsg:
@@ -141,7 +153,9 @@ public class GameHub
         {
             if (_roundActive || _clients.Count == 0 || !_clients.All(c => c.Ready)) return;
             _roundActive = true;
-            foreach (var c in _clients) { c.Score = 0; c.Finished = false; c.Ready = false; }
+            // Only players present at round start can block round-end; anyone
+            // who joins mid-round spectates until the next one.
+            foreach (var c in _clients) { c.Score = 0; c.Finished = false; c.Ready = false; c.InRound = true; }
         }
         var seed = Random.Shared.NextInt64();
         _log($"Round starting (seed {seed}).");
@@ -155,7 +169,8 @@ public class GameHub
         lock (_lock)
         {
             if (_roundActive && _clients.Count == 0) _roundActive = false;
-            allDone = _roundActive && _clients.Count > 0 && _clients.All(c => c.Finished);
+            var players = _clients.Where(c => c.InRound).ToList();
+            allDone = _roundActive && players.Count > 0 && players.All(c => c.Finished);
         }
         if (!allDone) return;
 
@@ -163,11 +178,12 @@ public class GameHub
         await Task.Delay(750);
         lock (_lock)
         {
-            if (!_roundActive || !_clients.All(c => c.Finished)) return;
+            var players = _clients.Where(c => c.InRound).ToList();
+            if (!_roundActive || players.Count == 0 || !players.All(c => c.Finished)) return;
             _roundActive = false;
         }
 
-        var standings = Snapshot().OrderByDescending(c => c.Score).Select(c => new Protocol.PlayerInfo
+        var standings = Snapshot().Where(c => c.InRound).OrderByDescending(c => c.Score).Select(c => new Protocol.PlayerInfo
         {
             PlayerId = 0,
             Name = c.Name,

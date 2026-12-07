@@ -105,7 +105,8 @@ void Check(bool ok, string name)
 // ============ 3. live WebSocket lobby (two clients) ============
 
 {
-    var app = Bootstrap.Create(url: "http://127.0.0.1:0");
+    var lbPath = Path.Combine(Path.GetTempPath(), $"flappy-lb-test-{Guid.NewGuid():N}.json");
+    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(lbPath));
     await app.StartAsync();
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
@@ -125,6 +126,13 @@ void Check(bool ok, string name)
     var rb = await b.RecvType("roundStart");
     Check(ra.GetProperty("seed").GetInt64() == rb.GetProperty("seed").GetInt64(), "both clients get the same round seed");
 
+    // A late joiner mid-round must NOT block the round from ending — this
+    // used to hang everyone on the "round over" screen forever.
+    var c = new WsClient();
+    await c.Connect(wsUrl);
+    await c.Send(new Protocol.JoinMsg { Name = "Late" });
+    await c.RecvType("joined");
+
     await a.Send(new Protocol.GhostMsg { Y = 100, Dead = false, Score = 0, X = 90 });
     var g = await b.RecvType("ghost");
     Check(g.GetProperty("name").GetString() == "Ann", "ghost relay carries the sender's name");
@@ -140,10 +148,50 @@ void Check(bool ok, string name)
     Check(standings.Count == 2
         && standings[0].GetProperty("name").GetString() == "Ann"
         && standings[1].GetProperty("name").GetString() == "Bob",
-        "round result ranks Ann over Bob");
+        "round ends despite a mid-round joiner, and ranks Ann over Bob");
 
-    a.Dispose(); b.Dispose();
+    // MP scores land on the all-time leaderboard, queryable over HTTP.
+    using (var http = new HttpClient { BaseAddress = new Uri(url) })
+    {
+        var post = await http.PostAsync("/api/score",
+            new StringContent("""{"name":"Zed","score":42}""", Encoding.UTF8, "application/json"));
+        Check(post.IsSuccessStatusCode, "POST /api/score accepted");
+
+        var lb = await http.GetStringAsync("/api/leaderboard");
+        using var lbDoc = JsonDocument.Parse(lb);
+        var entries = lbDoc.RootElement.GetProperty("entries").EnumerateArray().ToList();
+        Check(entries.Any(e => e.GetProperty("name").GetString() == "Ann" && e.GetProperty("score").GetInt32() == 5)
+            && entries.Any(e => e.GetProperty("name").GetString() == "Zed" && e.GetProperty("score").GetInt32() == 42)
+            && entries[0].GetProperty("score").GetInt32() >= entries[^1].GetProperty("score").GetInt32(),
+            "leaderboard endpoint returns MP + SP scores, best first");
+
+        var bad = await http.PostAsync("/api/score",
+            new StringContent("""{"name":"","score":5}""", Encoding.UTF8, "application/json"));
+        Check(!bad.IsSuccessStatusCode, "leaderboard rejects a blank name");
+    }
+
+    a.Dispose(); b.Dispose(); c.Dispose();
     await app.StopAsync();
+    File.Delete(lbPath);
+}
+
+// ============ 4. leaderboard: best-per-player + persistence ============
+
+{
+    var path = Path.Combine(Path.GetTempPath(), $"flappy-lb-unit-{Guid.NewGuid():N}.json");
+    var lb = new Leaderboard(path);
+    lb.Submit("Ann", 3);
+    lb.Submit("ann", 7);          // case-insensitive: same player, better score wins
+    lb.Submit("Bob", 10);
+    lb.Submit("Bob", 4);
+    var top = lb.Top(10);
+    Check(top.Count == 2 && top[0].Name == "Bob" && top[0].Score == 10
+        && top[1].Name == "ann" && top[1].Score == 7,
+        "leaderboard keeps the best score per player");
+
+    var reloaded = new Leaderboard(path);
+    Check(reloaded.Top(10).Count == 2, "leaderboard persists across restarts");
+    File.Delete(path);
 }
 
 Console.WriteLine(failures == 0 ? "ALL TESTS PASSED" : $"{failures} TEST(S) FAILED");

@@ -10,7 +10,7 @@ namespace FlappyServer;
 /// </summary>
 public static class Bootstrap
 {
-    public static WebApplication Create(Action<string>? log = null, string? url = null)
+    public static WebApplication Create(Action<string>? log = null, string? url = null, Leaderboard? leaderboard = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -18,7 +18,8 @@ public static class Bootstrap
         builder.WebHost.UseUrls(url ?? $"http://0.0.0.0:{port}");
 
         var app = builder.Build();
-        var hub = new GameHub(log ?? (msg => Console.WriteLine($"[flappy] {msg}")));
+        leaderboard ??= new Leaderboard();
+        var hub = new GameHub(log ?? (msg => Console.WriteLine($"[flappy] {msg}")), leaderboard);
 
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
         app.UseDefaultFiles();
@@ -35,7 +36,27 @@ public static class Bootstrap
             await hub.HandleAsync(ws);
         });
 
+        // ---- leaderboard API (shared by MP rounds and single-player scores) ----
+        app.MapGet("/api/leaderboard", () =>
+            Results.Json(new { entries = leaderboard.Top(10) }));
+
+        app.MapPost("/api/score", (Func<HttpContext, Task<IResult>>)(ctx => PostScoreAsync(ctx, leaderboard)));
+
         app.MapGet("/health", () => Results.Json(new { ok = true, players = hub.PlayerCount() }));
         return app;
     }
+
+    private static async Task<IResult> PostScoreAsync(HttpContext ctx, Leaderboard leaderboard)
+    {
+        ScorePost? post;
+        try { post = await ctx.Request.ReadFromJsonAsync<ScorePost>(); }
+        catch { return Results.BadRequest(); }
+        if (post is null || string.IsNullOrWhiteSpace(post.Name) ||
+            post.Score < 0 || post.Score > Leaderboard.MaxScore)
+            return Results.BadRequest();
+        leaderboard.Submit(post.Name, post.Score);
+        return Results.Ok();
+    }
+
+    private sealed record ScorePost(string? Name, int Score);
 }
