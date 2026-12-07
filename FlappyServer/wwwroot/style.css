@@ -100,13 +100,35 @@ body { background: #123; }
   background: rgba(6, 26, 34, .88);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
 }
+/* Grid (not per-label flex) so the Music and Flap-sound bars share one
+   column layout and line up exactly, regardless of label length. */
 .settings-box {
-  display: flex; flex-direction: column; gap: 22px;
+  display: grid;
+  grid-template-columns: max-content minmax(140px, 320px) max-content;
+  align-items: center;
+  gap: 22px 14px;
   margin-top: 5vmin; color: #dfeff2; font-size: 18px; font-weight: 600;
 }
-.settings-box label { display: flex; align-items: center; gap: 14px; }
-.settings-box input[type="range"] { width: min(60vw, 280px); accent-color: #ff9d2e; cursor: pointer; }
+.settings-box label { text-align: right; white-space: nowrap; }
+.settings-box input[type="range"] { width: 100%; accent-color: #ff9d2e; cursor: pointer; }
 .settings-box span { min-width: 34px; text-align: right; color: #ffd27d; }
+
+/* ---------- leaderboard ---------- */
+#leaderboard { background: linear-gradient(#8ed6df, #c9eef2 70%, #dfe8c8 100%); }
+#lb-list {
+  margin-top: 3vmin; color: #3a2a10; font-size: 20px; font-weight: 600;
+  line-height: 1.9; text-align: left; min-width: min(70vw, 320px);
+  list-style: none;
+}
+#lb-list li {
+  background: rgba(255, 251, 232, .75); border: 2px solid #a85a10;
+  border-radius: 10px; padding: 6px 14px; margin-bottom: 8px;
+}
+#lb-list li.me { border-color: #ff9d2e; background: #fff3d6; }
+
+/* ---------- results: make it clear the screen is tappable ---------- */
+#results { cursor: pointer; }
+#results-hint { margin-top: 4vmin; color: #ffd27d; font-size: 16px; font-weight: 600; text-align: center; padding: 0 16px; }
 
 /* ---------- narrow screens: roster becomes a bottom strip ---------- */
 @media (max-width: 719px) {

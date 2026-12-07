@@ -18,21 +18,51 @@ let sentScore = false;
 let ghosts = new Map();       // name -> {Name,Y,Dead,Score,X}
 let lastGhostAt = 0;
 let fps = 0, frames = 0, fpsAt = performance.now();
+let camPan = 0;               // spectate camera pan in world px (MP, after death)
+let spScoreSent = false;
+
+// ---------- username cookie ----------
+// Remembers the player's name between visits so they don't have to retype it.
+const NAME_COOKIE = 'fwyf-name';
+function getCookie(name) {
+  const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+  return m ? decodeURIComponent(m[1]) : '';
+}
+function setCookie(name, value) {
+  document.cookie = `${name}=${encodeURIComponent(value)};path=/;max-age=31536000;SameSite=Lax`;
+}
+function rememberedName() { return getCookie(NAME_COOKIE).slice(0, 16); }
 
 // ---------- canvas ----------
 const cv = $('cv');
 const ctx = cv.getContext('2d');
-cv.width = 720; cv.height = 1200;   // 2x supersampled 360x600 world
+cv.width = 720; cv.height = 1200;   // backing store, resized by fit() for DPI
 
+// Size the canvas to the viewport AND the device pixel ratio, so the game
+// stays crisp under OS display scaling, browser zoom, and high-DPI screens.
 function fit() {
   const narrow = window.innerWidth < 720;
   const sideW = narrow ? 0 : 280;          // desktop: roster beside the field
   const sideH = narrow ? 138 : 0;          // mobile: roster strip below it
   const scale = Math.min((window.innerWidth - sideW) / 360, (window.innerHeight - sideH) / 600);
-  cv.style.width = Math.floor(360 * scale) + 'px';
-  cv.style.height = Math.floor(600 * scale) + 'px';
+  const cssW = Math.max(1, Math.floor(360 * scale));
+  const cssH = Math.max(1, Math.floor(600 * scale));
+  cv.style.width = cssW + 'px';
+  cv.style.height = cssH + 'px';
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const bw = Math.max(1, Math.round(cssW * dpr));
+  const bh = Math.max(1, Math.round(cssH * dpr));
+  if (cv.width !== bw || cv.height !== bh) { cv.width = bw; cv.height = bh; }
 }
 window.addEventListener('resize', fit);
+// Re-fit when the user changes display scaling / zoom (dpr changes fire this).
+if (window.matchMedia) {
+  let lastDpr = window.devicePixelRatio;
+  const dprWatch = window.matchMedia(`(resolution: ${lastDpr}dppx)`);
+  const onDpr = () => { fit(); lastDpr = window.devicePixelRatio; };
+  if (dprWatch.addEventListener) dprWatch.addEventListener('change', onDpr);
+  else if (dprWatch.addListener) dprWatch.addListener(onDpr);
+}
 
 // ---------- screens ----------
 function show(name) {
@@ -40,12 +70,42 @@ function show(name) {
   $('menu').hidden = name !== 'menu';
   $('game').hidden = name !== 'game';
   $('join').hidden = name !== 'join';
+  $('leaderboard').hidden = name !== 'leaderboard';
   if (name === 'menu') { $('results').hidden = true; $('sidebar').hidden = true; }
+}
+
+// ---------- leaderboard ----------
+async function showLeaderboard() {
+  show('leaderboard');
+  const ol = $('lb-list');
+  ol.textContent = '';
+  try {
+    const res = await fetch('/api/leaderboard');
+    const data = await res.json();
+    const entries = data.entries || [];
+    if (!entries.length) {
+      const li = document.createElement('li');
+      li.textContent = 'No scores yet — go fly!';
+      ol.append(li);
+      return;
+    }
+    entries.forEach((e, i) => {
+      const li = document.createElement('li');
+      if (e.name === myName || e.name === rememberedName()) li.className = 'me';
+      li.textContent = `${i + 1}. ${e.name} — ${e.score}`;
+      ol.append(li);
+    });
+  } catch {
+    const li = document.createElement('li');
+    li.textContent = 'Could not load the leaderboard.';
+    ol.append(li);
+  }
 }
 
 function startSP() {
   mp = false;
   roundStarted = false;
+  spScoreSent = false;
   ghosts.clear();
   sim = new Sim(Sim.randomSeed());
   $('sidebar').hidden = true;
@@ -101,6 +161,7 @@ function handleMessage(m) {
       myReady = false;
       sentScore = false;
       ghosts.clear();
+      camPan = 0;
       $('results').hidden = true;
       audio.resume();
       break;
@@ -146,7 +207,30 @@ function renderResults(standings) {
     li.textContent = `${s.name} — ${s.score}`;
     ol.append(li);
   });
+  updateResultsHint();
   $('results').hidden = false;
+}
+
+// The results screen used to swallow every tap, so touch players could never
+// ready up for the next round and the screen hung forever. Tapping it (or
+// pressing SPACE) now toggles ready, and the hint reflects the state.
+function updateResultsHint() {
+  $('results-hint').textContent = myReady
+    ? 'Ready! Waiting for the other players…'
+    : 'Tap anywhere (or press SPACE) to ready up for the next round';
+}
+
+function submitSpScore() {
+  // Single-player scores feed the same all-time leaderboard. SP players get a
+  // persistent anonymous name (saved in the cookie) on their first run.
+  if (!sim) return;
+  let name = rememberedName();
+  if (!name) { name = 'Bird' + Math.floor(Math.random() * 900 + 100); setCookie(NAME_COOKIE, name); }
+  fetch('/api/score', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, score: sim.score }),
+  }).catch(() => { });
 }
 
 function leaveToMenu() {
@@ -168,9 +252,10 @@ function flapInput() {
   if (screen !== 'game' || !sim) return;
 
   if (mp && (!roundStarted || sim.state === PHASE.Dead)) {
-    // waiting room / after death: toggle ready for the next round
+    // waiting room / after death / results screen: toggle ready for next round
     myReady = !myReady;
     send({ type: 'ready', ready: myReady });
+    if (!$('results').hidden) updateResultsHint();
     return;
   }
   if (sim.state === PHASE.Dead) { startSP(); return; }   // SP retry
@@ -185,8 +270,16 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Escape' && screen === 'game') leaveToMenu();
 });
 cv.addEventListener('pointerdown', e => { e.preventDefault(); flapInput(); });
+// Taps on the results overlay must reach the ready-up handler too — the
+// overlay covers the canvas, and ignoring its taps is what used to leave
+// players stuck on "ROUND OVER" forever.
+$('results').addEventListener('pointerdown', e => { e.preventDefault(); flapInput(); });
 
 // ---------- game loop ----------
+// Rendering runs on requestAnimationFrame, i.e. vsync: the game draws once
+// per monitor refresh (60/120/144 Hz…), never faster. The 240 Hz figure
+// below is only the fixed physics tick that keeps every MP client's
+// simulation bit-identical; it is not a frame-rate target.
 let acc = 0, last = performance.now();
 
 function loop(now) {
@@ -197,9 +290,18 @@ function loop(now) {
   if (dtMs > 250) dtMs = 250;
   acc += dtMs;
   const stepMs = 1000 / 240;
-  while (acc >= stepMs) { sim.step(); acc -= stepMs; }
+  let steps = 0;
+  while (acc >= stepMs && steps < 120) { sim.step(); acc -= stepMs; steps++; }
+  if (steps === 120) acc = 0;   // tab was hidden a long time: skip the backlog
+
+  // SP: report the run's score once, for the all-time leaderboard
+  if (!mp && sim.state === PHASE.Dead && !spScoreSent) {
+    spScoreSent = true;
+    submitSpScore();
+  }
 
   // MP: report death once, stream ghosts ~20 Hz
+  let leaderName = null;
   if (mp) {
     if (sim.state === PHASE.Dead && !sentScore) {
       sentScore = true;
@@ -216,17 +318,38 @@ function loop(now) {
   else if (mp && !roundStarted) audio.setTrack('waiting');
   else audio.setGameplay(sim.level());
 
+  // Spectate camera: after dying in MP, glide the view toward whoever is in
+  // the lead (highest score, survivors preferred) instead of staring at an
+  // empty frozen field.
+  if (mp && sim.state === PHASE.Dead) {
+    sim.spectate = true;   // world keeps scrolling so ghosts stay in sync
+    let lead = null;
+    for (const g of ghosts.values()) {
+      if (g.Name === myName) continue;
+      if (!lead || g.Score > lead.Score || (g.Score === lead.Score && !g.Dead && lead.Dead)) lead = g;
+    }
+    const target = lead ? Math.max(0, lead.X - 180) : sim.distance;
+    camPan += (target - camPan) * Math.min(1, (dtMs / 1000) * 3);
+    if (lead) leaderName = lead.Name;
+  } else {
+    camPan = sim.distance;
+  }
+
   // overlay text
   let overlay = null;
   if (mp && !roundStarted) overlay = myReady ? 'Ready! Waiting for others…' : 'Tap or press SPACE to ready up';
-  else if (mp && sim.state === PHASE.Dead) overlay = myReady ? 'Spectating… (ready for next round)' : 'Tap or SPACE to ready for next round';
+  else if (mp && sim.state === PHASE.Dead) {
+    const who = leaderName ? `Spectating ${leaderName}… ` : 'Spectating… ';
+    overlay = myReady ? who + '(ready for next round)' : who + '(tap or SPACE to ready)';
+  }
 
   // prune stale ghosts
-  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  const s = cv.width / 360;   // backing-store px per world px (DPI-aware)
+  ctx.setTransform(s, 0, 0, s, 0, 0);
   const ghostList = [...ghosts.values()].map(g => ({
-    Name: g.Name, Y: g.Y, Dead: g.Dead, ScreenX: g.X - sim.distance,
+    Name: g.Name, Y: g.Y, Dead: g.Dead, ScreenX: g.X - camPan, Leader: g.Name === leaderName,
   }));
-  draw(ctx, sim, overlay, ghostList, fps);
+  draw(ctx, sim, overlay, ghostList, fps, camPan);
 
   frames++;
   if (now - fpsAt >= 500) { fps = Math.round(frames * 1000 / (now - fpsAt)); frames = 0; fpsAt = now; }
@@ -235,11 +358,21 @@ requestAnimationFrame(loop);
 
 // ---------- menu wiring ----------
 $('btn-sp').addEventListener('click', () => { audio.init().then(() => { audio.resume(); applyVolumes(); startSP(); }); });
-$('btn-mp').addEventListener('click', () => { audio.init().then(() => { audio.resume(); applyVolumes(); $('join-err').textContent = ''; $('name').value = 'Bird' + Math.floor(Math.random() * 900 + 100); show('join'); $('name').focus(); }); });
+$('btn-mp').addEventListener('click', () => {
+  audio.init().then(() => { audio.resume(); applyVolumes(); });
+  $('join-err').textContent = '';
+  // Prefill with the remembered name (cookie) so returning players keep it.
+  $('name').value = rememberedName() || 'Bird' + Math.floor(Math.random() * 900 + 100);
+  show('join');
+  $('name').focus();
+  $('name').select();
+});
 $('btn-join').addEventListener('click', doJoin);
 $('name').addEventListener('keydown', e => { if (e.key === 'Enter') doJoin(); });
 $('btn-join-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('menu'); });
 $('btn-menu').addEventListener('click', leaveToMenu);
+$('btn-lb').addEventListener('click', showLeaderboard);
+$('btn-lb-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('menu'); });
 
 // ---------- settings: music + flap-sound volume, persisted ----------
 const VOL_KEY = 'fwyf-volumes';
@@ -272,6 +405,8 @@ window.addEventListener('pointerdown', function firstTap() {
 
 function doJoin() {
   myName = $('name').value.trim() || 'Bird';
+  if (myName.length > 16) myName = myName.slice(0, 16);
+  setCookie(NAME_COOKIE, myName);   // remember for next visit
   $('join-err').textContent = '';
   startMP();
 }

@@ -14,6 +14,7 @@
     <div class="menu-buttons">
       <button id="btn-sp" class="glossy">Single Player</button>
       <button id="btn-mp" class="glossy">Multiplayer</button>
+      <button id="btn-lb" class="glossy alt">Leaderboard</button>
       <button id="btn-settings" class="glossy alt">Settings</button>
     </div>
     <p class="foot">ready up and fly together</p>
@@ -47,21 +48,29 @@
   <div id="results" class="screen" hidden>
     <h1 class="title small">ROUND OVER</h1>
     <ol id="standings"></ol>
-    <p class="foot">next round starting…</p>
+    <p class="foot" id="results-hint">next round starting…</p>
+  </div>
+
+  <!-- ============ leaderboard ============ -->
+  <div id="leaderboard" class="screen" hidden>
+    <h1 class="title small">LEADERBOARD</h1>
+    <ol id="lb-list"></ol>
+    <div class="menu-buttons">
+      <button id="btn-lb-back" class="glossy">Back</button>
+    </div>
   </div>
 
   <!-- ============ settings overlay ============ -->
   <div id="settings" class="overlay" hidden>
     <h1 class="title small">SETTINGS</h1>
     <div class="settings-box">
-      <label>Music
-        <input id="vol-music" type="range" min="0" max="100" step="1">
-        <span id="vol-music-val">100</span>
-      </label>
-      <label>Flap sound
-        <input id="vol-sfx" type="range" min="0" max="100" step="1">
-        <span id="vol-sfx-val">100</span>
-      </label>
+      <label for="vol-music">Music</label>
+      <input id="vol-music" type="range" min="0" max="100" step="1">
+      <span id="vol-music-val">100</span>
+
+      <label for="vol-sfx">Flap sound</label>
+      <input id="vol-sfx" type="range" min="0" max="100" step="1">
+      <span id="vol-sfx-val">100</span>
     </div>
     <div class="menu-buttons">
       <button id="btn-settings-back" class="glossy">Back</button>

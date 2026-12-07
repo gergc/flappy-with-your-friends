@@ -3,13 +3,16 @@ import { W, H, GROUND, PIPE_W, BIRD_X, BIRD_R, PHASE, GO_SHOW } from './sim.js';
 
 const SKY_TOP = '#8ed6df', SKY_BOT = '#c9eef2';
 
-export function draw(ctx, sim, overlay, ghosts, fps) {
+// camPan: world X at the left edge of the view. Normally equals sim.distance;
+// after dying in MP it glides toward the leader so you can spectate them.
+export function draw(ctx, sim, overlay, ghosts, fps, camPan) {
+  const pan = camPan == null ? sim.distance : camPan;
   ctx.clearRect(0, 0, W, H);
   drawBackground(ctx, sim.timeSeconds());
   if (ghosts) for (let i = 0; i < ghosts.length; i++) drawGhost(ctx, ghosts[i], i);
-  drawPipes(ctx, sim);
-  drawGround(ctx, sim);
-  drawBird(ctx, sim);
+  drawPipes(ctx, sim, pan);
+  drawGround(ctx, sim, pan);
+  drawBird(ctx, sim, pan);
   drawHud(ctx, sim, overlay, fps);
 }
 
@@ -35,27 +38,29 @@ function ellipse(ctx, x, y, rx, ry) {
   ctx.fill();
 }
 
-function drawPipes(ctx, sim) {
+function drawPipes(ctx, sim, pan) {
+  const shift = sim.distance - pan;   // world->screen offset when spectating
   for (const p of sim.pipes) {
-    if (p.X > W || p.X + PIPE_W < 0) continue;
+    const x = p.X + shift;
+    if (x > W || x + PIPE_W < 0) continue;
     const topH = p.GapY;
     const botY = p.GapY + p.Gap;
     const botH = H - GROUND - botY;
     ctx.fillStyle = '#7ac54a';
-    ctx.fillRect(p.X, 0, PIPE_W, topH);
-    ctx.fillRect(p.X - 4, topH - 26, PIPE_W + 8, 26);
-    ctx.fillRect(p.X, botY, PIPE_W, botH);
-    ctx.fillRect(p.X - 4, botY, PIPE_W + 8, 26);
+    ctx.fillRect(x, 0, PIPE_W, topH);
+    ctx.fillRect(x - 4, topH - 26, PIPE_W + 8, 26);
+    ctx.fillRect(x, botY, PIPE_W, botH);
+    ctx.fillRect(x - 4, botY, PIPE_W + 8, 26);
     ctx.strokeStyle = '#3d701c';
     ctx.lineWidth = 2;
-    ctx.strokeRect(p.X, -2, PIPE_W, topH + 2);
-    ctx.strokeRect(p.X - 4, topH - 26, PIPE_W + 8, 26);
-    ctx.strokeRect(p.X, botY, PIPE_W, botH + 2);
-    ctx.strokeRect(p.X - 4, botY, PIPE_W + 8, 26);
+    ctx.strokeRect(x, -2, PIPE_W, topH + 2);
+    ctx.strokeRect(x - 4, topH - 26, PIPE_W + 8, 26);
+    ctx.strokeRect(x, botY, PIPE_W, botH + 2);
+    ctx.strokeRect(x - 4, botY, PIPE_W + 8, 26);
   }
 }
 
-function drawGround(ctx, sim) {
+function drawGround(ctx, sim, pan) {
   const gy = H - GROUND;
   ctx.fillStyle = '#ded895';
   ctx.fillRect(0, gy, W, GROUND);
@@ -67,15 +72,18 @@ function drawGround(ctx, sim) {
 
   ctx.strokeStyle = 'rgba(120,100,40,0.5)';
   ctx.lineWidth = 4;
-  const off = -(sim.distance % 24);
+  const off = -(pan % 24);
   ctx.beginPath();
   for (let x = off - 24; x < W + 24; x += 24) { ctx.moveTo(x, gy + 2); ctx.lineTo(x + 12, gy + 12); }
   ctx.stroke();
 }
 
-function drawBird(ctx, sim) {
-  let x = BIRD_X;
-  if (sim.deathWorldX != null) x = BIRD_X - (sim.worldX() - sim.deathWorldX);
+function drawBird(ctx, sim, pan) {
+  // Dead bird stays pinned at its death spot in world space; the camera pan
+  // decides where that lands on screen.
+  const worldX = sim.deathWorldX != null ? sim.deathWorldX : sim.worldX();
+  let x = worldX - pan;
+  if (sim.deathWorldX == null) x = BIRD_X;   // alive: bird is always at BIRD_X
 
   const tilt = Math.max(-0.5, Math.min(1.2, sim.birdV / 400));
   ctx.save();
@@ -120,6 +128,13 @@ function drawGhost(ctx, gh, i) {
   ctx.font = 'bold 11px "Segoe UI", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(gh.Name + (gh.Dead ? ' ✕' : ''), gh.ScreenX, gh.Y - 20);
+  if (gh.Leader) {
+    // Crown the current leader so spectating players know who they're watching.
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#ffd23e';
+    ctx.font = 'bold 13px "Segoe UI", sans-serif';
+    ctx.fillText('★ LEADER', gh.ScreenX, gh.Y - 34);
+  }
   ctx.restore();
 }
 
