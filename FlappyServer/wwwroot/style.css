@@ -145,7 +145,7 @@ body { background: #123; }
 /* version badge, bottom-left of the landing page */
 #app-version {
   position: absolute; left: 12px; bottom: 10px; z-index: 2;
-  color: rgba(60,60,60,.55); font: 600 12px "Segoe UI", sans-serif;
+  color: rgba(60,60,60,.55); font: 600 15px "Segoe UI", sans-serif;
   user-select: none;
 }
 
@@ -438,6 +438,25 @@ body { background: #123; }
 /* ---------- results: make it clear the screen is tappable ---------- */
 #results { cursor: pointer; }
 #results-hint { margin-top: 4vmin; color: #ffd27d; font-size: 16px; font-weight: 600; text-align: center; padding: 0 16px; }
+
+/* Readiness stamp: the results hint text never changes anymore — readying up
+   shows this big green badge instead (tapping / SPACE toggles it either way). */
+#ready-badge {
+  margin-top: 3vmin;
+  font: 900 40px "Segoe UI", sans-serif;
+  letter-spacing: 3px;
+  color: #7ce27c;
+  text-shadow: 0 0 16px rgba(124, 226, 124, .55), 0 3px 0 #1e5c33;
+  border: 4px solid #7ce27c;
+  border-radius: 18px;
+  padding: 4px 30px;
+  background: rgba(20, 60, 30, .35);
+  animation: ready-pop .28s ease-out;
+}
+@keyframes ready-pop {
+  from { transform: scale(.5); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
 
 /* ---------- narrow screens: roster becomes a bottom strip ---------- */
 @media (max-width: 719px) {

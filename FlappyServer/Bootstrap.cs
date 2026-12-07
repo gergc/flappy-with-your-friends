@@ -90,6 +90,39 @@ public static class Bootstrap
 
         app.MapPost("/api/chat", (Func<HttpContext, Task<IResult>>)(ctx => PostChatAsync(ctx, chat, accounts)));
 
+        // Live chat push (server-sent events): a friend's message reaches every
+        // open client the moment it lands, instead of waiting for the next
+        // poll. The client keeps a slow polling fallback for networks that
+        // can't hold the stream open. Comment frames keep proxies/timers from
+        // closing an idle connection.
+        app.MapGet("/api/chat/stream", async (HttpContext ctx, CancellationToken ct) =>
+        {
+            ctx.Response.ContentType = "text/event-stream";
+            ctx.Response.Headers.CacheControl = "no-cache";
+            ctx.Response.Headers["X-Accel-Buffering"] = "no";   // no proxy buffering
+            long sent = -1;
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    var version = chat.Version;
+                    if (version != sent)
+                    {
+                        sent = version;
+                        var json = System.Text.Json.JsonSerializer.Serialize(new { messages = chat.History() });
+                        await ctx.Response.WriteAsync($"data: {json}\n\n", ct);
+                    }
+                    else
+                    {
+                        await ctx.Response.WriteAsync(": ping\n\n", ct);
+                    }
+                    await ctx.Response.Body.FlushAsync(ct);
+                    await Task.Delay(400, ct);
+                }
+            }
+            catch { /* client went away */ }
+        });
+
         app.MapGet("/health", () => Results.Json(new { ok = true, players = hub.PlayerCount() }));
 
         // Gameplay music phase manifest: derived by scanning wwwroot/audio for

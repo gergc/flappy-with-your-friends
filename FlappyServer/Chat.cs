@@ -27,6 +27,13 @@ public class Chat
     private readonly object _lock = new();
     private readonly List<Message> _messages = new();
 
+    /// <summary>
+    /// Bumped on every stored message. Live-chat streams (GET /api/chat/stream)
+    /// watch it so new messages push to clients instantly instead of waiting
+    /// for the next poll.
+    /// </summary>
+    public long Version { get; private set; }
+
     public Chat(string? path = null)
     {
         _path = path
@@ -50,6 +57,7 @@ public class Chat
             _messages.Add(msg);
             if (_messages.Count > MaxHistory)
                 _messages.RemoveRange(0, _messages.Count - MaxHistory);
+            Version++;
             Save();
             return msg;
         }

@@ -39,6 +39,8 @@ export class Sim {
     this.distance = 0;
     this.deathWorldX = null;
     this.pipes = [];
+    this.landed = false;         // death-drop: bird has hit the ground
+    this.cullLeft = 0;           // camera offset (camPan - distance) for pipe culling
   }
 
   baseY() { return H / 2 - 40 + this.startYOffset; }
@@ -77,7 +79,18 @@ export class Sim {
       this.birdY = this.baseY() + Math.sin(this.timeSeconds() * 4.8) * 6;
       return;
     }
-    if (this.state === PHASE.Dead && !this.spectate) return;
+    if (this.state === PHASE.Dead) {
+      // Death drop: gravity keeps pulling the bird until it rests on the
+      // ground — the classic behavior, instead of a corpse hanging frozen
+      // mid-air. In MP spectate the world also keeps scrolling below.
+      if (!this.landed) {
+        this.birdV = Math.min(TERM, this.birdV + GRAV * DT);
+        this.birdY += this.birdV * DT;
+        const floor = H - GROUND - BIRD_R;
+        if (this.birdY >= floor) { this.birdY = floor; this.birdV = 0; this.landed = true; }
+      }
+      if (!this.spectate) return;   // SP: world stays frozen while the bird drops
+    }
 
     if (this.state === PHASE.Playing) {
       this.birdV = Math.min(TERM, this.birdV + GRAV * DT);
@@ -92,7 +105,12 @@ export class Sim {
       p.X -= this.speed() * DT;
       if (this.state === PHASE.Playing && !p.passed && p.X + PIPE_W < BIRD_X - BIRD_R) { p.passed = true; this.score++; }
     }
-    this.pipes = this.pipes.filter(p => p.X + PIPE_W >= -10);
+    // Cull pipes that are fully off the LEFT edge of the camera view. p.X is
+    // bird-relative; the camera sits at (cullLeft) = camPan - distance world px
+    // from the bird, so in normal play cullLeft=0 and this matches the old
+    // `>= -10`. While spectating the camera pans, and a bird-relative cull made
+    // pipes pop out of existence while still on screen.
+    this.pipes = this.pipes.filter(p => p.X + PIPE_W >= this.cullLeft - 10);
 
     if (this.state !== PHASE.Playing) return; // spectating: world scrolls, no collisions
 

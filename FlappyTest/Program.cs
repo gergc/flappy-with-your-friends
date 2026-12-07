@@ -274,6 +274,50 @@ void Check(bool ok, string name)
     File.Delete(accountsPath);
 }
 
+// ============ 3b. MP rounds credit XP to signed-in accounts ============
+// The session cookie rides the WebSocket handshake (Bootstrap /ws), so a
+// signed-in browser earns XP/levels for multiplayer runs just like SP runs.
+
+{
+    var lbPath = Path.Combine(Path.GetTempPath(), $"flappy-lb-mpxp-{Guid.NewGuid():N}.json");
+    var chatPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-mpxp-{Guid.NewGuid():N}.json");
+    var accountsPath = Path.Combine(Path.GetTempPath(), $"flappy-acc-mpxp-{Guid.NewGuid():N}.json");
+    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(lbPath), chat: new Chat(chatPath), accounts: new Accounts(accountsPath));
+    await app.StartAsync();
+    var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+    var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
+
+    var cookies = new CookieContainer();
+    using var http = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
+    var up = await http.PostAsync("/api/auth/signup",
+        new StringContent("""{"name":"MpAce","password":"hunter2"}""", Encoding.UTF8, "application/json"));
+    Check(up.IsSuccessStatusCode, "MP XP test: signup succeeds");
+    var cookie = cookies.GetCookies(new Uri(url)).Single(c => c.Name == Accounts.CookieName).ToString();
+
+    var a = new WsClient();
+    await a.Connect(wsUrl, cookie);
+    // The join message claims a guest name; the handshake cookie must win.
+    await a.Send(new Protocol.JoinMsg { Name = "Impostor" });
+    await a.RecvType("joined");
+    await a.Send(new Protocol.ReadyMsg { Ready = true });
+    await a.RecvType("roundStart");
+    await a.Send(new Protocol.ScoreMsg { Score = 7, Finished = true });
+    var res = await a.RecvType("roundResult");
+    var standings = res.GetProperty("standings").EnumerateArray().ToList();
+    Check(standings.Count == 1 && standings[0].GetProperty("name").GetString() == "MpAce",
+        "signed-in WS client joins under the account name, not the claimed one");
+
+    var me = JsonDocument.Parse(await http.GetStringAsync("/api/auth/me")).RootElement;
+    Check(me.GetProperty("xp").GetInt32() > 0, "MP round credits XP to the signed-in account");
+    Check(standings[0].TryGetProperty("level", out _), "MP standings carry account levels");
+
+    a.Dispose();
+    await app.StopAsync();
+    File.Delete(lbPath);
+    File.Delete(chatPath);
+    File.Delete(accountsPath);
+}
+
 // ============ 4. leaderboard: best-per-player + persistence ============
 
 {
@@ -461,6 +505,13 @@ file sealed class WsClient : IDisposable
     private readonly ClientWebSocket _ws = new();
 
     public Task Connect(Uri uri) => _ws.ConnectAsync(uri, CancellationToken.None);
+
+    /// <summary>Connect with a raw Cookie header (mirrors a signed-in browser's WS handshake).</summary>
+    public Task Connect(Uri uri, string cookie)
+    {
+        _ws.Options.SetRequestHeader("Cookie", cookie);
+        return _ws.ConnectAsync(uri, CancellationToken.None);
+    }
 
     public async Task Send(object msg)
     {

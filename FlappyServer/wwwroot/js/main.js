@@ -363,10 +363,27 @@ $('chat-form').addEventListener('submit', e => { e.preventDefault(); postChat();
 $('chat-toggle').addEventListener('click', () => $('chat').classList.add('open'));
 $('chat-close').addEventListener('click', () => $('chat').classList.remove('open'));
 
-// Load once at startup, then poll only while the menu is actually on screen.
+// Chat freshness: new messages arrive by server-sent event (they land the
+// moment a friend posts — the old 4 s poll made chat feel broken). The poll
+// remains as a fallback for networks that can't hold the stream open, and it
+// only runs while the stream has been quiet for a while.
+let lastChatPush = 0;
+function openChatStream() {
+  try {
+    const es = new EventSource('/api/chat/stream');
+    es.onmessage = e => {
+      lastChatPush = Date.now();
+      try { renderChat(JSON.parse(e.data).messages || []); } catch { }
+    };
+    // On error the browser reconnects on its own; nothing to do here.
+  } catch { /* no EventSource: the fallback poll below covers chat */ }
+}
 refreshChat();
 refreshAccount();
-setInterval(() => { if (!$('menu').hidden) refreshChat(); }, 4000);
+openChatStream();
+setInterval(() => {
+  if (!$('menu').hidden && Date.now() - lastChatPush > 10000) refreshChat();
+}, 4000);
 
 function startSP() {
   mp = false;
@@ -440,10 +457,11 @@ function handleMessage(m) {
     case 'flap':
       audio.quack();   // hear every player's quack
       break;
-    case 'roundResult':
+    case 'roundResult': {
       renderResults(m.standings);
-      refreshAccount();      // the server just credited this round's XP
+      creditRoundXp();   // the server just credited this round's XP — show it
       break;
+    }
     case 'error':
       flashJoin(m.reason || 'Server error.');
       break;
@@ -483,11 +501,27 @@ function renderResults(standings) {
 
 // The results screen used to swallow every tap, so touch players could never
 // ready up for the next round and the screen hung forever. Tapping it (or
-// pressing SPACE) now toggles ready, and the hint reflects the state.
+// pressing SPACE) toggles ready. Readiness shows as the big green READY stamp
+// — the hint text itself never changes (it used to swap wording, which was
+// also visible as changing text in the background behind the overlay).
 function updateResultsHint() {
-  $('results-hint').textContent = myReady
-    ? 'Ready! Waiting for the other players…'
-    : 'Tap anywhere (or press SPACE) to ready up for the next round';
+  $('ready-badge').hidden = !myReady;
+}
+
+// Multiplayer runs earn XP too — the server credits it when the round ends,
+// so compare the account before/after the refresh and celebrate the gain
+// (mirrors the single-player toast in submitSpScore; MP used to credit XP
+// silently, which read as "MP doesn't earn XP").
+async function creditRoundXp() {
+  const beforeXp = account ? account.xp : null;
+  const beforeLevel = account ? account.level : 0;
+  await refreshAccount();
+  if (beforeXp === null || !account || account.xp <= beforeXp) return;
+  const gained = account.xp - beforeXp;
+  if (account.level > beforeLevel)
+    showToast(`⭐ LEVEL UP! You reached level ${account.level} — check the Skins page`);
+  else
+    showToast(`+${gained} XP  (${account.xpIntoLevel}/${account.xpForNextLevel} to level ${account.level + 1})`);
 }
 
 function submitSpScore() {
@@ -621,13 +655,20 @@ function loop(now) {
   } else {
     camPan = sim.distance;
   }
+  // Pipe culling follows the camera, not the bird: spectating pans the view
+  // away from sim.distance, and a bird-relative cull unrendered pipes while
+  // they were still on screen.
+  sim.cullLeft = camPan - sim.distance;
 
   // overlay text
   let overlay = null;
   if (mp && !roundStarted) overlay = myReady ? 'Ready! Waiting for others…' : 'Tap or press SPACE to ready up';
   else if (mp && sim.state === PHASE.Dead) {
+    // Deliberately static: this draws through the semi-transparent results
+    // overlay, and swapping it with the ready state read as "the background
+    // text keeps changing". Readiness shows as the green READY stamp + roster.
     const who = leaderName ? `Spectating ${leaderName}… ` : 'Spectating… ';
-    overlay = myReady ? who + '(ready for next round)' : who + '(tap or SPACE to ready)';
+    overlay = who + '(tap or SPACE to ready up)';
   }
 
   // prune stale ghosts

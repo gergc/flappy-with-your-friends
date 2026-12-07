@@ -78,12 +78,18 @@ export class AudioEngine {
     // Preload + decode everything up front so no disk read can ever delay a
     // downbeat. Each clip retries once with a freshly-fetched buffer, because
     // a failed decode can leave the ArrayBuffer detached and unusable.
+    // Per-file fault tolerance: one bad download/decode must never reject the
+    // whole init (which would leave the game running with no music at all —
+    // e.g. silence on death) — a missing cue degrades to a fallback instead.
     await Promise.all(names.map(async n => {
       const load = () => fetch('audio/' + n + '.wav').then(r => r.arrayBuffer());
-      try {
-        this.buf[n] = await this.ctx.decodeAudioData(await load());
-      } catch {
-        this.buf[n] = await this.ctx.decodeAudioData(await load());
+      for (let attempt = 0; ; attempt++) {
+        try {
+          this.buf[n] = await this.ctx.decodeAudioData(await load());
+          return;
+        } catch {
+          if (attempt >= 1) { console.warn('flappy: audio cue unavailable: ' + n); return; }
+        }
       }
     }));
   }
@@ -93,6 +99,14 @@ export class AudioEngine {
   // ---- non-gameplay tracks: title / lobby / dead ----
   setTrack(name) {
     if (!this.ctx) return;
+    // A cue whose download/decode failed must never silence the game — e.g.
+    // death falling back to silence read as "music stopped". Substitute a
+    // track we do have rather than fading into nothing.
+    if (!this.buf[name]) {
+      const alt = ['lobby', 'title', 'dead'].find(n => n !== name && this.buf[n]);
+      if (!alt) return;
+      name = alt;
+    }
     if (this.mode === 'track' && this.cur?.name === name) return;
     const wasGameplay = this.mode === 'gameplay';
     // Moving to or from the main menu: a brief breath of silence instead of a
