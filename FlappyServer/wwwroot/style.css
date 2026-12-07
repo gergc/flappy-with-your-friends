@@ -391,8 +391,10 @@ body { background: #123; }
 #roster li .ready { color: #7ce27c; }
 
 /* ---------- results overlay ---------- */
+/* Positioned inside #field-wrap so it covers (and centers on) just the
+   playable field — the roster sidebar stays outside and visible. */
 #results {
-  position: fixed; inset: 0; z-index: 20;
+  position: absolute; inset: 0; z-index: 20;
   background: rgba(6, 26, 34, .78);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
 }

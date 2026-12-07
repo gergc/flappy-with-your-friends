@@ -64,6 +64,14 @@
       <canvas id="cv"></canvas>
       <button id="btn-menu" class="corner" title="Back to menu">Menu</button>
       <button id="btn-gear" class="corner right" title="Settings">⚙ Settings</button>
+
+      <!-- round results: lives inside the field so it centers on the play area,
+           not the whole window (the sidebar sits outside field-wrap) -->
+      <div id="results" class="screen" hidden>
+        <h1 class="title small">ROUND OVER</h1>
+        <ol id="standings"></ol>
+        <p class="foot" id="results-hint">next round starting…</p>
+      </div>
     </div>
     <div id="sidebar" hidden>
       <h2>Players</h2>
@@ -80,13 +88,6 @@
       <button id="btn-join-back" class="glossy alt">Back</button>
     </div>
     <p id="join-err" class="err"></p>
-  </div>
-
-  <!-- ============ round results ============ -->
-  <div id="results" class="screen" hidden>
-    <h1 class="title small">ROUND OVER</h1>
-    <ol id="standings"></ol>
-    <p class="foot" id="results-hint">next round starting…</p>
   </div>
 
   <!-- ============ leaderboard ============ -->
