@@ -372,7 +372,9 @@ body { background: #123; }
   border-radius: 8px; padding: 6px 12px; cursor: pointer;
 }
 .corner:hover { background: rgba(0,0,0,.55); }
-.corner.right { left: auto; right: 10px; }
+/* Settings sits under Menu on the left — the top-right corner belongs to
+   the canvas-drawn FPS counter and the two used to overlap. */
+#btn-gear { top: 54px; }
 
 #sidebar {
   width: 280px; height: 100%; overflow-y: auto;
