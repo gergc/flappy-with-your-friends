@@ -25,7 +25,7 @@ public static class Protocol
             return type switch
             {
                 "join" => JsonSerializer.Deserialize<JoinMsg>(line, Json),
-                "flap" => new FlapMsg(),
+                "flap" => JsonSerializer.Deserialize<FlapMsg>(line, Json),
                 "score" => JsonSerializer.Deserialize<ScoreMsg>(line, Json),
                 "startRound" => new StartRoundMsg(),
                 "ready" => JsonSerializer.Deserialize<ReadyMsg>(line, Json),
@@ -63,6 +63,13 @@ public static class Protocol
         public override string Type => "flap";
         /// <summary>Player name, so the server can relay flaps to everyone else.</summary>
         public string Name { get; set; } = "";
+        /// <summary>
+        /// The sender's sim frame at the moment of the flap. The server replays
+        /// flaps into its own authoritative sim at the matching tick instead of
+        /// trusting client-reported positions, so this timestamp is what keeps
+        /// server and client birds in step.
+        /// </summary>
+        public long F { get; set; }
     }
     public class ScoreMsg : Message
     {
@@ -77,7 +84,11 @@ public static class Protocol
         public override string Type => "ready";
         public bool Ready { get; set; }
     }
-    /// <summary>A player's live bird position, relayed so others see it as a ghost.</summary>
+    /// <summary>
+    /// Server -> client: a player's live bird position. Positions are computed
+    /// by the server's own authoritative simulation (clients never report
+    /// positions), broadcast at 5 Hz, and smoothed client-side by interpolation.
+    /// </summary>
     public class GhostMsg : Message
     {
         public override string Type => "ghost";
@@ -105,6 +116,12 @@ public static class Protocol
     {
         public override string Type => "roundStart";
         public long Seed { get; set; }
+        /// <summary>
+        /// This player's start-height offset, chosen by the SERVER (never the
+        /// client) so the authoritative sim and the client sim start at the
+        /// same altitude.
+        /// </summary>
+        public int StartYOffset { get; set; }
     }
     public class LobbyMsg : Message
     {

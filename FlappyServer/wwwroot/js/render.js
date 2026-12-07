@@ -43,29 +43,42 @@ export function drawBirdSprite(ctx, skinId, flap = 0) {
   ctx.closePath(); ctx.fill(); ctx.stroke();
 }
 
-// camPan: world X at the left edge of the view. Normally equals sim.distance;
-// after dying in MP it glides toward the leader so you can spectate them.
+// camPan: world X at the left edge of the view. Normally equals
+// sim.distance + W - viewW (see main.js); after dying in MP it glides toward
+// the leader so you can spectate them.
+// viewW: visible world width in world px. 360 on normal screens; wider on
+// widescreen displays. The bird is ALWAYS pinned so the same amount of course
+// is visible AHEAD of it (W - BIRD_X) — extra width only reveals the path
+// already flown, so widescreen never buys an unfair look at incoming pipes.
 // mySkin: the local player's equipped skin id ('default' when unset).
-export function draw(ctx, sim, overlay, ghosts, fps, camPan, mySkin) {
-  const pan = camPan == null ? sim.distance : camPan;
-  ctx.clearRect(0, 0, W, H);
-  drawBackground(ctx, sim.timeSeconds());
+export function draw(ctx, sim, overlay, ghosts, fps, camPan, mySkin, viewW = W) {
+  const vw = viewW || W;
+  const pan = camPan == null ? sim.distance + W - vw : camPan;
+  ctx.clearRect(0, 0, vw, H);
+  drawBackground(ctx, sim.timeSeconds(), vw);
   if (ghosts) for (let i = 0; i < ghosts.length; i++) drawGhost(ctx, ghosts[i], i);
-  drawPipes(ctx, sim, pan);
-  drawGround(ctx, sim, pan);
-  drawBird(ctx, sim, pan, mySkin);
-  drawHud(ctx, sim, overlay, fps);
+  drawPipes(ctx, sim, pan, vw);
+  drawGround(ctx, sim, pan, vw);
+  drawBird(ctx, sim, pan, mySkin, vw);
+  drawHud(ctx, sim, overlay, fps, vw);
 }
 
-function drawBackground(ctx, t) {
+// Screen X of the local player's bird. Widescreen shows more of where you
+// came from; the bird stays at the same distance from the RIGHT edge, so the
+// visible course ahead of it never changes.
+export function birdScreenX(viewW = W) {
+  return (viewW || W) - (W - BIRD_X);
+}
+
+function drawBackground(ctx, t, vw) {
   const g = ctx.createLinearGradient(0, 0, 0, H);
   g.addColorStop(0, SKY_TOP); g.addColorStop(1, SKY_BOT);
   ctx.fillStyle = g;
-  ctx.fillRect(0, 0, W, H);
+  ctx.fillRect(0, 0, vw, H);
 
   ctx.fillStyle = 'rgba(255,255,255,0.75)';
   for (let i = 0; i < 3; i++) {
-    const cx = ((t * 18 + i * 160) % (W + 120)) - 60;
+    const cx = ((t * 18 + i * 160) % (vw + 120)) - 60;
     const cy = 70 + i * 55;
     ellipse(ctx, cx, cy, 34, 14);
     ellipse(ctx, cx + 24, cy - 10, 22, 12);
@@ -79,11 +92,11 @@ function ellipse(ctx, x, y, rx, ry) {
   ctx.fill();
 }
 
-function drawPipes(ctx, sim, pan) {
+function drawPipes(ctx, sim, pan, vw) {
   const shift = sim.distance - pan;   // world->screen offset when spectating
   for (const p of sim.pipes) {
     const x = p.X + shift;
-    if (x > W || x + PIPE_W < 0) continue;
+    if (x > vw || x + PIPE_W < 0) continue;
     const topH = p.GapY;
     const botY = p.GapY + p.Gap;
     const botH = H - GROUND - botY;
@@ -101,30 +114,32 @@ function drawPipes(ctx, sim, pan) {
   }
 }
 
-function drawGround(ctx, sim, pan) {
+function drawGround(ctx, sim, pan, vw) {
   const gy = H - GROUND;
   ctx.fillStyle = '#ded895';
-  ctx.fillRect(0, gy, W, GROUND);
+  ctx.fillRect(0, gy, vw, GROUND);
   ctx.fillStyle = '#c9b458';
-  ctx.fillRect(0, gy, W, 14);
+  ctx.fillRect(0, gy, vw, 14);
   ctx.strokeStyle = '#5f8a2b';
   ctx.lineWidth = 3;
-  ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(W, gy); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(vw, gy); ctx.stroke();
 
   ctx.strokeStyle = 'rgba(120,100,40,0.5)';
   ctx.lineWidth = 4;
   const off = -(pan % 24);
   ctx.beginPath();
-  for (let x = off - 24; x < W + 24; x += 24) { ctx.moveTo(x, gy + 2); ctx.lineTo(x + 12, gy + 12); }
+  for (let x = off - 24; x < vw + 24; x += 24) { ctx.moveTo(x, gy + 2); ctx.lineTo(x + 12, gy + 12); }
   ctx.stroke();
 }
 
-function drawBird(ctx, sim, pan, mySkin) {
+function drawBird(ctx, sim, pan, mySkin, vw) {
   // Dead bird stays pinned at its death spot in world space; the camera pan
   // decides where that lands on screen.
   const worldX = sim.deathWorldX != null ? sim.deathWorldX : sim.worldX();
   let x = worldX - pan;
-  if (sim.deathWorldX == null) x = BIRD_X;   // alive: bird is always at BIRD_X
+  // Alive: pinned to the right-hand play position, whatever the view width —
+  // widescreen reveals the path behind, never more course ahead.
+  if (sim.deathWorldX == null) x = birdScreenX(vw);
 
   const tilt = Math.max(-0.5, Math.min(1.2, sim.birdV / 400));
   ctx.save();
@@ -168,8 +183,8 @@ function text(ctx, str, x, y, size, fill, align = 'center') {
   ctx.fillText(str, x, y);
 }
 
-function drawHud(ctx, sim, overlay, fps) {
-  const cx = W / 2;
+function drawHud(ctx, sim, overlay, fps, vw) {
+  const cx = vw / 2;
   if (sim.state === PHASE.Ready) {
     text(ctx, 'Tap or press Space to flap', cx, 120, 20, '#fff');
   }
@@ -191,6 +206,6 @@ function drawHud(ctx, sim, overlay, fps) {
   if (overlay) text(ctx, overlay, cx, H - 40, 15, '#fff');
 
   if (fps != null) {
-    text(ctx, fps + ' FPS', W - 8, 20, 12, 'rgba(255,255,255,0.9)', 'right');
+    text(ctx, fps + ' FPS', vw - 8, 20, 12, 'rgba(255,255,255,0.9)', 'right');
   }
 }

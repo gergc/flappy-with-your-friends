@@ -1,7 +1,7 @@
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
-import { Sim, PHASE } from './sim.js';
-import { draw, drawBirdSprite } from './render.js';
-import { AudioEngine } from './audio.js';
+import { Sim, PHASE, W } from './sim.js';
+import { draw, drawBirdSprite, birdScreenX } from './render.js';
+import { AudioEngine, TITLE_BPM } from './audio.js';
 
 const $ = id => document.getElementById(id);
 const audio = new AudioEngine();
@@ -15,9 +15,10 @@ let myName = '';
 let accountName = '';         // signed-in account name (empty for guests)
 let roundStarted = false;
 let myReady = false;
-let sentScore = false;
-let ghosts = new Map();       // name -> {Name,Y,Dead,Score,X}
-let lastGhostAt = 0;
+// MP ghosts: server-authoritative snapshots (5 Hz), interpolated client-side.
+// name -> {Name, Skin, Dead, Score, prev:{x,y,t}|null, cur:{x,y,t}|null}
+let ghosts = new Map();
+const GHOST_INTERP_DELAY = 250;   // render this far behind the newest snapshot
 let fps = 0, frames = 0, fpsAt = performance.now();
 let camPan = 0;               // spectate camera pan in world px (MP, after death)
 let spScoreSent = false;
@@ -146,14 +147,26 @@ const cv = $('cv');
 const ctx = cv.getContext('2d');
 cv.width = 720; cv.height = 1200;   // backing store, resized by fit() for DPI
 
+// Widescreen: the view can widen past the 360-unit world, up to this many
+// world px (2.13:1). Extra width shows more of the path already flown; the
+// bird stays pinned so the course AHEAD of it is always the same width —
+// wide screens can't peek at incoming pipes.
+const MAX_VIEW_W = 1280;
+let viewW = 360;               // visible world width in world px (set by fit)
+
 // Size the canvas to the viewport AND the device pixel ratio, so the game
 // stays crisp under OS display scaling, browser zoom, and high-DPI screens.
 function fit() {
   const narrow = window.innerWidth < 720;
   const sideW = narrow ? 0 : 280;          // desktop: roster beside the field
   const sideH = narrow ? 138 : 0;          // mobile: roster strip below it
-  const scale = Math.min((window.innerWidth - sideW) / 360, (window.innerHeight - sideH) / 600);
-  const cssW = Math.max(1, Math.floor(360 * scale));
+  const availW = Math.max(1, window.innerWidth - sideW);
+  const availH = Math.max(1, window.innerHeight - sideH);
+  const scale = Math.min(availW / 360, availH / 600);
+  // Widescreen support: keep the 600-unit height and widen the view to use
+  // the extra room (capped), instead of letterboxing the canvas.
+  viewW = Math.min(MAX_VIEW_W, Math.max(360, availW / scale));
+  const cssW = Math.max(1, Math.floor(viewW * scale));
   const cssH = Math.max(1, Math.floor(600 * scale));
   cv.style.width = cssW + 'px';
   cv.style.height = cssH + 'px';
@@ -321,7 +334,8 @@ function renderChat(messages) {
     meta.className = 'meta';
     const who = document.createElement('span');
     who.className = 'who';
-    who.textContent = m.name;
+    // "<Name - Level X>" — the level is stamped server-side; guests have none.
+    who.textContent = m.level != null ? `${m.name} - Level ${m.level}` : m.name;
     const when = document.createElement('span');
     when.className = 'when';
     const t = new Date(m.whenUtc);
@@ -404,7 +418,6 @@ function startMP() {
   mp = true;
   roundStarted = false;
   myReady = false;
-  sentScore = false;
   ghosts.clear();
   sim = new Sim(0);
   sim.state = PHASE.Ready;
@@ -438,12 +451,14 @@ function handleMessage(m) {
       break;
     case 'roundStart': {
       sim = new Sim(m.seed);
-      sim.startYOffset = Math.round(Math.random() * 60 - 30);
+      // The server picks every bird's start height (anti-cheat: never trust
+      // the client) and tells each player their own offset.
+      sim.startYOffset = Number.isFinite(m.startYOffset) ? m.startYOffset
+        : Math.round(Math.random() * 60 - 30);
       sim.reset();
       sim.state = PHASE.Countdown;
       roundStarted = true;
       myReady = false;
-      sentScore = false;
       ghosts.clear();
       camPan = 0;
       $('results').hidden = true;
@@ -451,9 +466,22 @@ function handleMessage(m) {
       audio.startRun();                // new MP round: fresh phase-1 entry
       break;
     }
-    case 'ghost':
-      ghosts.set(m.name, { Name: m.name, Y: m.y, Dead: m.dead, Score: m.score, X: m.x, Skin: m.skin || 'default' });
+    case 'ghost': {
+      // Server-authoritative position snapshots arrive at 5 Hz; keep the last
+      // two and interpolate between them for smooth ghost motion.
+      const t = performance.now();
+      let g = ghosts.get(m.name);
+      if (!g) {
+        g = { Name: m.name, Skin: m.skin || 'default', Dead: m.dead, Score: m.score, prev: null, cur: null };
+        ghosts.set(m.name, g);
+      }
+      g.prev = g.cur;
+      g.cur = { x: m.x, y: m.y, t };
+      g.Dead = m.dead;
+      g.Score = m.score;
+      if (m.skin) g.Skin = m.skin;
       break;
+    }
     case 'flap':
       audio.quack();   // hear every player's quack
       break;
@@ -575,7 +603,9 @@ function flapInput() {
 
   sim.flap();
   audio.quack();
-  if (mp) send({ type: 'flap' });
+  // The server replays this flap into its own authoritative sim at the
+  // matching tick (f = our sim frame). Position is never reported by us.
+  if (mp) send({ type: 'flap', f: sim.frame });
 }
 
 window.addEventListener('keydown', e => {
@@ -600,8 +630,25 @@ $('results').addEventListener('pointerdown', e => { e.preventDefault(); flapInpu
 // simulation bit-identical; it is not a frame-rate target.
 let acc = 0, last = performance.now();
 
+// Smooth a ghost's position between its two newest server snapshots, rendering
+// GHOST_INTERP_DELAY behind real time so there are always two points to blend
+// across (snapshots land every 200 ms). Slight overshoot is clamped, which
+// keeps motion fluid even when a snapshot jitters late.
+function ghostRenderPos(g, nowMs) {
+  if (!g || !g.cur) return null;
+  let x = g.cur.x, y = g.cur.y;
+  const tr = nowMs - GHOST_INTERP_DELAY;
+  if (g.prev && g.cur.t > g.prev.t) {
+    const a = Math.max(0, Math.min(2, (tr - g.prev.t) / (g.cur.t - g.prev.t)));
+    x = g.prev.x + (g.cur.x - g.prev.x) * a;
+    y = g.prev.y + (g.cur.y - g.prev.y) * a;
+  }
+  return { x, y };
+}
+
 function loop(now) {
   requestAnimationFrame(loop);
+  animateMenu(now);
   if (!sim || screen !== 'game') return;
 
   let dtMs = now - last; last = now;
@@ -618,22 +665,10 @@ function loop(now) {
     submitSpScore();
   }
 
-  // MP: report death once, stream ghosts ~30 Hz
+  // MP: positions, deaths and scores are computed by the SERVER's sim and
+  // arrive as 5 Hz ghost snapshots (interpolated below). The client only sends
+  // flap commands — never its own position — so cheaters can't claim a spot.
   let leaderName = null;
-  if (mp) {
-    if (sim.state === PHASE.Dead && !sentScore) {
-      sentScore = true;
-      send({ type: 'score', score: sim.score, finished: true });
-    }
-    if ((sim.state === PHASE.Playing || sim.state === PHASE.Dead) && now - lastGhostAt > 1000 / 30) {
-      lastGhostAt = now;
-      // Dead ghosts stay pinned to their death spot in world space: streaming
-      // the live worldX would slide corpses along the bottom of survivors'
-      // screens instead of leaving them behind on the flight path.
-      const gx = sim.deathWorldX != null ? sim.deathWorldX : sim.worldX();
-      send({ type: 'ghost', name: myName, y: Math.round(sim.birdY), dead: sim.state === PHASE.Dead, score: sim.score, x: Math.round(gx) });
-    }
-  }
 
   // music state machine: dead -> dead track, MP waiting room -> lobby,
   // otherwise gameplay music follows the difficulty level (pipes/4, the same
@@ -657,11 +692,15 @@ function loop(now) {
       if (!lead || g.Score > lead.Score) lead = g;
     }
     sim.spectate = !!lead;   // world scrolls only while there's someone to watch
-    const target = lead ? Math.max(0, lead.X - 180) : sim.distance;
+    const leadPos = lead ? ghostRenderPos(lead, now) : null;
+    const target = leadPos ? Math.max(0, leadPos.x - viewW / 2) : sim.distance + W - viewW;
     camPan += (target - camPan) * Math.min(1, (dtMs / 1000) * 3);
     if (lead) leaderName = lead.Name;
   } else {
-    camPan = sim.distance;
+    // World X at the left edge of the view. Widescreen shifts it left of the
+    // bird so the extra width reveals the path already flown; the bird stays
+    // pinned at the same spot relative to the RIGHT edge (see render.js).
+    camPan = sim.distance + W - viewW;
   }
   // Pipe culling follows the camera, not the bird: spectating pans the view
   // away from sim.distance, and a bird-relative cull unrendered pipes while
@@ -679,13 +718,21 @@ function loop(now) {
     overlay = who + '(tap or SPACE to ready up)';
   }
 
-  // prune stale ghosts
-  const s = cv.width / 360;   // backing-store px per world px (DPI-aware)
+  // Interpolate ghost snapshots into this frame's positions; prune anyone the
+  // server stopped reporting (they left or the round ended).
+  const s = cv.width / viewW;   // backing-store px per world px (DPI-aware)
   ctx.setTransform(s, 0, 0, s, 0, 0);
-  const ghostList = [...ghosts.values()].map(g => ({
-    Name: g.Name, Y: g.Y, Dead: g.Dead, ScreenX: g.X - camPan, Leader: g.Name === leaderName, Skin: g.Skin,
-  }));
-  draw(ctx, sim, overlay, ghostList, fps, camPan, mySkin());
+  const ghostList = [];
+  for (const g of [...ghosts.values()]) {
+    if (g.Name === myName) continue;
+    if (!g.cur || now - g.cur.t > 3000) { ghosts.delete(g.Name); continue; }
+    const pos = ghostRenderPos(g, now);
+    ghostList.push({
+      Name: g.Name, Y: pos.y, Dead: g.Dead, ScreenX: pos.x - camPan,
+      Leader: g.Name === leaderName, Skin: g.Skin,
+    });
+  }
+  draw(ctx, sim, overlay, ghostList, fps, camPan, mySkin(), viewW);
 
   frames++;
   if (now - fpsAt >= 500) { fps = Math.round(frames * 1000 / (now - fpsAt)); frames = 0; fpsAt = now; }
@@ -716,6 +763,49 @@ $('btn-skins').addEventListener('click', showSkins);
 $('btn-skins-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
 $('btn-lb').addEventListener('click', showLeaderboard);
 $('btn-lb-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
+
+// ---------- menu: logo pulses to the title track's beat ----------
+// The title.wav is a four-on-the-floor anthem at TITLE_BPM; while the main
+// menu is up, the logo punches on every beat, phase-locked to the audio
+// clock when the music is running (free-running the same tempo before the
+// first user gesture unlocks audio).
+const menuTitle = document.querySelector('#menu .title');
+const reduceMotion = window.matchMedia
+  ? window.matchMedia('(prefers-reduced-motion: reduce)').matches : false;
+let menuTitleTransform = '';
+function animateMenu(nowMs) {
+  if (!menuTitle) return;
+  const hidden = $('menu').hidden || reduceMotion;
+  if (hidden) {
+    if (menuTitleTransform) { menuTitle.style.transform = ''; menuTitleTransform = ''; }
+    return;
+  }
+  let beats = audio.titleBeats();
+  if (beats == null) beats = (nowMs / 1000) * TITLE_BPM / 60;   // pre-gesture free-run
+  const punch = Math.pow(1 - (beats % 1), 3);   // sharp hit on the beat, fast decay
+  const t = `rotate(-2deg) scale(${(1 + 0.055 * punch).toFixed(4)})`;
+  if (t !== menuTitleTransform) { menuTitle.style.transform = t; menuTitleTransform = t; }
+}
+
+// ---------- mute button (bottom-left, above the version badge) ----------
+const MUTE_KEY = 'fwyf-muted';
+let muted = false;
+try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch { }
+function applyMute() {
+  audio.setMuted(muted);
+  const b = $('btn-mute');
+  b.textContent = muted ? '🔇' : '🔊';
+  const label = muted ? 'Unmute' : 'Mute';
+  b.title = label;
+  b.setAttribute('aria-label', label);
+}
+$('btn-mute').addEventListener('click', () => {
+  muted = !muted;
+  try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch { }
+  applyMute();
+  audio.resume();
+});
+applyMute();
 
 // ---------- settings: music + flap-sound volume, persisted ----------
 const VOL_KEY = 'fwyf-volumes';

@@ -24,6 +24,10 @@ const DEAD_FADE = 0.25;  // death: cancel queued audio, briefly fade the active 
 const CLIP_IN = 0.015;   // tiny fade-in so clip joins never click
 const MENU_GAP = 0.3;    // brief silence when moving to/from the main menu
 
+// Tempo of the title track (title.wav is a four-on-the-floor anthem at 128
+// BPM). The main menu pulses its logo to this beat clock.
+export const TITLE_BPM = 128;
+
 // Difficulty -> music phase mapping (TUNE HERE). The sim's difficulty is
 // level = pipes spawned / 4 and effectively caps at level 10 (pipe speed caps
 // there; gap/spacing floor out just before). The recorded phases are spread
@@ -53,6 +57,10 @@ export class AudioEngine {
     this.activeQuacks = 0;
     this.musicGain = null;    // user-adjustable music volume bus
     this.sfxGain = null;      // user-adjustable flap-sound bus
+    this.muted = false;       // master mute (menu button); scales both buses
+    this._musicPct = 100;     // remembered user settings, re-applied on mute toggle
+    this._sfxPct = 100;
+    this._titleStartAt = null;   // audio-clock second the title track started
   }
 
   init() {
@@ -95,6 +103,32 @@ export class AudioEngine {
   }
 
   resume() { if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); }
+
+  // ---- title beat clock (menu logo pulses to the music) ----
+  // Returns fractional beats elapsed since the title track started, using the
+  // AudioContext clock (sample-accurate); null when the title isn't the
+  // current track or audio hasn't started.
+  titleBeats() {
+    if (!this.ctx || this._titleStartAt == null) return null;
+    if (this.mode !== 'track' || !this.cur || this.cur.name !== 'title') return null;
+    if (this.ctx.state !== 'running') return null;
+    return Math.max(0, (this.ctx.currentTime - this._titleStartAt) * TITLE_BPM / 60);
+  }
+
+  // ---- master mute ----
+  setMuted(m) {
+    this.muted = !!m;
+    this._applyVolumes();
+  }
+  _applyVolumes() {
+    if (this.muted) {
+      if (this.musicGain) this.musicGain.gain.value = 0;
+      if (this.sfxGain) this.sfxGain.gain.value = 0;
+    } else {
+      if (this.musicGain) this.musicGain.gain.value = this._musicPct / 100;
+      if (this.sfxGain) this.sfxGain.gain.value = this._sfxPct / 100;
+    }
+  }
 
   // ---- non-gameplay tracks: title / lobby / dead ----
   setTrack(name) {
@@ -293,6 +327,9 @@ export class AudioEngine {
     src.start(t);
     if (prev) this._retire(prev, delay > 0 ? XFADE : fade);
     this.cur = { src, gain, name, kind: 'track', phase: -1, endAt: Infinity, handled: true };
+    // Beat clock for the menu's title animation: zero at the title's first
+    // sample (the scheduled start time, so the MENU_GAP stays in sync).
+    this._titleStartAt = name === 'title' ? t : null;
   }
 
   _retire(clip, fade) {
@@ -320,9 +357,9 @@ export class AudioEngine {
     src.start();
   }
 
-  // ---- user volume settings (0-100) ----
-  setMusicVolume(pct) { if (this.musicGain) this.musicGain.gain.value = pct / 100; }
-  setSfxVolume(pct) { if (this.sfxGain) this.sfxGain.gain.value = pct / 100; }
+  // ---- user volume settings (0-100); master mute overrides both ----
+  setMusicVolume(pct) { this._musicPct = pct; this._applyVolumes(); }
+  setSfxVolume(pct) { this._sfxPct = pct; this._applyVolumes(); }
 
   // ---- debug/testing hook (console: flappyAudio.debugState()) ----
   debugState() {

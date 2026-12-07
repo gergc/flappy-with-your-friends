@@ -63,7 +63,25 @@ public class GameSim
     private double BaseY => WorldHeight / 2.0 - 40 + StartYOffset;
 
     private readonly List<Pipe> _pipes = new();
-    private Random _rng;
+    private int _rngState;
+
+    /// <summary>
+    /// mulberry32 — the exact PRNG the web client uses (wwwroot/js/sim.js).
+    /// The server runs its own authoritative copy of this sim, so the pipe
+    /// layouts must match the clients' bit-for-bit; System.Random's algorithm
+    /// differs from JavaScript's, hence the hand-rolled generator. Seed is
+    /// truncated to 32 bits on both sides.
+    /// </summary>
+    private static int MakeRngSeed(long seed) => unchecked((int)(seed & 0xFFFFFFFFL));
+
+    private double NextDouble()
+    {
+        _rngState = unchecked(_rngState + 0x6D2B79F5);
+        int t = _rngState;
+        t = unchecked((t ^ (t >>> 15)) * (t | 1));
+        t ^= unchecked(t + ((t ^ (t >>> 7)) * (t | 61)));
+        return (uint)(t ^ (t >>> 14)) / 4294967296.0;
+    }
 
     public sealed class Pipe
     {
@@ -111,16 +129,12 @@ public class GameSim
     public GameSim(long seed)
     {
         Seed = seed;
-        _rng = MakeRng(seed);
         Reset();
     }
 
-    private static Random MakeRng(long seed) =>
-        new(unchecked((int)seed ^ (int)(seed >> 32)));
-
     public void Reset()
     {
-        _rng = MakeRng(Seed);
+        _rngState = MakeRngSeed(Seed);
         BirdY = BaseY;
         BirdV = 0;
         Score = 0;
@@ -227,7 +241,7 @@ public class GameSim
         const double margin = 60;
         double gap = GapSize;
         double range = WorldHeight - GroundHeight - margin * 2 - gap;
-        double gapY = margin + _rng.NextDouble() * range;
+        double gapY = margin + NextDouble() * range;
         _pipes.Add(new Pipe { X = x, GapY = gapY, Gap = gap });
         _spawned++;
     }

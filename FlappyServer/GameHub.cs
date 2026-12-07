@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Text;
 using FlappyCore;
@@ -14,9 +15,20 @@ public class GameHub
     private readonly Action<string> _log;
     private readonly Leaderboard _leaderboard;
     private readonly Accounts _accounts;
+    /// <summary>
+    /// Multiplayer input/state update rate cap, per client: at most this many
+    /// flap messages per second are replayed into the authoritative sim. The
+    /// ghost broadcast runs slower (5 Hz) and clients interpolate.
+    /// </summary>
+    private const int MaxUpdatesPerSecond = 20;
+    /// <summary>Ghost snapshots go out this often (5 Hz); clients smooth between them.</summary>
+    private const int GhostIntervalMs = 200;
+
     private readonly object _lock = new();
     private readonly List<Client> _clients = new();
     private bool _roundActive;
+    /// <summary>Increments per round so the sim-loop task can spot it was superseded.</summary>
+    private int _roundId;
 
     private sealed class Client
     {
@@ -36,6 +48,21 @@ public class GameHub
         /// hang forever when a late joiner never finished.
         /// </summary>
         public bool InRound;
+
+        // ---- server-authoritative simulation ----
+        /// <summary>The server's own copy of this player's bird, run from the
+        /// round's shared seed. Positions, deaths and scores come from here —
+        /// client-reported positions are never trusted (anti-cheat).</summary>
+        public GameSim? Sim;
+        /// <summary>server sim frame - client sim frame, estimated from the
+        /// first flap of the round so flaps land on the matching tick.</summary>
+        public long? FlapAlign;
+        /// <summary>Flap targets (server-sim frames), kept sorted; applied as
+        /// the sim steps through them.</summary>
+        public readonly List<long> PendingFlaps = new();
+        /// <summary>Arrival times (ms) of recent flaps, for the 20/s cap.</summary>
+        public readonly List<long> FlapLog = new();
+
         private readonly SemaphoreSlim _send = new(1, 1);
 
         public async Task SendAsync(string json)
@@ -120,32 +147,20 @@ public class GameHub
                         BroadcastLobby();
                         if (r.Ready) _ = TryStartRoundAsync();
                         break;
-                    case Protocol.ScoreMsg s:
-                        lock (_lock) { client.Score = s.Score; client.Finished = s.Finished; }
-                        _leaderboard.Submit(client.Name, s.Score);
-                        _ = CheckRoundEndAsync();
-                        break;
-                    case Protocol.FlapMsg:
+                    case Protocol.FlapMsg f:
                         // Relay flaps so everyone hears every player's quack.
-                        var flapRelay = Protocol.Serialize(new Protocol.FlapMsg { Name = client.Name });
+                        var flapRelay = Protocol.Serialize(new Protocol.FlapMsg { Name = client.Name, F = f.F });
                         foreach (var c in Snapshot())
                             if (!ReferenceEquals(c, client)) await c.SendAsync(flapRelay);
+                        // Authoritative input: replay the flap into the server's
+                        // own sim (rate-capped). Positions/scores/deaths are
+                        // computed HERE — a cheating client cannot claim a
+                        // position, only ask to flap (at most 20 times/second).
+                        EnqueueFlap(client, f.F);
                         break;
-                    case Protocol.GhostMsg g:
-                        var relay = Protocol.Serialize(new Protocol.GhostMsg
-                        {
-                            Name = client.Name,
-                            Y = g.Y,
-                            Dead = g.Dead,
-                            Score = g.Score,
-                            X = g.X,
-                            // Server-side truth: the ghost wears the skin the
-                            // account has equipped, whatever the client claims.
-                            Skin = client.Skin,
-                        });
-                        foreach (var c in Snapshot())
-                            if (!ReferenceEquals(c, client)) await c.SendAsync(relay);
-                        break;
+                    // Client-reported scores and ghost positions are ignored on
+                    // purpose: the server's simulation is the only source of
+                    // truth for where birds are and what they scored.
                 }
             }
         }
@@ -168,18 +183,155 @@ public class GameHub
 
     private async Task TryStartRoundAsync()
     {
+        long seed;
+        var startOffsets = new List<(Client C, int Offset)>();
+        int round;
         lock (_lock)
         {
             if (_roundActive || _clients.Count == 0 || !_clients.All(c => c.Ready)) return;
             _roundActive = true;
+            round = ++_roundId;
+            seed = Random.Shared.NextInt64();
             // Only players present at round start can block round-end; anyone
             // who joins mid-round spectates until the next one.
-            foreach (var c in _clients) { c.Score = 0; c.Finished = false; c.Ready = false; c.InRound = true; }
+            foreach (var c in _clients)
+            {
+                c.Score = 0; c.Finished = false; c.Ready = false; c.InRound = true;
+                // Server-side truth: each bird gets its own start-height offset
+                // (so they don't stack up), chosen and shared by the server —
+                // never randomized client-side. The server sim runs with the
+                // same seed + offset, and the same mulberry32 PRNG as the web
+                // client, so every sim sees the identical course.
+                var offset = Random.Shared.Next(-30, 31);
+                var sim = new GameSim(seed) { StartYOffset = offset, Spectate = true };
+                sim.BeginMultiplayerRound(seed);
+                c.Sim = sim;
+                c.FlapAlign = null;
+                c.PendingFlaps.Clear();
+                c.FlapLog.Clear();
+                startOffsets.Add((c, offset));
+            }
         }
-        var seed = Random.Shared.NextInt64();
         _log($"Round starting (seed {seed}).");
-        var msg = Protocol.Serialize(new Protocol.RoundStartMsg { Seed = seed });
-        foreach (var c in Snapshot()) await c.SendAsync(msg);
+        // Each client is told its OWN start offset (the server's choice).
+        foreach (var (c, offset) in startOffsets)
+            await c.SendAsync(Protocol.Serialize(new Protocol.RoundStartMsg { Seed = seed, StartYOffset = offset }));
+        _ = RunRoundSimsAsync(round);
+    }
+
+    /// <summary>
+    /// Steps every in-round player's authoritative sim in real time (240 Hz
+    /// ticks, flaps applied on their target frame), broadcasts ghost snapshots
+    /// at 5 Hz, and settles scores/deaths the moment a bird dies. This is what
+    /// makes multiplayer positions server-side: clients only ever send flap
+    /// commands.
+    /// </summary>
+    private async Task RunRoundSimsAsync(int round)
+    {
+        var watch = Stopwatch.StartNew();
+        long lastGhostMs = -GhostIntervalMs;   // send a snapshot right away
+        while (_roundActive && round == _roundId)
+        {
+            await Task.Delay(8);
+            long targetFrame = (long)(watch.Elapsed.TotalSeconds * GameSim.TickRate);
+            bool someoneFinished = false;
+
+            foreach (var c in Snapshot())
+            {
+                var sim = c.Sim;
+                if (sim is null) continue;
+
+                int guard = 0;
+                while (sim.Frame < targetFrame && guard++ < GameSim.TickRate)
+                {
+                    ApplyDueFlaps(c, sim.Frame);
+                    sim.Step();
+                }
+                ApplyDueFlaps(c, sim.Frame);   // flaps that arrived "late"
+
+                if (sim.State == GameSim.Phase.Dead && !c.Finished)
+                {
+                    // Death + score are decided by the server's sim, never the
+                    // client's claim.
+                    lock (_lock) { c.Finished = true; c.Score = sim.Score; }
+                    _leaderboard.Submit(c.Name, sim.Score);
+                    someoneFinished = true;
+                }
+            }
+
+            long nowMs = watch.ElapsedMilliseconds;
+            if (nowMs - lastGhostMs >= GhostIntervalMs)
+            {
+                lastGhostMs = nowMs;
+                await BroadcastGhostsAsync();
+            }
+
+            if (someoneFinished) _ = CheckRoundEndAsync();
+        }
+    }
+
+    /// <summary>Replay flaps whose target frame has been reached into the sim.</summary>
+    private void ApplyDueFlaps(Client c, long frame)
+    {
+        if (c.PendingFlaps.Count == 0) return;
+        lock (_lock)
+        {
+            while (c.PendingFlaps.Count > 0 && c.PendingFlaps[0] <= frame)
+            {
+                c.PendingFlaps.RemoveAt(0);
+                c.Sim?.Flap();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Queue a flap for replay into the client's authoritative sim. Flaps are
+    /// rate-capped (MaxUpdatesPerSecond per second — excess is dropped, which
+    /// also defeats spam/cheat floods), and replayed at the sim frame matching
+    /// the client's timestamp so server and client birds stay in step.
+    /// </summary>
+    private void EnqueueFlap(Client client, long clientFrame)
+    {
+        long now = Environment.TickCount64;
+        lock (_lock)
+        {
+            var sim = client.Sim;
+            if (sim is null || sim.State == GameSim.Phase.Dead) return;
+
+            // 20-updates-per-second cap: drop anything beyond the last second.
+            client.FlapLog.RemoveAll(t => now - t >= 1000);
+            if (client.FlapLog.Count >= MaxUpdatesPerSecond) return;
+            client.FlapLog.Add(now);
+
+            if (client.FlapAlign is null)
+                client.FlapAlign = Math.Clamp(sim.Frame - clientFrame, -480, 480);
+            if (client.PendingFlaps.Count < 64)
+            {
+                client.PendingFlaps.Add(clientFrame + client.FlapAlign.Value);
+                client.PendingFlaps.Sort();
+            }
+        }
+    }
+
+    /// <summary>Send every in-round player's current position to the others (5 Hz).</summary>
+    private async Task BroadcastGhostsAsync()
+    {
+        var players = Snapshot().Where(c => c.Sim is not null).ToList();
+        foreach (var c in players)
+        {
+            var sim = c.Sim!;
+            var json = Protocol.Serialize(new Protocol.GhostMsg
+            {
+                Name = c.Name,
+                Y = (int)Math.Round(sim.BirdY),
+                Dead = sim.State == GameSim.Phase.Dead,
+                Score = sim.Score,
+                X = Math.Round(sim.DeathWorldX ?? sim.WorldX),
+                Skin = c.Skin,
+            });
+            foreach (var o in Snapshot())
+                if (!ReferenceEquals(o, c)) await o.SendAsync(json);
+        }
     }
 
     private async Task CheckRoundEndAsync()

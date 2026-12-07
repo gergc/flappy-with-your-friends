@@ -12,10 +12,10 @@ body { background: #123; }
 .sky-deco { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .cloud { position: absolute; background: rgba(255,255,255,.75); border-radius: 50%; filter: blur(2px); }
 /* slow drift so the menu sky feels alive (transform-only: cheap to animate) */
-.cloud { animation: cloud-drift 46s ease-in-out infinite alternate; }
+.cloud { animation: cloud-drift 30s ease-in-out infinite alternate; }
 .c1 { width: 180px; height: 60px; top: 12%; left: 8%; }
-.c2 { width: 240px; height: 70px; top: 30%; right: 6%; animation-duration: 64s; animation-delay: -22s; }
-.c3 { width: 140px; height: 50px; top: 55%; left: 22%; animation-duration: 37s; animation-delay: -11s; }
+.c2 { width: 240px; height: 70px; top: 30%; right: 6%; animation-duration: 42s; animation-delay: -22s; }
+.c3 { width: 140px; height: 50px; top: 55%; left: 22%; animation-duration: 24s; animation-delay: -11s; }
 @keyframes cloud-drift {
   from { transform: translateX(-36px); }
   to   { transform: translateX(52px); }
@@ -33,6 +33,9 @@ body { background: #123; }
 .mb-flight.f1 { top: 16%; animation-duration: 29s; animation-delay: -6s; }
 .mb-flight.f2 { top: 38%; animation: mb-fly-r2l 37s linear infinite; animation-delay: -19s; }
 .mb-flight.f3 { top: 64%; animation-duration: 23s; animation-delay: -13s; }
+.mb-flight.f4 { top: 26%; animation: mb-fly-r2l 31s linear infinite; animation-delay: -3s; }
+.mb-flight.f5 { top: 74%; animation-duration: 41s; animation-delay: -27s; }
+.mb-flight.f6 { top: 47%; animation: mb-fly-r2l 26s linear infinite; animation-delay: -16s; }
 @keyframes mb-fly-l2r {
   from { transform: translateX(-80px); }
   to   { transform: translateX(calc(100vw + 80px)); }
@@ -148,6 +151,16 @@ body { background: #123; }
   color: rgba(60,60,60,.55); font: 600 15px "Segoe UI", sans-serif;
   user-select: none;
 }
+
+/* mute toggle, bottom-left just above the version badge — same glossy
+   arcade language as the menu buttons, in the cool grey "alt" palette */
+#btn-mute {
+  position: absolute; left: 12px; bottom: 40px; z-index: 2;
+  width: 48px; height: 48px; padding: 0;
+  font-size: 21px; line-height: 1; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+}
+#btn-mute:active { transform: translateY(3px); box-shadow: 0 1px 0 #4d5a63, 0 3px 6px rgba(0,0,0,.3); }
 
 /* ---------- global chat (main menu) ---------- */
 /* Same arcade language as the buttons and name plate: cream gradient panel,

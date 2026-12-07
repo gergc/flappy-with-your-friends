@@ -191,8 +191,12 @@ public static class Bootstrap
         ChatPost? post;
         try { post = await ctx.Request.ReadFromJsonAsync<ChatPost>(); }
         catch { return Results.BadRequest(); }
-        var name = ResolveAccountName(ctx, accounts) ?? post?.Name;
-        var msg = chat.Post(name, post?.Text);
+        var account = ResolveAccountName(ctx, accounts);
+        var name = account ?? post?.Name;
+        // The level shown beside a chat name comes from the signed-in account,
+        // stamped here server-side — a guest (or an impostor) gets none.
+        var level = account is null ? null : accounts.GetProfile(account)?.Level;
+        var msg = chat.Post(name, post?.Text, level);
         return msg is null ? Results.BadRequest() : Results.Json(msg);
     }
 

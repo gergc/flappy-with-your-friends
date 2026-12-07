@@ -16,6 +16,43 @@ void Check(bool ok, string name)
     if (!ok) failures++;
 }
 
+// Local autopilot: mirrors a web client — runs its own replica of the
+// round's sim, flaps to thread the gap ahead, and reports each flap to the
+// server exactly like the real client does (type flap + the replica's sim
+// frame). Positions are never reported, so whatever scores appear in the
+// round result came from the server's own authoritative simulation.
+async Task AutoFlyAsync(WsClient cl, long seed, int startYOffset, int flyMs, CancellationToken ct)
+{
+    var replica = new GameSim(seed);
+    replica.StartYOffset = startYOffset;
+    replica.BeginMultiplayerRound(seed);
+    var watch = System.Diagnostics.Stopwatch.StartNew();
+    while (watch.ElapsedMilliseconds < flyMs
+           && replica.State != GameSim.Phase.Dead
+           && !ct.IsCancellationRequested)
+    {
+        await Task.Delay(16);
+        long target = (long)(watch.Elapsed.TotalSeconds * GameSim.TickRate);
+        while (replica.Frame < target && replica.State != GameSim.Phase.Dead)
+        {
+            if (replica.State == GameSim.Phase.Playing)
+            {
+                var pipe = replica.Pipes.FirstOrDefault(p =>
+                    p.X + GameSim.PipeWidth > GameSim.BirdX - GameSim.BirdRadius);
+                // Aim slightly below gap center: a flap's apex (~73 px up)
+                // then stays inside the gap even at the worst timing.
+                double goal = pipe is null ? 300 : pipe.GapY + pipe.Gap / 2 + 15;
+                if (replica.BirdY > goal && replica.BirdV > -100)
+                {
+                    replica.Flap();
+                    await cl.Send(new Protocol.FlapMsg { F = replica.Frame });
+                }
+            }
+            replica.Step();
+        }
+    }
+}
+
 // ============ 1. sim: determinism, ramp, countdown, spectate ============
 
 // Gentle autopilot: flap when sinking below a target height so the bird
@@ -160,6 +197,8 @@ void Check(bool ok, string name)
     var ra = await a.RecvType("roundStart");
     var rb = await b.RecvType("roundStart");
     Check(ra.GetProperty("seed").GetInt64() == rb.GetProperty("seed").GetInt64(), "both clients get the same round seed");
+    Check(ra.TryGetProperty("startYOffset", out _) && rb.TryGetProperty("startYOffset", out _),
+        "roundStart carries the server-chosen start offset");
 
     // A late joiner mid-round must NOT block the round from ending — this
     // used to hang everyone on the "round over" screen forever.
@@ -168,22 +207,31 @@ void Check(bool ok, string name)
     await c.Send(new Protocol.JoinMsg { Name = "Late" });
     await c.RecvType("joined");
 
-    await a.Send(new Protocol.GhostMsg { Y = 100, Dead = false, Score = 0, X = 90 });
-    var g = await b.RecvType("ghost");
-    Check(g.GetProperty("name").GetString() == "Ann", "ghost relay carries the sender's name");
+    // Ghosts are now SERVER-computed and pushed at 5 Hz: b receives Ann's
+    // position without Ann ever reporting it.
+    var g = await b.RecvType("ghost", 15000);
+    Check(g.GetProperty("name").GetString() == "Ann", "server broadcasts Ann's position as a ghost");
 
-    await a.Send(new Protocol.FlapMsg());
+    await a.Send(new Protocol.FlapMsg { F = 0 });
     var f = await b.RecvType("flap");
     Check(f.GetProperty("type").GetString() == "flap", "flap relay reaches other players");
 
-    await a.Send(new Protocol.ScoreMsg { Score = 5, Finished = true });
-    await b.Send(new Protocol.ScoreMsg { Score = 3, Finished = true });
-    var res = await a.RecvType("roundResult");
+    // Positions, deaths and scores are server-authoritative: Bob reports
+    // nothing and crashes; Ann's autopilot flies the course and scores. The
+    // round ends when both server sims die, ranked by the SERVER's scores.
+    using var flyCts = new CancellationTokenSource();
+    var flying = AutoFlyAsync(a, ra.GetProperty("seed").GetInt64(),
+        ra.GetProperty("startYOffset").GetInt32(), 9000, flyCts.Token);
+    var res = await a.RecvType("roundResult", 40000);
+    flyCts.Cancel();
+    try { await flying; } catch { }
     var standings = res.GetProperty("standings").EnumerateArray().ToList();
     Check(standings.Count == 2
         && standings[0].GetProperty("name").GetString() == "Ann"
-        && standings[1].GetProperty("name").GetString() == "Bob",
-        "round ends despite a mid-round joiner, and ranks Ann over Bob");
+        && standings[0].GetProperty("score").GetInt32() > 0
+        && standings[1].GetProperty("name").GetString() == "Bob"
+        && standings[1].GetProperty("score").GetInt32() == 0,
+        "server-authoritative round: Ann's flown score outranks Bob's crash, despite a mid-round joiner");
 
     // MP scores land on the all-time leaderboard, queryable over HTTP.
     using (var http = new HttpClient { BaseAddress = new Uri(url) })
@@ -195,7 +243,7 @@ void Check(bool ok, string name)
         var lb = await http.GetStringAsync("/api/leaderboard");
         using var lbDoc = JsonDocument.Parse(lb);
         var entries = lbDoc.RootElement.GetProperty("entries").EnumerateArray().ToList();
-        Check(entries.Any(e => e.GetProperty("name").GetString() == "Ann" && e.GetProperty("score").GetInt32() == 5)
+        Check(entries.Any(e => e.GetProperty("name").GetString() == "Ann" && e.GetProperty("score").GetInt32() >= 1)
             && entries.Any(e => e.GetProperty("name").GetString() == "Zed" && e.GetProperty("score").GetInt32() == 42)
             && entries[0].GetProperty("score").GetInt32() >= entries[^1].GetProperty("score").GetInt32(),
             "leaderboard endpoint returns MP + SP scores, best first");
@@ -287,6 +335,12 @@ void Check(bool ok, string name)
         Check(all.Any(m => m.GetProperty("name").GetString() == "Flappy" && m.GetProperty("text").GetString() == "really me")
             && !all.Any(m => m.GetProperty("name").GetString() == "Impostor"),
             "signed-in chat overrides the posted name with the account name");
+        Check(all.Any(m => m.GetProperty("name").GetString() == "Flappy"
+            && m.TryGetProperty("level", out var lv) && lv.GetInt32() == 0),
+            "signed-in chat stamps the account level server-side");
+        Check(all.Any(m => m.GetProperty("name").GetString() == "Ann"
+            && (!m.TryGetProperty("level", out var lv2) || lv2.ValueKind != JsonValueKind.Number)),
+            "guest chat carries no level");
 
         var outp = await auth.PostAsync("/api/auth/logout",
             new StringContent("", Encoding.UTF8, "application/json"));
@@ -328,11 +382,18 @@ void Check(bool ok, string name)
     await a.Send(new Protocol.JoinMsg { Name = "Impostor" });
     await a.RecvType("joined");
     await a.Send(new Protocol.ReadyMsg { Ready = true });
-    await a.RecvType("roundStart");
-    await a.Send(new Protocol.ScoreMsg { Score = 7, Finished = true });
-    var res = await a.RecvType("roundResult");
+    var ra = await a.RecvType("roundStart");
+    // The client never reports a score — its autopilot only sends flaps, and
+    // the server's own sim decides how far MpAce gets.
+    using var flyCts = new CancellationTokenSource();
+    var flying = AutoFlyAsync(a, ra.GetProperty("seed").GetInt64(),
+        ra.GetProperty("startYOffset").GetInt32(), 6000, flyCts.Token);
+    var res = await a.RecvType("roundResult", 30000);
+    flyCts.Cancel();
+    try { await flying; } catch { }
     var standings = res.GetProperty("standings").EnumerateArray().ToList();
-    Check(standings.Count == 1 && standings[0].GetProperty("name").GetString() == "MpAce",
+    Check(standings.Count == 1 && standings[0].GetProperty("name").GetString() == "MpAce"
+        && standings[0].GetProperty("score").GetInt32() > 0,
         "signed-in WS client joins under the account name, not the claimed one");
 
     var me = JsonDocument.Parse(await http.GetStringAsync("/api/auth/me")).RootElement;

@@ -21,6 +21,11 @@ public class Chat
         public string Name { get; set; } = "";
         public string Text { get; set; } = "";
         public DateTime WhenUtc { get; set; }
+        /// <summary>
+        /// Account level at post time, stamped server-side (never client-supplied);
+        /// null for guests. Rendered as "&lt;Name - Level X&gt;" by the client.
+        /// </summary>
+        public int? Level { get; set; }
     }
 
     private readonly string _path;
@@ -43,7 +48,7 @@ public class Chat
     }
 
     /// <summary>Store one message. Returns the stored message, or null when rejected (blank name/text).</summary>
-    public Message? Post(string? name, string? text)
+    public Message? Post(string? name, string? text, int? level = null)
     {
         name = Clean(name ?? "").Trim();
         text = Clean(text ?? "").Trim();
@@ -53,7 +58,7 @@ public class Chat
 
         lock (_lock)
         {
-            var msg = new Message { Name = name, Text = text, WhenUtc = DateTime.UtcNow };
+            var msg = new Message { Name = name, Text = text, WhenUtc = DateTime.UtcNow, Level = level };
             _messages.Add(msg);
             if (_messages.Count > MaxHistory)
                 _messages.RemoveRange(0, _messages.Count - MaxHistory);
