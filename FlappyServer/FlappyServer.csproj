@@ -5,9 +5,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>FlappyServer</AssemblyName>
     <RootNamespace>FlappyServer</RootNamespace>
-    <Version>1.2.1</Version>
-    <FileVersion>1.2.1</FileVersion>
-    <AssemblyVersion>1.2.1</AssemblyVersion>
+    <Version>1.3.0</Version>
+    <FileVersion>1.3.0</FileVersion>
+    <AssemblyVersion>1.3.0</AssemblyVersion>
     <Product>Flappy With Your Friends Server</Product>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>

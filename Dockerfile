@@ -16,5 +16,9 @@ ENV PORT=8080
 # Leaderboard persistence: point this at a mounted volume to keep scores
 # across container rebuilds (e.g. -v /mnt/user/appdata/flappy:/app/data).
 ENV LEADERBOARD_FILE=/app/data/leaderboard.json
+# Global chat history lives in the same volume (chat.json).
+ENV CHAT_FILE=/app/data/chat.json
+# Player accounts (hashed passwords + session tokens) in the same volume.
+ENV ACCOUNTS_FILE=/app/data/accounts.json
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "FlappyServer.dll"]

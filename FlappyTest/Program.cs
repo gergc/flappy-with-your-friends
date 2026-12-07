@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.WebSockets;
 using System.Reflection;
 using System.Text;
@@ -138,7 +139,9 @@ void Check(bool ok, string name)
 
 {
     var lbPath = Path.Combine(Path.GetTempPath(), $"flappy-lb-test-{Guid.NewGuid():N}.json");
-    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(lbPath));
+    var chatPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-test-{Guid.NewGuid():N}.json");
+    var accountsPath = Path.Combine(Path.GetTempPath(), $"flappy-acc-test-{Guid.NewGuid():N}.json");
+    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(lbPath), chat: new Chat(chatPath), accounts: new Accounts(accountsPath));
     await app.StartAsync();
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
@@ -205,11 +208,70 @@ void Check(bool ok, string name)
         using var manDoc = JsonDocument.Parse(man);
         Check(manDoc.RootElement.TryGetProperty("phases", out _),
             "GET /api/music serves the gameplay phase manifest");
+
+        // Global chat: post a message, then read it back through the history endpoint.
+        var chatPost = await http.PostAsync("/api/chat",
+            new StringContent("""{"name":"Ann","text":"hello world"}""", Encoding.UTF8, "application/json"));
+        Check(chatPost.IsSuccessStatusCode, "POST /api/chat accepted");
+
+        var chatGet = await http.GetStringAsync("/api/chat");
+        using var chatDoc = JsonDocument.Parse(chatGet);
+        var msgs = chatDoc.RootElement.GetProperty("messages").EnumerateArray().ToList();
+        Check(msgs.Any(m => m.GetProperty("name").GetString() == "Ann"
+            && m.GetProperty("text").GetString() == "hello world"),
+            "GET /api/chat returns the posted message");
+
+        var chatBad = await http.PostAsync("/api/chat",
+            new StringContent("""{"name":"Ann","text":""}""", Encoding.UTF8, "application/json"));
+        Check(!chatBad.IsSuccessStatusCode, "chat rejects a blank message");
+    }
+
+    // ---- accounts over HTTP: signup, me, duplicate, wrong password,
+    //      name override on chat, logout ----
+    using (var auth = new HttpClient { BaseAddress = new Uri(url) })
+    {
+        var me0 = await auth.GetAsync("/api/auth/me");
+        Check(me0.StatusCode == HttpStatusCode.Unauthorized, "guest has no session");
+
+        var up = await auth.PostAsync("/api/auth/signup",
+            new StringContent("""{"name":"Flappy","password":"hunter2"}""", Encoding.UTF8, "application/json"));
+        Check(up.IsSuccessStatusCode, "signup succeeds");
+
+        var me1 = await auth.GetStringAsync("/api/auth/me");
+        using var meDoc = JsonDocument.Parse(me1);
+        Check(meDoc.RootElement.GetProperty("name").GetString() == "Flappy", "me returns the account name after signup");
+
+        var dup = await auth.PostAsync("/api/auth/signup",
+            new StringContent("""{"name":"flappy","password":"x"}""", Encoding.UTF8, "application/json"));
+        Check(!dup.IsSuccessStatusCode, "signup rejects a duplicate username (case-insensitive)");
+
+        var bad = await auth.PostAsync("/api/auth/login",
+            new StringContent("""{"name":"Flappy","password":"wrong"}""", Encoding.UTF8, "application/json"));
+        Check(bad.StatusCode == HttpStatusCode.Unauthorized, "login rejects a wrong password");
+
+        // Signed-in posts carry the account name, not whatever the client claims.
+        var cp = await auth.PostAsync("/api/chat",
+            new StringContent("""{"name":"Impostor","text":"really me"}""", Encoding.UTF8, "application/json"));
+        Check(cp.IsSuccessStatusCode, "chat post accepted while signed in");
+        var chatAll = await auth.GetStringAsync("/api/chat");
+        using var chatAllDoc = JsonDocument.Parse(chatAll);
+        var all = chatAllDoc.RootElement.GetProperty("messages").EnumerateArray().ToList();
+        Check(all.Any(m => m.GetProperty("name").GetString() == "Flappy" && m.GetProperty("text").GetString() == "really me")
+            && !all.Any(m => m.GetProperty("name").GetString() == "Impostor"),
+            "signed-in chat overrides the posted name with the account name");
+
+        var outp = await auth.PostAsync("/api/auth/logout",
+            new StringContent("", Encoding.UTF8, "application/json"));
+        Check(outp.IsSuccessStatusCode, "logout succeeds");
+        var me2 = await auth.GetAsync("/api/auth/me");
+        Check(me2.StatusCode == HttpStatusCode.Unauthorized, "me is guest again after logout");
     }
 
     a.Dispose(); b.Dispose(); c.Dispose();
     await app.StopAsync();
     File.Delete(lbPath);
+    File.Delete(chatPath);
+    File.Delete(accountsPath);
 }
 
 // ============ 4. leaderboard: best-per-player + persistence ============
@@ -228,6 +290,63 @@ void Check(bool ok, string name)
 
     var reloaded = new Leaderboard(path);
     Check(reloaded.Top(10).Count == 2, "leaderboard persists across restarts");
+    File.Delete(path);
+}
+
+// ============ 5. global chat: validation, cap, persistence ============
+
+{
+    var path = Path.Combine(Path.GetTempPath(), $"flappy-chat-unit-{Guid.NewGuid():N}.json");
+    var chat = new Chat(path);
+
+    Check(chat.Post("Ann", "hi") is { Text: "hi" }, "chat accepts a normal message");
+    Check(chat.Post("  ", "hi") is null && chat.Post("Ann", "   ") is null,
+        "chat rejects blank name or text");
+    Check(chat.Post("Ann", new string('x', 500))!.Text.Length == Chat.MaxTextLength,
+        "chat caps message length");
+    Check(chat.Post("AVeryLongPlayerNameIndeed", "hi")!.Name.Length == Chat.MaxNameLength,
+        "chat caps name length");
+
+    // Strip control characters so a message can't smuggle newlines or escapes.
+    Check(chat.Post("Ann", "ab\u0000cd\u001b")!.Text == "abcd", "chat strips control characters");
+
+    // History is capped at the most recent MaxHistory messages, oldest first.
+    // (4 valid warm-up messages above + MaxHistory+25 = MaxHistory+29 stored;
+    // the oldest 29 fall off, so the window starts at "m25".)
+    for (int i = 0; i < Chat.MaxHistory + 25; i++) chat.Post("Bob", "m" + i);
+    var hist = chat.History();
+    Check(hist.Count == Chat.MaxHistory
+        && hist[0].Text == "m25" && hist[^1].Text == "m" + (Chat.MaxHistory + 24),
+        "chat keeps only the newest MaxHistory messages, oldest first");
+
+    var reloaded = new Chat(path);
+    Check(reloaded.History().Count == Chat.MaxHistory, "chat persists across restarts");
+    File.Delete(path);
+}
+
+// ============ 6. accounts: hashing, persistence, sessions ============
+
+{
+    var path = Path.Combine(Path.GetTempPath(), $"flappy-acc-unit-{Guid.NewGuid():N}.json");
+    var acc = new Accounts(path);
+
+    var up = acc.Signup("Zed", "s3cr3t-pw");
+    Check(up.Error is null && up.Name == "Zed" && up.Token.Length > 0, "signup returns a session token");
+    Check(acc.Login("zed", "s3cr3t-pw").Error is null, "login is case-insensitive on the username");
+    Check(acc.Login("Zed", "wrong").Error is not null, "login rejects a wrong password");
+    Check(acc.Signup("zed", "other").Error is not null, "signup rejects a duplicate username");
+    Check(acc.Signup("", "pw").Error is not null && acc.Signup("Zed2", "").Error is not null,
+        "signup rejects blank username or password");
+
+    // The file must hold hashes, never the plain-text password.
+    Check(!File.ReadAllText(path).Contains("s3cr3t-pw"), "password is stored hashed, not in plain text");
+
+    // "Server restart": a fresh store over the same file keeps everything.
+    var reloaded = new Accounts(path);
+    Check(reloaded.ResolveSession(up.Token) == "Zed", "session tokens survive a restart");
+    Check(reloaded.Login("Zed", "s3cr3t-pw").Error is null, "password hashes survive a restart");
+    reloaded.Logout(up.Token);
+    Check(reloaded.ResolveSession(up.Token) is null, "logout invalidates the token");
     File.Delete(path);
 }
 

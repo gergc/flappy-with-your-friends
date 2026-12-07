@@ -4,12 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Flappy With Your Friends</title>
+<link rel="icon" type="image/x-icon" href="favicon.ico">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <!-- ============ main menu ============ -->
   <div id="menu" class="screen">
     <div class="sky-deco"><span class="cloud c1"></span><span class="cloud c2"></span><span class="cloud c3"></span></div>
+
+    <!-- account widget, top right -->
+    <div id="account">
+      <button id="btn-login" class="glossy alt small">Log in</button>
+      <span id="account-name" hidden></span>
+      <button id="btn-logout" class="glossy alt small" hidden>Log out</button>
+    </div>
+
     <h1 class="title">FLAPPY WITH<br>YOUR FRIENDS</h1>
     <input id="menu-name" maxlength="16" placeholder="Your name" autocomplete="off" spellcheck="false">
     <div class="menu-buttons">
@@ -20,6 +29,20 @@
     </div>
     <p class="foot">ready up and fly together</p>
     <div id="app-version"></div>
+
+    <!-- global chat (menu only) -->
+    <button id="chat-toggle" class="glossy" title="Chat" aria-label="Open chat">💬</button>
+    <div id="chat" aria-label="Global chat">
+      <div id="chat-head">
+        <span id="chat-title">GLOBAL CHAT</span>
+        <button id="chat-close" title="Close chat" aria-label="Close chat">✕</button>
+      </div>
+      <ul id="chat-log"></ul>
+      <form id="chat-form" autocomplete="off">
+        <input id="chat-input" maxlength="200" placeholder="Say something…" aria-label="Chat message">
+        <button id="chat-send" class="glossy" type="submit">Send</button>
+      </form>
+    </div>
   </div>
 
   <!-- ============ game screen ============ -->
@@ -76,6 +99,21 @@
     </div>
     <div class="menu-buttons">
       <button id="btn-settings-back" class="glossy">Back</button>
+    </div>
+  </div>
+
+  <!-- ============ account sign-in / sign-up overlay ============ -->
+  <div id="auth" class="overlay" hidden>
+    <h1 class="title small">ACCOUNT</h1>
+    <div class="auth-card">
+      <input id="auth-user" maxlength="16" placeholder="Username" autocomplete="username" spellcheck="false" aria-label="Username">
+      <input id="auth-pass" type="password" maxlength="128" placeholder="Password" autocomplete="current-password" aria-label="Password">
+      <p id="auth-err" class="auth-err"></p>
+      <div class="auth-buttons">
+        <button id="btn-auth-login" class="glossy">Log in</button>
+        <button id="btn-auth-signup" class="glossy alt">Sign up</button>
+      </div>
+      <button id="btn-auth-back" class="auth-back">Back</button>
     </div>
   </div>
 

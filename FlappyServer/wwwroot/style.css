@@ -79,6 +79,138 @@ body { background: #123; }
   user-select: none;
 }
 
+/* ---------- global chat (main menu) ---------- */
+/* Same arcade language as the buttons and name plate: cream gradient panel,
+   brown border, glossy orange header. Wide screens get a permanent side
+   panel; narrow screens use the 💬 tab to open it as a bottom sheet. */
+#chat {
+  position: fixed; right: 14px; bottom: 14px;
+  width: clamp(260px, 27vw, 330px); height: min(58vh, 460px);
+  display: flex; flex-direction: column; z-index: 5;
+  background: linear-gradient(#fffbe8, #ffe9b8);
+  border: 3px solid #a85a10; border-radius: 14px;
+  box-shadow: 0 5px 0 #a85a10, 0 10px 18px rgba(0,0,0,.3), inset 0 2px 3px rgba(255,255,255,.7);
+}
+#chat-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 12px;
+  background: linear-gradient(#ffcf7d 0%, #ff9d2e 45%, #f28018 50%, #ff9d2e 100%);
+  border-bottom: 3px solid #a85a10; border-radius: 11px 11px 0 0;
+}
+#chat-title {
+  font: 900 14px "Segoe UI", sans-serif; letter-spacing: 2px;
+  color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.45);
+}
+#chat-close {
+  display: none;
+  font: 700 14px "Segoe UI", sans-serif; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.45);
+  background: rgba(122,74,18,.55); border: 2px solid #7a4a12; border-radius: 8px;
+  width: 26px; height: 26px; line-height: 1; cursor: pointer; padding: 0;
+}
+#chat-close:hover { background: rgba(122,74,18,.8); }
+
+#chat-log {
+  list-style: none; flex: 1; overflow-y: auto;
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 10px; overscroll-behavior: contain;
+}
+#chat-log li {
+  background: rgba(255,255,255,.78); border: 2px solid #c9924a;
+  border-radius: 10px; padding: 5px 10px;
+}
+#chat-log li.me { border-color: #ff9d2e; background: #fff3d6; }
+#chat-log li.empty {
+  background: none; border: none; text-align: center;
+  color: rgba(91,60,16,.55); font-style: italic; font-size: 13px;
+}
+#chat-log .meta { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+#chat-log .who { font: 800 12px "Segoe UI", sans-serif; color: #7a4a12; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#chat-log .when { font: 600 10px "Segoe UI", sans-serif; color: #5f4310; flex: none; }
+#chat-log .txt { font: 600 13px "Segoe UI", sans-serif; color: #3a2a10; overflow-wrap: anywhere; }
+
+#chat-form {
+  display: flex; gap: 8px; padding: 9px 10px;
+  border-top: 3px solid #a85a10; border-radius: 0 0 11px 11px;
+  background: linear-gradient(#ffe9b8, #ffcf7d);
+}
+#chat-input {
+  flex: 1; min-width: 0;
+  font: 600 14px "Segoe UI", sans-serif;
+  padding: 8px 12px; border-radius: 10px; border: 2px solid #a85a10;
+  background: #fffbe8; color: #5b3c10; outline: none;
+}
+#chat-input:focus { border-color: #ff9d2e; }
+#chat-input::placeholder { color: rgba(91,60,16,.45); }
+#chat-send {
+  padding: 8px 16px; font-size: 15px; border-radius: 10px;
+  box-shadow: 0 3px 0 #a85a10, 0 5px 10px rgba(0,0,0,.25), inset 0 2px 3px rgba(255,255,255,.7);
+}
+#chat-send:active { transform: translateY(2px); box-shadow: 0 1px 0 #a85a10, 0 2px 6px rgba(0,0,0,.25); }
+
+/* the 💬 tab only exists on narrow screens (bottom sheet mode) */
+#chat-toggle {
+  display: none;
+  position: fixed; right: 14px; bottom: 40px; z-index: 5;
+  padding: 10px 15px; font-size: 19px; border-radius: 999px; line-height: 1;
+}
+
+@media (max-width: 899px) {
+  #chat-toggle { display: block; }
+  #chat {
+    display: none;
+    right: 10px; left: 10px; bottom: 10px;
+    width: auto; height: min(48vh, 380px);
+  }
+  #chat.open { display: flex; }
+  #chat-close { display: block; }
+}
+
+/* ---------- account widget (top-right of the main menu) ---------- */
+#account {
+  position: absolute; top: 12px; right: 12px; z-index: 3;
+  display: flex; align-items: center; gap: 8px;
+}
+#account .glossy.small {
+  padding: 8px 16px; font-size: 13px; border-radius: 10px;
+  box-shadow: 0 3px 0 #4d5a63, 0 6px 10px rgba(0,0,0,.25), inset 0 2px 3px rgba(255,255,255,.7);
+}
+#account .glossy.small:active { transform: translateY(2px); box-shadow: 0 1px 0 #4d5a63, 0 2px 6px rgba(0,0,0,.25); }
+#account-name {
+  font: 800 14px "Segoe UI", sans-serif; color: #5b3c10;
+  background: linear-gradient(#fffbe8, #ffe9b8);
+  border: 3px solid #a85a10; border-radius: 12px; padding: 7px 14px;
+  box-shadow: 0 3px 0 #a85a10, 0 6px 10px rgba(0,0,0,.25), inset 0 2px 3px rgba(255,255,255,.8);
+  max-width: 42vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* ---------- account sign-in / sign-up overlay ---------- */
+.auth-card {
+  margin-top: 4vmin; z-index: 1;
+  width: min(88vw, 380px);
+  display: flex; flex-direction: column; gap: 12px; align-items: stretch;
+  background: linear-gradient(#fffbe8, #ffe9b8);
+  border: 3px solid #a85a10; border-radius: 14px;
+  box-shadow: 0 5px 0 #a85a10, 0 10px 18px rgba(0,0,0,.35), inset 0 2px 3px rgba(255,255,255,.7);
+  padding: 22px 22px 16px;
+}
+.auth-card input {
+  font: 600 16px "Segoe UI", sans-serif;
+  padding: 10px 14px; border-radius: 10px; border: 2px solid #a85a10;
+  background: #fffbe8; color: #5b3c10; outline: none; text-align: center;
+}
+.auth-card input:focus { border-color: #ff9d2e; }
+.auth-card input::placeholder { color: rgba(91,60,16,.45); }
+.auth-err { color: #a12626; font: 600 13px "Segoe UI", sans-serif; text-align: center; min-height: 16px; }
+.auth-buttons { display: flex; gap: 10px; justify-content: center; }
+.auth-buttons .glossy { padding: 10px 22px; font-size: 16px; border-radius: 12px; }
+.auth-back {
+  align-self: center;
+  font: 600 13px "Segoe UI", sans-serif; color: rgba(223,239,242,.6);
+  background: none; border: none; cursor: pointer; padding: 4px 10px;
+  text-decoration: underline;
+}
+.auth-back:hover { color: #dfeff2; }
+
 /* ---------- game ---------- */
 #game { flex-direction: row; background: #0b2530; gap: 0; }
 #field-wrap { position: relative; height: 100%; display: flex; align-items: center; justify-content: center; }

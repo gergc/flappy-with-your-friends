@@ -10,7 +10,7 @@ namespace FlappyServer;
 /// </summary>
 public static class Bootstrap
 {
-    public static WebApplication Create(Action<string>? log = null, string? url = null, Leaderboard? leaderboard = null)
+    public static WebApplication Create(Action<string>? log = null, string? url = null, Leaderboard? leaderboard = null, Chat? chat = null, Accounts? accounts = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -19,6 +19,8 @@ public static class Bootstrap
 
         var app = builder.Build();
         leaderboard ??= new Leaderboard();
+        chat ??= new Chat();
+        accounts ??= new Accounts();
         var hub = new GameHub(log ?? (msg => Console.WriteLine($"[flappy] {msg}")), leaderboard);
 
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
@@ -32,15 +34,41 @@ public static class Bootstrap
                 ctx.Response.StatusCode = StatusCodes.Status400BadRequest;
                 return;
             }
+            // A signed-in browser's session cookie rides along on the WebSocket
+            // handshake, so the lobby can trust the account name over whatever
+            // the client claims in the join message.
+            var accountName = ResolveAccountName(ctx, accounts);
             using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
-            await hub.HandleAsync(ws);
+            await hub.HandleAsync(ws, accountName);
+        });
+
+        // ---- accounts: sign up / log in / log out / who am I ----
+        app.MapGet("/api/auth/me", (HttpContext ctx) =>
+        {
+            var name = ResolveAccountName(ctx, accounts);
+            return name is null ? Results.Unauthorized() : Results.Json(new { name });
+        });
+
+        app.MapPost("/api/auth/signup", (Func<HttpContext, Task<IResult>>)(ctx => AuthAsync(ctx, accounts, signup: true)));
+        app.MapPost("/api/auth/login", (Func<HttpContext, Task<IResult>>)(ctx => AuthAsync(ctx, accounts, signup: false)));
+
+        app.MapPost("/api/auth/logout", (HttpContext ctx) =>
+        {
+            accounts.Logout(ctx.Request.Cookies[Accounts.CookieName]);
+            ctx.Response.Cookies.Delete(Accounts.CookieName);
+            return Results.Ok();
         });
 
         // ---- leaderboard API (shared by MP rounds and single-player scores) ----
         app.MapGet("/api/leaderboard", () =>
             Results.Json(new { entries = leaderboard.Top(10) }));
 
-        app.MapPost("/api/score", (Func<HttpContext, Task<IResult>>)(ctx => PostScoreAsync(ctx, leaderboard)));
+        app.MapPost("/api/score", (Func<HttpContext, Task<IResult>>)(ctx => PostScoreAsync(ctx, leaderboard, accounts)));
+
+        // ---- global chat (main menu): history on GET, post on POST ----
+        app.MapGet("/api/chat", () => Results.Json(new { messages = chat.History() }));
+
+        app.MapPost("/api/chat", (Func<HttpContext, Task<IResult>>)(ctx => PostChatAsync(ctx, chat, accounts)));
 
         app.MapGet("/health", () => Results.Json(new { ok = true, players = hub.PlayerCount() }));
 
@@ -72,17 +100,59 @@ public static class Bootstrap
         return info;
     }
 
-    private static async Task<IResult> PostScoreAsync(HttpContext ctx, Leaderboard leaderboard)
+    private static async Task<IResult> PostScoreAsync(HttpContext ctx, Leaderboard leaderboard, Accounts accounts)
     {
         ScorePost? post;
         try { post = await ctx.Request.ReadFromJsonAsync<ScorePost>(); }
         catch { return Results.BadRequest(); }
-        if (post is null || string.IsNullOrWhiteSpace(post.Name) ||
-            post.Score < 0 || post.Score > Leaderboard.MaxScore)
+        // Signed-in players score under their account name; the posted name is
+        // only trusted for guests.
+        var name = ResolveAccountName(ctx, accounts) ?? post?.Name;
+        if (string.IsNullOrWhiteSpace(name) ||
+            post!.Score < 0 || post.Score > Leaderboard.MaxScore)
             return Results.BadRequest();
-        leaderboard.Submit(post.Name, post.Score);
+        leaderboard.Submit(name, post.Score);
         return Results.Ok();
     }
 
+    private static async Task<IResult> PostChatAsync(HttpContext ctx, Chat chat, Accounts accounts)
+    {
+        ChatPost? post;
+        try { post = await ctx.Request.ReadFromJsonAsync<ChatPost>(); }
+        catch { return Results.BadRequest(); }
+        var name = ResolveAccountName(ctx, accounts) ?? post?.Name;
+        var msg = chat.Post(name, post?.Text);
+        return msg is null ? Results.BadRequest() : Results.Json(msg);
+    }
+
+    private static async Task<IResult> AuthAsync(HttpContext ctx, Accounts accounts, bool signup)
+    {
+        AuthPost? post;
+        try { post = await ctx.Request.ReadFromJsonAsync<AuthPost>(); }
+        catch { return Results.BadRequest(); }
+        var result = signup
+            ? accounts.Signup(post?.Name, post?.Password)
+            : accounts.Login(post?.Name, post?.Password);
+        if (result.Error is not null)
+            return Results.Json(new { error = result.Error }, statusCode: signup ? StatusCodes.Status400BadRequest : StatusCodes.Status401Unauthorized);
+
+        // Long-lived HttpOnly cookie: the session hash lives in accounts.json,
+        // so staying signed in survives server restarts.
+        ctx.Response.Cookies.Append(Accounts.CookieName, result.Token!, new CookieOptions
+        {
+            HttpOnly = true,
+            SameSite = SameSiteMode.Lax,
+            Path = "/",
+            MaxAge = TimeSpan.FromDays(365),
+        });
+        return Results.Json(new { name = result.Name });
+    }
+
+    /// <summary>Account name behind a session cookie, or null for guests.</summary>
+    private static string? ResolveAccountName(HttpContext ctx, Accounts accounts) =>
+        accounts.ResolveSession(ctx.Request.Cookies[Accounts.CookieName]);
+
     private sealed record ScorePost(string? Name, int Score);
+    private sealed record ChatPost(string? Name, string? Text);
+    private sealed record AuthPost(string? Name, string? Password);
 }

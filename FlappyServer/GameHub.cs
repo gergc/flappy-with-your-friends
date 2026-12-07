@@ -53,7 +53,7 @@ public class GameHub
 
     public int PlayerCount() { lock (_lock) return _clients.Count; }
 
-    public async Task HandleAsync(WebSocket ws)
+    public async Task HandleAsync(WebSocket ws, string? accountName = null)
     {
         Client? client = null;
         try
@@ -71,7 +71,9 @@ public class GameHub
             {
                 if (_clients.Count < Protocol.MaxPlayers)
                 {
-                    var name = j.Name.Trim();
+                    // Signed-in clients join under their server-verified account
+                    // name; only guests use the name from the join message.
+                    var name = (string.IsNullOrWhiteSpace(accountName) ? j.Name : accountName).Trim();
                     if (name.Length > 16) name = name[..16];
                     client = new Client { Ws = ws, Name = name };
                     _clients.Add(client);

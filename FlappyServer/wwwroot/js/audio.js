@@ -22,6 +22,7 @@
 const XFADE = 0.12;      // crossfade between different tracks
 const DEAD_FADE = 0.25;  // death: cancel queued audio, briefly fade the active clip
 const CLIP_IN = 0.015;   // tiny fade-in so clip joins never click
+const MENU_GAP = 0.3;    // brief silence when moving to/from the main menu
 
 // Difficulty -> music phase mapping (TUNE HERE). The sim's difficulty is
 // level = pipes spawned / 4 and effectively caps at level 10 (pipe speed caps
@@ -94,11 +95,15 @@ export class AudioEngine {
     if (!this.ctx) return;
     if (this.mode === 'track' && this.cur?.name === name) return;
     const wasGameplay = this.mode === 'gameplay';
+    // Moving to or from the main menu: a brief breath of silence instead of a
+    // crossfade, so the title cue never overlaps the lobby / gameplay music.
+    const menuSwitch = name === 'title' ||
+      (this.mode === 'track' && this.cur?.name === 'title');
     this.mode = 'track';
     // Death (or any leave): cancel queued gameplay audio immediately and
     // briefly fade the active clip instead of letting a phrase finish.
     if (wasGameplay) this._stopGameplay(DEAD_FADE);
-    this._start(name, XFADE);
+    this._start(name, XFADE, menuSwitch ? MENU_GAP : 0);
   }
 
   // ---- gameplay: phase chain ----
@@ -106,10 +111,14 @@ export class AudioEngine {
   // New run: clear any pending transitions and start fresh at phase 1's entry.
   startRun() {
     if (!this.ctx || !this.phases.length) return;
+    // Coming from the main menu: pause briefly before the first entry so the
+    // title cue gets a clean exit (other sources, e.g. the dead track, keep
+    // the usual crossfade).
+    const fromTitle = this.cur?.kind === 'track' && this.cur.name === 'title';
     this.mode = 'gameplay';
     this._clearQueue();
     this.pending = 0;
-    this._playClip('entry', 0);
+    this._playClip('entry', 0, fromTitle ? MENU_GAP : 0);
   }
 
   // Called every frame with the sim's difficulty level (pipes spawned / 4).
@@ -130,12 +139,13 @@ export class AudioEngine {
     this._checkBoundary();   // safety net if the timer got throttled (hidden tab)
   }
 
-  _playClip(kind, phaseIdx) {
+  _playClip(kind, phaseIdx, delay = 0) {
     const p = this.phases[phaseIdx];
     const name = kind === 'entry' ? p.entry : p.loop;
     const buf = this.buf[name];
     if (!buf) return;
     const now = this.ctx.currentTime;
+    const t = now + delay;
     this._cancelScheduledPass();
 
     const prev = this.cur;
@@ -146,8 +156,8 @@ export class AudioEngine {
     }
 
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(1, now + CLIP_IN);
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(1, t + CLIP_IN);
     gain.connect(this.musicGain);
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
@@ -155,7 +165,7 @@ export class AudioEngine {
                                  // switches can land on the downbeat
     src.playbackRate.value = 1;  // native speed — ramps are in the recording
     src.connect(gain);
-    src.start();
+    src.start(t);
 
     // Coming from a different track (dead -> new run, lobby -> run): fade it
     // out underneath the new clip.
@@ -163,7 +173,7 @@ export class AudioEngine {
 
     this.cur = {
       src, gain, name, kind, phase: phaseIdx,
-      endAt: now + buf.duration, handled: false,
+      endAt: t + buf.duration, handled: false,
     };
     // Schedule the phrase boundary on a timer, with the audio-clock values as
     // the source of truth (_checkBoundary catches any drift/throttling).
@@ -252,21 +262,22 @@ export class AudioEngine {
     if (c && c.kind !== 'track') this._retire(c, fade);
   }
 
-  _start(name, fadeOutPrev) {
+  _start(name, fade, delay = 0) {
     const buf = this.buf[name];
     if (!buf) return;
     const now = this.ctx.currentTime;
+    const t = now + delay;
     const prev = this.cur;
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0, now);
-    gain.gain.linearRampToValueAtTime(1, now + fadeOutPrev);
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(1, t + fade);
     gain.connect(this.musicGain);
     const src = this.ctx.createBufferSource();
     src.buffer = buf;
     src.loop = true;               // base cues loop cleanly end-to-start
     src.connect(gain);
-    src.start();
-    if (prev) this._retire(prev, fadeOutPrev);
+    src.start(t);
+    if (prev) this._retire(prev, delay > 0 ? XFADE : fade);
     this.cur = { src, gain, name, kind: 'track', phase: -1, endAt: Infinity, handled: true };
   }
 

@@ -5,9 +5,13 @@
 Browser Flappy Bird with single player and a shared multiplayer lobby —
 everyone who opens the site plays together: ready up, fly a synchronized
 round on the same course, watch ghosts of the others, spectate the leader
-after you crash, and see the round standings. An all-time leaderboard tracks
-the furthest flyer (single player and multiplayer share it), and your name is
-remembered in a cookie so returning players keep it.
+after you crash, and see the round standings. A global chat on the main menu
+lets everyone on the server talk (history is stored server-side). Player
+accounts (username + password) are optional: sign in to fly under your
+account name everywhere, or stay a guest with the remembered cookie name. An
+all-time leaderboard tracks the furthest flyer (single player and multiplayer
+share it), and your name is remembered in a cookie so returning players keep
+it.
 
 One Docker container is the whole game: an ASP.NET Core app serving the web
 client (canvas + WebAudio) and the WebSocket lobby server on a single port.
@@ -26,7 +30,7 @@ ghcr.io/matthewaasi/flappy-with-your-friends:latest
 - Docker tab → **Add Container** → paste the image reference above into the
   Repository field (or use the template below), map port **8080**.
 - Or from a terminal: `docker run -d --name flappy --restart unless-stopped -p 8080:8080 -v /mnt/user/appdata/flappy:/app/data ghcr.io/matthewaasi/flappy-with-your-friends:latest`
-  (the volume keeps the leaderboard across container updates)
+  (the volume keeps the leaderboard and chat history across container updates)
 - Or with the Community Applications plugin: add this repo as a custom
   template repository and pick *Flappy With Your Friends* (`flappy.xml` at
   the repo root).
@@ -47,7 +51,10 @@ WebSocket upgrade support — ready-made Caddy/nginx configs are in
 
 - `FlappyCore` — deterministic game sim, protocol, and the soundtrack synth.
 - `FlappyServer` — ASP.NET Core host: static `wwwroot` web client + `/ws` lobby
-  + `/api/leaderboard` (set `LEADERBOARD_FILE` to relocate the scores file).
+  + `/api/leaderboard` (set `LEADERBOARD_FILE` to relocate the scores file)
+  + `/api/chat` (set `CHAT_FILE` to relocate the chat history file)
+  + `/api/auth/*` accounts (set `ACCOUNTS_FILE` to relocate the accounts
+  file; passwords stored as PBKDF2 hashes).
   Render audio assets with `dotnet run -- --render-assets <wwwroot>`.
 - `FlappyTest` — test suite, including a live two-client WebSocket lobby test.
 - `Dockerfile` — multi-stage build; `PORT` env overrides 8080.

@@ -17,6 +17,17 @@
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <Icon>https://raw.githubusercontent.com/matthewaasi/flappy-with-your-friends/main/flappy.ico</Icon>
   <Changes>
+### 1.3
+- Global chat on the main menu: server-stored history everyone on the
+  server shares (desktop side panel, mobile bottom sheet).
+- Player accounts (username + password, optional): sign in to fly under
+  your account name everywhere; passwords stored hashed, logins persist
+  across restarts. Guests keep the classic remembered-name flow.
+- Browser tab icon (favicon).
+- Multiplayer ghost streaming raised from 20 to 30 updates per second.
+- A brief pause in the music when switching between the main menu and
+  the lobby / in-game music.
+
 ### 1.2.1
 - Name plate on the title screen moved under the logo and restyled to match
   the arcade buttons.
@@ -40,5 +51,5 @@
 - First public release: web client + shared multiplayer lobby in a single container.
   </Changes>
   <Config Name="Web Port" Target="8080" Default="8080" Mode="tcp" Description="Port the game (web + WebSocket) listens on inside the container" Type="Port" Display="always" Required="true" Mask="false">8080</Config>
-  <Config Name="AppData" Target="/app/data" Default="/mnt/user/appdata/flappy" Mode="rw" Description="Keeps the all-time leaderboard (leaderboard.json) across container updates" Type="Path" Display="always" Required="false" Mask="false">/mnt/user/appdata/flappy</Config>
+  <Config Name="AppData" Target="/app/data" Default="/mnt/user/appdata/flappy" Mode="rw" Description="Keeps the all-time leaderboard (leaderboard.json), global chat history (chat.json), and player accounts (accounts.json) across container updates" Type="Path" Display="always" Required="false" Mask="false">/mnt/user/appdata/flappy</Config>
 </Container>

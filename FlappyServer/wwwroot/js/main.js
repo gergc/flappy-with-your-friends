@@ -12,6 +12,7 @@ let mp = false;
 let sim = null;
 let ws = null;
 let myName = '';
+let accountName = '';         // signed-in account name (empty for guests)
 let roundStarted = false;
 let myReady = false;
 let sentScore = false;
@@ -32,6 +33,74 @@ function setCookie(name, value) {
   document.cookie = `${name}=${encodeURIComponent(value)};path=/;max-age=31536000;SameSite=Lax`;
 }
 function rememberedName() { return getCookie(NAME_COOKIE).slice(0, 16); }
+
+// ---------- account (username + password, server-side sessions) ----------
+// Signed-in players are identified by their account everywhere (multiplayer
+// join name, chat, leaderboard); the legacy cookie name is guest-only.
+function applyAccountUI() {
+  const signedIn = !!accountName;
+  $('menu-name').hidden = signedIn;   // legacy name field is guest-only
+  $('name').hidden = signedIn;        // …including the join screen's field
+  $('btn-login').hidden = signedIn;
+  $('account-name').hidden = !signedIn;
+  $('btn-logout').hidden = !signedIn;
+  if (signedIn) {
+    $('account-name').textContent = accountName;
+    myName = accountName;
+  }
+  syncMenuName();
+}
+
+async function refreshAccount() {
+  try {
+    const res = await fetch('/api/auth/me');
+    if (res.ok) accountName = (await res.json()).name || '';
+    else accountName = '';
+  } catch { accountName = ''; }
+  applyAccountUI();
+}
+
+async function authSubmit(kind) {
+  const user = $('auth-user').value.trim();
+  const pass = $('auth-pass').value;
+  $('auth-err').textContent = '';
+  if (!user || !pass) { $('auth-err').textContent = 'Enter a username and password.'; return; }
+  try {
+    const res = await fetch('/api/auth/' + kind, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: user, password: pass }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data.name) {
+      accountName = data.name;
+      $('auth-pass').value = '';
+      $('auth').hidden = true;
+      applyAccountUI();
+    } else {
+      $('auth-err').textContent = data.error || 'Something went wrong.';
+    }
+  } catch {
+    $('auth-err').textContent = 'Could not reach the server.';
+  }
+}
+
+$('btn-login').addEventListener('click', () => {
+  $('auth-err').textContent = '';
+  $('auth').hidden = false;
+  $('auth-user').focus();
+});
+$('btn-auth-back').addEventListener('click', () => { $('auth').hidden = true; });
+$('btn-auth-login').addEventListener('click', () => authSubmit('login'));
+$('btn-auth-signup').addEventListener('click', () => authSubmit('signup'));
+$('btn-logout').addEventListener('click', async () => {
+  try { await fetch('/api/auth/logout', { method: 'POST' }); } catch { }
+  accountName = '';
+  myName = '';
+  applyAccountUI();
+});
+for (const id of ['auth-user', 'auth-pass'])
+  $(id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); authSubmit('login'); } });
 
 // ---------- canvas ----------
 const cv = $('cv');
@@ -71,7 +140,7 @@ function show(name) {
   $('game').hidden = name !== 'game';
   $('join').hidden = name !== 'join';
   $('leaderboard').hidden = name !== 'leaderboard';
-  if (name === 'menu') { $('results').hidden = true; $('sidebar').hidden = true; syncMenuName(); }
+  if (name === 'menu') { $('results').hidden = true; $('sidebar').hidden = true; syncMenuName(); refreshChat(); }
 }
 
 // ---------- leaderboard ----------
@@ -91,7 +160,7 @@ async function showLeaderboard() {
     }
     entries.forEach((e, i) => {
       const li = document.createElement('li');
-      if (e.name === myName || e.name === rememberedName()) li.className = 'me';
+      if (e.name === myName || e.name === accountName || e.name === rememberedName()) li.className = 'me';
       li.textContent = `${i + 1}. ${e.name} — ${e.score}`;
       ol.append(li);
     });
@@ -101,6 +170,83 @@ async function showLeaderboard() {
     ol.append(li);
   }
 }
+
+// ---------- global chat (main menu, server-stored) ----------
+// History comes from GET /api/chat; new messages POST there too. The menu
+// polls while it is visible so everyone sees the same transcript; the server
+// keeps the last 200 messages in a JSON file.
+const chatLog = $('chat-log');
+const chatInput = $('chat-input');
+
+function chatAuthor() {
+  // Same identity as single-player scoring: the remembered cookie name, or a
+  // fresh anonymous "Bird###" for people who never set one.
+  return accountName || rememberedName() || 'Bird' + Math.floor(Math.random() * 900 + 100);
+}
+
+function renderChat(messages) {
+  chatLog.textContent = '';
+  if (!messages.length) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = 'No messages yet — say hi!';
+    chatLog.append(li);
+    return;
+  }
+  const me = accountName || rememberedName();
+  for (const m of messages) {
+    const li = document.createElement('li');
+    if (m.name === me) li.className = 'me';
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    const who = document.createElement('span');
+    who.className = 'who';
+    who.textContent = m.name;
+    const when = document.createElement('span');
+    when.className = 'when';
+    const t = new Date(m.whenUtc);
+    when.textContent = isNaN(t) ? '' : t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    meta.append(who, when);
+    const txt = document.createElement('div');
+    txt.className = 'txt';
+    txt.textContent = m.text;   // textContent, never innerHTML — user input
+    li.append(meta, txt);
+    chatLog.append(li);
+  }
+  chatLog.scrollTop = chatLog.scrollHeight;   // newest at the bottom
+}
+
+async function refreshChat() {
+  try {
+    const res = await fetch('/api/chat');
+    if (!res.ok) return;
+    const data = await res.json();
+    renderChat(data.messages || []);
+  } catch { /* server unreachable: keep whatever is on screen */ }
+}
+
+async function postChat() {
+  const text = chatInput.value.trim().slice(0, 200);
+  if (!text) return;
+  chatInput.value = '';
+  try {
+    const res = await fetch('/api/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: chatAuthor(), text }),
+    });
+    if (res.ok) await refreshChat();   // pull the transcript back, newest last
+  } catch { /* ignore: the next poll repaints the transcript */ }
+}
+
+$('chat-form').addEventListener('submit', e => { e.preventDefault(); postChat(); });
+$('chat-toggle').addEventListener('click', () => $('chat').classList.add('open'));
+$('chat-close').addEventListener('click', () => $('chat').classList.remove('open'));
+
+// Load once at startup, then poll only while the menu is actually on screen.
+refreshChat();
+refreshAccount();
+setInterval(() => { if (!$('menu').hidden) refreshChat(); }, 4000);
 
 function startSP() {
   mp = false;
@@ -226,7 +372,7 @@ function submitSpScore() {
   // Single-player scores feed the same all-time leaderboard. SP players get a
   // persistent anonymous name (saved in the cookie) on their first run.
   if (!sim) return;
-  let name = rememberedName();
+  let name = accountName || rememberedName();
   if (!name) { name = 'Bird' + Math.floor(Math.random() * 900 + 100); setCookie(NAME_COOKIE, name); }
   fetch('/api/score', {
     method: 'POST',
@@ -302,14 +448,14 @@ function loop(now) {
     submitSpScore();
   }
 
-  // MP: report death once, stream ghosts ~20 Hz
+  // MP: report death once, stream ghosts ~30 Hz
   let leaderName = null;
   if (mp) {
     if (sim.state === PHASE.Dead && !sentScore) {
       sentScore = true;
       send({ type: 'score', score: sim.score, finished: true });
     }
-    if ((sim.state === PHASE.Playing || sim.state === PHASE.Dead) && now - lastGhostAt > 50) {
+    if ((sim.state === PHASE.Playing || sim.state === PHASE.Dead) && now - lastGhostAt > 1000 / 30) {
       lastGhostAt = now;
       send({ type: 'ghost', name: myName, y: Math.round(sim.birdY), dead: sim.state === PHASE.Dead, score: sim.score, x: Math.round(sim.worldX()) });
     }
@@ -365,6 +511,11 @@ requestAnimationFrame(loop);
 $('btn-sp').addEventListener('click', () => { audio.init().then(() => { audio.resume(); applyVolumes(); startSP(); }); });
 $('btn-mp').addEventListener('click', () => {
   audio.init().then(() => { audio.resume(); applyVolumes(); });
+  if (accountName) {                 // signed in: the account IS the name, no prompt
+    myName = accountName;
+    startMP();
+    return;
+  }
   $('join-err').textContent = '';
   // Prefill with the remembered name (cookie) so returning players keep it.
   $('name').value = rememberedName() || 'Bird' + Math.floor(Math.random() * 900 + 100);
@@ -412,6 +563,7 @@ function syncMenuName() {
 function saveMenuName() {
   const el = $('menu-name');
   if (!el) return;
+  if (accountName) return;           // signed in: the account name is fixed
   const n = el.value.trim().slice(0, 16);
   el.value = n;
   if (!n) return;                 // never wipe a name with a blank field
@@ -535,7 +687,7 @@ if (queryParams.get('musicdbg') === '1') {
 }
 
 function doJoin() {
-  myName = $('name').value.trim() || 'Bird';
+  myName = accountName || $('name').value.trim() || 'Bird';
   if (myName.length > 16) myName = myName.slice(0, 16);
   setCookie(NAME_COOKIE, myName);   // remember for next visit
   $('join-err').textContent = '';

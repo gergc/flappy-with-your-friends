@@ -1,0 +1,111 @@
+using System.Text;
+using System.Text.Json;
+
+namespace FlappyServer;
+
+/// <summary>
+/// The global lobby chat shown on the main menu. Persisted as a small JSON
+/// file so history survives restarts (mount a volume in Docker to keep it
+/// across containers — see CHAT_FILE, mirroring LEADERBOARD_FILE). Capped to
+/// the most recent MaxHistory messages; never throws: a chat problem must not
+/// take the game down.
+/// </summary>
+public class Chat
+{
+    public const int MaxHistory = 200;
+    public const int MaxTextLength = 200;
+    public const int MaxNameLength = 16;
+
+    public sealed class Message
+    {
+        public string Name { get; set; } = "";
+        public string Text { get; set; } = "";
+        public DateTime WhenUtc { get; set; }
+    }
+
+    private readonly string _path;
+    private readonly object _lock = new();
+    private readonly List<Message> _messages = new();
+
+    public Chat(string? path = null)
+    {
+        _path = path
+            ?? Environment.GetEnvironmentVariable("CHAT_FILE")
+            ?? Path.Combine(AppContext.BaseDirectory, "data", "chat.json");
+        Load();
+    }
+
+    /// <summary>Store one message. Returns the stored message, or null when rejected (blank name/text).</summary>
+    public Message? Post(string? name, string? text)
+    {
+        name = Clean(name ?? "").Trim();
+        text = Clean(text ?? "").Trim();
+        if (name.Length == 0 || text.Length == 0) return null;
+        if (name.Length > MaxNameLength) name = name[..MaxNameLength];
+        if (text.Length > MaxTextLength) text = text[..MaxTextLength];
+
+        lock (_lock)
+        {
+            var msg = new Message { Name = name, Text = text, WhenUtc = DateTime.UtcNow };
+            _messages.Add(msg);
+            if (_messages.Count > MaxHistory)
+                _messages.RemoveRange(0, _messages.Count - MaxHistory);
+            Save();
+            return msg;
+        }
+    }
+
+    /// <summary>The most recent messages, oldest first.</summary>
+    public List<Message> History(int n = MaxHistory)
+    {
+        lock (_lock)
+            return _messages.Skip(Math.Max(0, _messages.Count - n)).ToList();
+    }
+
+    /// <summary>Strip control characters so messages can't smuggle terminal escapes or newlines.</summary>
+    private static string Clean(string s)
+    {
+        var sb = new StringBuilder(s.Length);
+        foreach (var ch in s)
+            if (!char.IsControl(ch)) sb.Append(ch);
+        return sb.ToString();
+    }
+
+    private void Load()
+    {
+        try
+        {
+            if (!File.Exists(_path)) return;
+            var list = JsonSerializer.Deserialize<List<Message>>(File.ReadAllText(_path));
+            if (list is null) return;
+            foreach (var m in list)
+            {
+                var name = Clean(m.Name).Trim();
+                var text = Clean(m.Text).Trim();
+                if (name.Length == 0 || text.Length == 0) continue;
+                _messages.Add(new Message
+                {
+                    Name = name.Length > MaxNameLength ? name[..MaxNameLength] : name,
+                    Text = text.Length > MaxTextLength ? text[..MaxTextLength] : text,
+                    WhenUtc = m.WhenUtc == default ? DateTime.UtcNow : m.WhenUtc,
+                });
+            }
+            if (_messages.Count > MaxHistory)
+                _messages.RemoveRange(0, _messages.Count - MaxHistory);
+        }
+        catch { /* corrupt or unreadable file: start fresh rather than crash */ }
+    }
+
+    private void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            var json = JsonSerializer.Serialize(_messages);
+            var tmp = _path + ".tmp";
+            File.WriteAllText(tmp, json);
+            File.Move(tmp, _path, overwrite: true);
+        }
+        catch { /* best effort — never crash the server over the chat */ }
+    }
+}
