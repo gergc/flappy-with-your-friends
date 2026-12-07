@@ -545,8 +545,13 @@ function flapInput() {
 }
 
 window.addEventListener('keydown', e => {
-  if (e.code === 'Space') { e.preventDefault(); if (screen === 'game') flapInput(); }
-  if (e.code === 'Escape' && screen === 'game') leaveToMenu();
+  // Don't hijack Space/Escape while the user is typing in a field —
+  // preventDefault on Space made it impossible to type spaces in chat.
+  const t = e.target;
+  const typing = t instanceof HTMLElement &&
+    (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+  if (e.code === 'Space' && !typing) { e.preventDefault(); if (screen === 'game') flapInput(); }
+  if (e.code === 'Escape' && !typing && screen === 'game') leaveToMenu();
 });
 cv.addEventListener('pointerdown', e => { e.preventDefault(); flapInput(); });
 // Taps on the results overlay must reach the ready-up handler too — the
