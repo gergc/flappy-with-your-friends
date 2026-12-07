@@ -73,8 +73,13 @@
            not the whole window (the sidebar sits outside field-wrap) -->
       <div id="results" class="screen" hidden>
         <h1 class="title small">ROUND OVER</h1>
-        <div id="ready-badge" hidden>✔ READY</div>
         <ol id="standings"></ol>
+        <!-- ready is a real toggle button now (the big green stamp is gone),
+             with a way home underneath; tapping anywhere still toggles too -->
+        <div class="results-actions">
+          <button id="btn-ready" class="glossy alt">Not Ready</button>
+          <button id="btn-results-menu" class="results-menu-btn">Main Menu</button>
+        </div>
         <p class="foot" id="results-hint">Tap anywhere (or press SPACE) to ready up for the next round</p>
       </div>
     </div>
@@ -128,6 +133,10 @@
       <label for="vol-sfx">Flap sound</label>
       <input id="vol-sfx" type="range" min="0" max="100" step="1">
       <span id="vol-sfx-val">100</span>
+
+      <label for="fps-toggle">FPS counter</label>
+      <button id="fps-toggle" class="glossy alt small">On</button>
+      <span></span>
     </div>
     <div class="menu-buttons">
       <button id="btn-settings-back" class="glossy">Back</button>

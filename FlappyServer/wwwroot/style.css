@@ -378,8 +378,10 @@ body { background: #123; }
 #game { flex-direction: row; background: #0b2530; gap: 0; }
 #field-wrap { position: relative; height: 100%; display: flex; align-items: center; justify-content: center; }
 #cv { background: #8ed6df; touch-action: none; }
+/* z-index sits ABOVE the round-results overlay (#results, z-20) so Menu and
+   Settings stay clickable while the results screen is up. */
 .corner {
-  position: absolute; top: 10px; left: 10px; z-index: 5;
+  position: absolute; top: 10px; left: 10px; z-index: 25;
   font: 600 13px "Segoe UI", sans-serif; color: #fff;
   background: rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.4);
   border-radius: 8px; padding: 6px 12px; cursor: pointer;
@@ -434,6 +436,8 @@ body { background: #123; }
 .settings-box label { text-align: right; white-space: nowrap; }
 .settings-box input[type="range"] { width: 100%; accent-color: #ff9d2e; cursor: pointer; }
 .settings-box span { min-width: 34px; text-align: right; color: #ffd27d; }
+/* FPS-counter toggle: compact pill centered in the control column */
+#fps-toggle { justify-self: center; padding: 9px 26px; font-size: 14px; border-radius: 10px; }
 
 /* ---------- leaderboard ---------- */
 #leaderboard { background: linear-gradient(#8ed6df, #c9eef2 70%, #dfe8c8 100%); }
@@ -452,24 +456,30 @@ body { background: #123; }
 #results { cursor: pointer; }
 #results-hint { margin-top: 4vmin; color: #ffd27d; font-size: 16px; font-weight: 600; text-align: center; padding: 0 16px; }
 
-/* Readiness stamp: the results hint text never changes anymore — readying up
-   shows this big green badge instead (tapping / SPACE toggles it either way). */
-#ready-badge {
-  margin-top: 3vmin;
-  font: 900 40px "Segoe UI", sans-serif;
-  letter-spacing: 3px;
-  color: #7ce27c;
-  text-shadow: 0 0 16px rgba(124, 226, 124, .55), 0 3px 0 #1e5c33;
-  border: 4px solid #7ce27c;
-  border-radius: 18px;
-  padding: 4px 30px;
-  background: rgba(20, 60, 30, .35);
-  animation: ready-pop .28s ease-out;
+/* Results-screen actions: a real ready/unready toggle button with a smaller
+   "Main Menu" button underneath. The old big green READY stamp is gone. */
+.results-actions {
+  margin-top: 3vmin; z-index: 2;
+  display: flex; flex-direction: column; align-items: center; gap: 12px;
 }
-@keyframes ready-pop {
-  from { transform: scale(.5); opacity: 0; }
-  to { transform: scale(1); opacity: 1; }
+/* The toggle reads as "off" (grey) until you ready up, then flips to the
+   same green the old stamp used, so the state is unmistakable. */
+#btn-ready { min-width: 220px; }
+#btn-ready.on {
+  background: linear-gradient(#9fe8a0 0%, #4fc45e 45%, #2fae44 50%, #4fc45e 100%);
+  border-color: #1e5c33;
+  box-shadow: 0 5px 0 #1e5c33, 0 10px 18px rgba(0,0,0,.3), inset 0 2px 3px rgba(255,255,255,.7);
+  color: #06230f; text-shadow: 0 1px 1px rgba(255,255,255,.35);
 }
+#btn-ready.on:active { box-shadow: 0 1px 0 #1e5c33, 0 4px 8px rgba(0,0,0,.3); }
+/* Smaller, quieter secondary action tucked under the toggle. */
+.results-menu-btn {
+  font: 600 13px "Segoe UI", sans-serif; color: #dfeff2;
+  background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.35);
+  border-radius: 8px; padding: 7px 18px; cursor: pointer;
+}
+.results-menu-btn:hover { background: rgba(255,255,255,.18); }
+.results-menu-btn:active { transform: translateY(1px); }
 
 /* ---------- narrow screens: roster becomes a bottom strip ---------- */
 @media (max-width: 719px) {

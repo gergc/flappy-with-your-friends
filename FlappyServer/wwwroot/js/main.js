@@ -19,6 +19,8 @@ let myReady = false;
 // name -> {Name, Skin, Dead, Score, prev:{x,y,t}|null, cur:{x,y,t}|null}
 let ghosts = new Map();
 const GHOST_INTERP_DELAY = 250;   // render this far behind the newest snapshot
+let lastLobbyPlayers = [];        // latest lobby snapshot, for live score merging
+let rosterDirty = false;          // new ghost scores landed; repaint next frame
 let fps = 0, frames = 0, fpsAt = performance.now();
 let camPan = 0;               // spectate camera pan in world px (MP, after death)
 let spScoreSent = false;
@@ -419,6 +421,8 @@ function startMP() {
   roundStarted = false;
   myReady = false;
   ghosts.clear();
+  lastLobbyPlayers = [];
+  rosterDirty = false;
   sim = new Sim(0);
   sim.state = PHASE.Ready;
   $('sidebar').hidden = false;
@@ -447,6 +451,7 @@ function handleMessage(m) {
       $('join').hidden = true;
       break;
     case 'lobby':
+      lastLobbyPlayers = m.players;
       renderRoster(m.players);
       break;
     case 'roundStart': {
@@ -480,6 +485,10 @@ function handleMessage(m) {
       g.Dead = m.dead;
       g.Score = m.score;
       if (m.skin) g.Skin = m.skin;
+      // Ghost snapshots carry everyone else's live server-side score — the
+      // roster repaints from them each frame so it tracks the round in
+      // real time instead of only at round end.
+      rosterDirty = true;
       break;
     }
     case 'flap':
@@ -529,11 +538,24 @@ function renderResults(standings) {
 
 // The results screen used to swallow every tap, so touch players could never
 // ready up for the next round and the screen hung forever. Tapping it (or
-// pressing SPACE) toggles ready. Readiness shows as the big green READY stamp
-// — the hint text itself never changes (it used to swap wording, which was
-// also visible as changing text in the background behind the overlay).
+// pressing SPACE) toggles ready — and ready is also a real toggle button now
+// (the big green stamp is gone), which mirrors the current state.
 function updateResultsHint() {
-  $('ready-badge').hidden = !myReady;
+  const b = $('btn-ready');
+  b.textContent = myReady ? '✔ Ready' : 'Not Ready';
+  b.classList.toggle('on', myReady);
+}
+
+// Live roster scores: ghost snapshots carry everyone else's server-side score
+// and our own comes from the local sim (the server doesn't echo ours back).
+// Merged onto the latest lobby snapshot and repainted at most once per frame.
+function mergeLiveScores(players) {
+  return players.map(p => {
+    if (p.name === myName)
+      return sim ? { ...p, score: sim.score, finished: sim.state === PHASE.Dead } : p;
+    const g = ghosts.get(p.name);
+    return g ? { ...p, score: g.Score, finished: g.Dead } : p;
+  });
 }
 
 // Multiplayer runs earn XP too — the server credits it when the round ends,
@@ -622,6 +644,13 @@ cv.addEventListener('pointerdown', e => { e.preventDefault(); flapInput(); });
 // overlay covers the canvas, and ignoring its taps is what used to leave
 // players stuck on "ROUND OVER" forever.
 $('results').addEventListener('pointerdown', e => { e.preventDefault(); flapInput(); });
+// The ready toggle and the results-screen "Main Menu" button are real
+// buttons now; their presses must not bubble into the overlay's tap handler
+// (the toggle would flip twice per click).
+for (const id of ['btn-ready', 'btn-results-menu'])
+  $(id).addEventListener('pointerdown', e => e.stopPropagation());
+$('btn-ready').addEventListener('click', () => flapInput());
+$('btn-results-menu').addEventListener('click', () => leaveToMenu());
 
 // ---------- game loop ----------
 // Rendering runs on requestAnimationFrame, i.e. vsync: the game draws once
@@ -732,7 +761,13 @@ function loop(now) {
       Leader: g.Name === leaderName, Skin: g.Skin,
     });
   }
-  draw(ctx, sim, overlay, ghostList, fps, camPan, mySkin(), viewW);
+  // Real-time roster: repaint whenever fresh ghost scores have landed since
+  // the last frame (the lobby panel used to lag until the round ended).
+  if (mp && rosterDirty) {
+    rosterDirty = false;
+    renderRoster(mergeLiveScores(lastLobbyPlayers));
+  }
+  draw(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, camPan, mySkin(), viewW);
 
   frames++;
   if (now - fpsAt >= 500) { fps = Math.round(frames * 1000 / (now - fpsAt)); frames = 0; fpsAt = now; }
@@ -829,6 +864,20 @@ $('btn-settings-back').addEventListener('click', () => { $('settings').hidden = 
 $('vol-music').addEventListener('input', e => { vols.music = +e.target.value; saveVolumes(); applyVolumes(); });
 $('vol-sfx').addEventListener('input', e => { vols.sfx = +e.target.value; saveVolumes(); applyVolumes(); });
 applyVolumes();   // no-op before audio init; buses pick values up on init
+
+// ---------- settings: FPS counter (client-side only, persisted) ----------
+const FPS_KEY = 'fwyf-fps';
+let fpsEnabled = true;
+try { fpsEnabled = localStorage.getItem(FPS_KEY) !== '0'; } catch { }
+function applyFpsSetting() {
+  $('fps-toggle').textContent = fpsEnabled ? 'On' : 'Off';
+}
+$('fps-toggle').addEventListener('click', () => {
+  fpsEnabled = !fpsEnabled;
+  try { localStorage.setItem(FPS_KEY, fpsEnabled ? '1' : '0'); } catch { }
+  applyFpsSetting();
+});
+applyFpsSetting();
 
 // ---------- main-screen name editor ----------
 // The cookie is the single source of truth: the join screen prefills from it
