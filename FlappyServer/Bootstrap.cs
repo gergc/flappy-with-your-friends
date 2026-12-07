@@ -10,6 +10,12 @@ namespace FlappyServer;
 /// </summary>
 public static class Bootstrap
 {
+    /// <summary>Web-default (camelCase) JSON options. GET /api/chat goes through
+    /// Results.Json, which already uses these; the SSE stream must serialize with
+    /// the same casing or the client reads undefined fields and paints empty rows.</summary>
+    private static readonly System.Text.Json.JsonSerializerOptions WebJson =
+        new(System.Text.Json.JsonSerializerDefaults.Web);
+
     public static WebApplication Create(Action<string>? log = null, string? url = null, Leaderboard? leaderboard = null, Chat? chat = null, Accounts? accounts = null)
     {
         var builder = WebApplication.CreateBuilder();
@@ -109,7 +115,7 @@ public static class Bootstrap
                     if (version != sent)
                     {
                         sent = version;
-                        var json = System.Text.Json.JsonSerializer.Serialize(new { messages = chat.History() });
+                        var json = System.Text.Json.JsonSerializer.Serialize(new { messages = chat.History() }, WebJson);
                         await ctx.Response.WriteAsync($"data: {json}\n\n", ct);
                     }
                     else

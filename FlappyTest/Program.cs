@@ -224,6 +224,34 @@ void Check(bool ok, string name)
         var chatBad = await http.PostAsync("/api/chat",
             new StringContent("""{"name":"Ann","text":""}""", Encoding.UTF8, "application/json"));
         Check(!chatBad.IsSuccessStatusCode, "chat rejects a blank message");
+
+        // The live chat stream must push the same camelCase shape as GET
+        // /api/chat — a PascalCase frame makes the client read undefined
+        // fields and repaint the whole transcript as empty rows.
+        var ssePost = await http.PostAsync("/api/chat",
+            new StringContent("""{"name":"Sse","text":"stream me"}""", Encoding.UTF8, "application/json"));
+        Check(ssePost.IsSuccessStatusCode, "SSE test: post accepted");
+        using var sse = await http.GetAsync("/api/chat/stream", HttpCompletionOption.ResponseHeadersRead);
+        Check(sse.StatusCode == HttpStatusCode.OK, "GET /api/chat/stream opens");
+        await using var sseStream = await sse.Content.ReadAsStreamAsync();
+        using var sseReader = new StreamReader(sseStream);
+        using var sseCts = new CancellationTokenSource(8000);
+        string? frame = null;
+        while (frame is null)
+        {
+            var line = await sseReader.ReadLineAsync(sseCts.Token);
+            if (line is null) break;
+            if (line.StartsWith("data: ")) frame = line["data: ".Length..];
+        }
+        Check(frame is not null, "chat stream pushes a data frame");
+        using var sseDoc = JsonDocument.Parse(frame ?? "{}");
+        var sseMsgs = sseDoc.RootElement.GetProperty("messages").EnumerateArray().ToList();
+        Check(sseMsgs.Any(m => m.TryGetProperty("name", out _)
+                && m.GetProperty("name").GetString() == "Sse"
+                && m.TryGetProperty("whenUtc", out _)),
+            "SSE push carries messages with camelCase name/whenUtc fields");
+        Check(!sseMsgs.Any(m => m.TryGetProperty("Name", out _)),
+            "SSE push does not emit PascalCase fields");
     }
 
     // ---- accounts over HTTP: signup, me, duplicate, wrong password,
