@@ -17,6 +17,19 @@
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <Icon>https://raw.githubusercontent.com/matthewaasi/flappy-with-your-friends/main/flappy.ico</Icon>
   <Changes>
+### 1.2
+- New "Wing It!" arcade soundtrack: energetic title/lobby/dead cues plus an
+  adaptive 5-phase gameplay score that ramps with difficulty (116→176 BPM),
+  switching on the musical downbeat.
+- Version number now shown in the bottom-left of the title screen.
+- You can change your name right on the main menu (it carries over to
+  multiplayer and the leaderboard).
+
+### 1.1
+- All-time leaderboard (single + multiplayer), spectate the leader after
+  death, unstick the results screen, remember your name, music/flap volume
+  sliders.
+
 ### 1.0
 - First public release: web client + shared multiplayer lobby in a single container.
   </Changes>

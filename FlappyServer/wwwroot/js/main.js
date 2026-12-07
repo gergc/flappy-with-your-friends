@@ -71,7 +71,7 @@ function show(name) {
   $('game').hidden = name !== 'game';
   $('join').hidden = name !== 'join';
   $('leaderboard').hidden = name !== 'leaderboard';
-  if (name === 'menu') { $('results').hidden = true; $('sidebar').hidden = true; }
+  if (name === 'menu') { $('results').hidden = true; $('sidebar').hidden = true; syncMenuName(); }
 }
 
 // ---------- leaderboard ----------
@@ -113,7 +113,8 @@ function startSP() {
   show('game');
   fit();
   audio.resume();
-  audio.setGameplay(sim.level());
+  audio.startRun();                    // fresh run: clear transitions, phase 1 entry
+  audio.setGameplay(musicLevel() ?? sim.level());
 }
 
 function startMP() {
@@ -164,6 +165,7 @@ function handleMessage(m) {
       camPan = 0;
       $('results').hidden = true;
       audio.resume();
+      audio.startRun();                // new MP round: fresh phase-1 entry
       break;
     }
     case 'ghost':
@@ -237,7 +239,7 @@ function leaveToMenu() {
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
   mp = false; sim = null;
   show('menu');
-  if (audio.ctx) audio.setTrack('menu');
+  if (audio.ctx) audio.setTrack('title');
 }
 
 function flashJoin(msg) {
@@ -313,10 +315,13 @@ function loop(now) {
     }
   }
 
-  // music state machine (same rules as the desktop client)
-  if (sim.state === PHASE.Dead) audio.setTrack('sad');
-  else if (mp && !roundStarted) audio.setTrack('waiting');
-  else audio.setGameplay(sim.level());
+  // music state machine: dead -> dead track, MP waiting room -> lobby,
+  // otherwise gameplay music follows the difficulty level (pipes/4, the same
+  // value that ramps pipe speed/gap/spacing). ?musicLevel=N overrides it for
+  // quickly auditioning any recorded phase.
+  if (sim.state === PHASE.Dead) audio.setTrack('dead');
+  else if (mp && !roundStarted) audio.setTrack('lobby');
+  else audio.setGameplay(musicLevel() ?? sim.level());
 
   // Spectate camera: after dying in MP, glide the view toward whoever is in
   // the lead (highest score, survivors preferred) instead of staring at an
@@ -369,10 +374,10 @@ $('btn-mp').addEventListener('click', () => {
 });
 $('btn-join').addEventListener('click', doJoin);
 $('name').addEventListener('keydown', e => { if (e.key === 'Enter') doJoin(); });
-$('btn-join-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('menu'); });
+$('btn-join-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
 $('btn-menu').addEventListener('click', leaveToMenu);
 $('btn-lb').addEventListener('click', showLeaderboard);
-$('btn-lb-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('menu'); });
+$('btn-lb-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
 
 // ---------- settings: music + flap-sound volume, persisted ----------
 const VOL_KEY = 'fwyf-volumes';
@@ -397,11 +402,105 @@ $('vol-music').addEventListener('input', e => { vols.music = +e.target.value; sa
 $('vol-sfx').addEventListener('input', e => { vols.sfx = +e.target.value; saveVolumes(); applyVolumes(); });
 applyVolumes();   // no-op before audio init; buses pick values up on init
 
+// ---------- main-screen name editor ----------
+// The cookie is the single source of truth: the join screen prefills from it
+// and single-player score submission reads it, so editing here covers both.
+function syncMenuName() {
+  const el = $('menu-name');
+  if (el) el.value = rememberedName();
+}
+function saveMenuName() {
+  const el = $('menu-name');
+  if (!el) return;
+  const n = el.value.trim().slice(0, 16);
+  el.value = n;
+  if (!n) return;                 // never wipe a name with a blank field
+  setCookie(NAME_COOKIE, n);
+  myName = n;
+}
+$('menu-name').addEventListener('change', saveMenuName);
+$('menu-name').addEventListener('keydown', e => { if (e.key === 'Enter') { saveMenuName(); e.target.blur(); } });
+syncMenuName();
+
+// ---------- version badge (bottom-left of the landing page) ----------
+fetch('api/version')
+  .then(r => (r.ok ? r.json() : null))
+  .then(d => { if (d && d.version) $('app-version').textContent = 'v' + d.version; })
+  .catch(() => { });
+
 // Browsers need a gesture before audio: first tap on the menu starts the theme.
 window.addEventListener('pointerdown', function firstTap() {
   window.removeEventListener('pointerdown', firstTap);
-  audio.init().then(() => { audio.resume(); applyVolumes(); if (screen === 'menu') audio.setTrack('menu'); });
+  audio.init().then(() => { audio.resume(); applyVolumes(); if (screen === 'menu') audio.setTrack('title'); });
 }, { once: true });
+
+// ---------- testing hooks ----------
+// ?musicLevel=N pins the gameplay music to phase N+1's difficulty target —
+// the quickest way to audition every recorded phase without playing that far.
+const queryParams = new URLSearchParams(location.search);
+function musicLevel() {
+  const v = parseInt(queryParams.get('musicLevel'), 10);
+  return Number.isFinite(v) ? v : null;
+}
+// Console access for debugging: flappyAudio.debugState()
+window.flappyAudio = audio;
+
+// ?autotest=1 — scripted verification of the audio transition rules
+// (normal phase change, multi-level jump during an entry, death + restart).
+// Logs to an on-screen panel and the console; trigger it with one tap.
+if (queryParams.get('autotest') === '1') {
+  const panel = document.createElement('pre');
+  panel.style.cssText = 'position:fixed;left:4px;bottom:4px;z-index:99;background:#000c;color:#0f0;' +
+    'font:12px/1.4 monospace;padding:6px;max-width:48vw;white-space:pre-wrap;pointer-events:none';
+  document.body.append(panel);
+  const t0 = { at: 0 };
+  const tlog = msg => {
+    const t = t0.at ? ((performance.now() - t0.at) / 1000).toFixed(1) : '0.0';
+    panel.textContent += `t=${t}s ${msg}\n`;
+    console.log(`[autotest] ${msg}`);
+  };
+  const dbg = () => {
+    const s = audio.debugState();
+    return `mode=${s.mode} clip=${s.clip ? s.clip.kind + s.clip.phase + ':' + s.clip.name : '-'} pending=${s.pending}`;
+  };
+  // Keep the test bird alive: pin it mid-air and make new pipe gaps huge so
+  // only the scripted events (never physics) can end the run.
+  setInterval(() => {
+    if (sim && sim.state === PHASE.Playing) { sim.birdY = 250; sim.birdV = 0; sim.gapSize = () => 400; }
+  }, 100);
+
+  window.addEventListener('pointerdown', async function auto() {
+    window.removeEventListener('pointerdown', auto);
+    await audio.init();
+    t0.at = performance.now();
+    startSP();
+    tlog('run started — ' + dbg());
+
+    // 5 phases map onto difficulty levels 0/3/5/8/10 (see audio.js
+    // phaseForLevel). Expectations below use those boundaries.
+
+    // 1) Normal phase change: level 0 -> 3 (phase 1 -> 2) during the entry.
+    //    At the entry's end: Entry 2 (the phase-1 hold loop is skipped
+    //    because phase 2 was already pending).
+    setTimeout(() => { if (sim) sim.spawned = 12; tlog('difficulty -> level 3 (phase 2): ' + dbg()); }, 3000);
+    setTimeout(() => tlog('after phase-1 entry end (expect entry phase 2) — ' + dbg()), 9000);
+
+    // 2) Multi-level jump DURING the phase-2 entry: level 3 -> 8 (phase 2 ->
+    //    4). Expect the chain Entry 3 -> Entry 4 (hold loops skipped).
+    setTimeout(() => { if (sim) sim.spawned = 32; tlog('JUMP difficulty -> level 8 (phase 4) mid-entry: ' + dbg()); }, 10000);
+    setTimeout(() => tlog('mid jump-chain (expect entry phase 4) — ' + dbg()), 26000);
+    setTimeout(() => tlog('after jump chain (expect loop phase 4) — ' + dbg()), 30000);
+
+    // 3) Death overrides the phrase boundary, then immediate restart.
+    setTimeout(() => { if (sim) sim.state = PHASE.Dead; tlog('DEATH (forced): ' + dbg()); }, 37000);
+    setTimeout(() => {
+      tlog('dead track — ' + dbg());
+      startSP();
+      tlog('RESTART (expect entry phase 1): ' + dbg());
+    }, 39000);
+    setTimeout(() => { tlog('after restart — ' + dbg()); tlog('AUTOTEST COMPLETE'); }, 44000);
+  }, { once: true });
+}
 
 function doJoin() {
   myName = $('name').value.trim() || 'Bird';

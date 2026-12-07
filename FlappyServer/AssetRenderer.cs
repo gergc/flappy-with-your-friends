@@ -1,12 +1,14 @@
-using System.Text.Json;
 using FlappyCore;
 
 namespace FlappyServer;
 
 /// <summary>
-/// Pre-renders the web client's audio: every soundtrack (with a baked
-/// overlap-add loop point so browser loop=true wraps are inaudible), the
-/// duck quack, and the bar-start table used for tempo-matched crossfades.
+/// Pre-renders the web client's synthesized audio assets (the duck quack).
+/// The music itself — title/lobby/dead loops and the Phase_N entry/loop
+/// gameplay clips — is generated offline (MusicGen; see
+/// tools/MusicGen/make_flappy_music.py) and committed under wwwroot/audio.
+/// This renderer deliberately does NOT touch those files; it only verifies
+/// the phase manifest so a missing or renamed clip fails the build loudly.
 /// Run once at build time: FlappyServer --render-assets &lt;wwwroot-dir&gt;.
 /// </summary>
 public static class AssetRenderer
@@ -23,23 +25,17 @@ public static class AssetRenderer
             Console.WriteLine($"[assets] {name} ({wav.Length / 1024} KB)");
         }
 
-        Save("menu.wav", Soundtrack.BakeSeamlessLoop(Soundtrack.BuildLoopWav()));
-        Save("waiting.wav", Soundtrack.BakeSeamlessLoop(Soundtrack.BuildWaitingWav()));
-        Save("sad.wav", Soundtrack.BakeSeamlessLoop(Soundtrack.BuildSadWav()));
         Save("quack.wav", Soundtrack.BuildFlapWav());
 
-        // Gameplay variants: cap = 140 + 11 per difficulty level, capped 250,
-        // matching GameSim.MusicBpmPerLevel on the client side.
-        var bars = new Dictionary<string, double[]>();
-        for (int level = 0; level <= 10; level++)
-        {
-            int cap = Math.Min(250, 140 + level * GameSim.MusicBpmPerLevel);
-            var (wav, barStarts) = Soundtrack.BuildGameplayWav(Soundtrack.Rate, cap);
-            Save($"gameplay_{cap}.wav", Soundtrack.BakeSeamlessLoop(wav));
-            bars[$"gameplay_{cap}"] = barStarts;
-        }
-
-        File.WriteAllText(Path.Combine(dir, "bars.json"), JsonSerializer.Serialize(bars));
-        Console.WriteLine($"[assets] bars.json ({bars.Count} variants)");
+        // Report the gameplay phase manifest (folder scan + BPM ramp).
+        var manifest = MusicPhases.Build(dir);
+        Console.WriteLine($"[assets] {manifest.Phases.Count} gameplay music phases " +
+                          $"({manifest.StartBpm} BPM start, +{manifest.StepBpm} per phase)");
+        if (manifest.Phases.Count == 0)
+            Console.WriteLine("[assets] WARNING: no Phase_N_Entry/Loop pairs found — " +
+                              "gameplay music will be silent. Regenerate with tools/MusicGen.");
+        foreach (var p in manifest.Phases)
+            Console.WriteLine($"[assets]   phase {p.Number}: {p.StartBpm} -> {p.ArrivalBpm} BPM " +
+                              $"({p.Entry} + {p.Loop})");
     }
 }

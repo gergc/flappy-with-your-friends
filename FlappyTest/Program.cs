@@ -102,6 +102,38 @@ void Check(bool ok, string name)
         "seamless-loop bake preserves length");
 }
 
+// ============ 2b. music phase manifest (folder scan + BPM ramp) ============
+
+{
+    var dir = Path.Combine(Path.GetTempPath(), $"flappy-music-{Guid.NewGuid():N}");
+    Directory.CreateDirectory(dir);
+    void Fake(string name) => File.WriteAllBytes(Path.Combine(dir, name), new byte[64]);
+    Fake("Phase_1_Entry.wav"); Fake("Phase_1_Loop.wav");
+    Fake("Phase_2_Entry.wav"); Fake("Phase_2_Loop.wav");
+    Fake("Phase_4_Entry.wav");   // no matching loop -> incomplete, must be skipped
+    Fake("gameplay_199.wav");    // legacy name -> ignored
+
+    var m = MusicPhases.Build(dir);
+    Check(m.Phases.Count == 2
+        && m.Phases[0].Number == 1 && m.Phases[0].Entry == "Phase_1_Entry"
+        && m.Phases[0].Loop == "Phase_1_Loop"
+        && m.Phases[0].StartBpm == 116 && m.Phases[0].ArrivalBpm == 128
+        && m.Phases[1].StartBpm == 128 && m.Phases[1].ArrivalBpm == 140,
+        "manifest scans folder, pairs entry+loop, chains arrival->start BPM");
+
+    Environment.SetEnvironmentVariable("FWYF_MUSIC_START_BPM", "100");
+    Environment.SetEnvironmentVariable("FWYF_MUSIC_BPM_STEP", "10");
+    var m2 = MusicPhases.Build(dir);
+    Check(m2.Phases[0].StartBpm == 100 && m2.Phases[0].ArrivalBpm == 110,
+        "music BPM ramp is configurable via environment");
+    Environment.SetEnvironmentVariable("FWYF_MUSIC_START_BPM", null);
+    Environment.SetEnvironmentVariable("FWYF_MUSIC_BPM_STEP", null);
+
+    var m3 = MusicPhases.Build(Path.Combine(Path.GetTempPath(), $"flappy-music-missing-{Guid.NewGuid():N}"));
+    Check(m3.Phases.Count == 0, "missing audio folder yields an empty phase list");
+    Directory.Delete(dir, true);
+}
+
 // ============ 3. live WebSocket lobby (two clients) ============
 
 {
@@ -168,6 +200,11 @@ void Check(bool ok, string name)
         var bad = await http.PostAsync("/api/score",
             new StringContent("""{"name":"","score":5}""", Encoding.UTF8, "application/json"));
         Check(!bad.IsSuccessStatusCode, "leaderboard rejects a blank name");
+
+        var man = await http.GetStringAsync("/api/music");
+        using var manDoc = JsonDocument.Parse(man);
+        Check(manDoc.RootElement.TryGetProperty("phases", out _),
+            "GET /api/music serves the gameplay phase manifest");
     }
 
     a.Dispose(); b.Dispose(); c.Dispose();

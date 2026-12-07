@@ -71,9 +71,11 @@ so no configuration is needed in the game itself.
 
 ## 4. Notes
 
-- The audio files (`wwwroot/audio/*.wav`) are pre-rendered by the same C#
-  synth the old desktop client used, with baked-in seamless loop points;
-  they ship inside the image. Re-render with:
-  `dotnet run --project FlappyServer -- --render-assets FlappyServer/wwwroot`
+- The music (`wwwroot/audio/*.wav`) is the shipped "Wing It!" arcade
+  soundtrack: title / lobby / dead cues plus the adaptive `Phase_N` gameplay
+  score. It ships inside the image; the server scans the folder at startup and
+  serves the phase list at `/api/music`, so dropping in more `Phase_N_Entry` /
+  `Phase_N_Loop` pairs needs no code change. The flap quack is still rendered
+  by the C# synth at build time (`--render-assets`).
 - Multiplayer is a single shared lobby: everyone who opens the page plays
   together, readying up between synchronized rounds.

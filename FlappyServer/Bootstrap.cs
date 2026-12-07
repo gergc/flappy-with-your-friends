@@ -43,7 +43,33 @@ public static class Bootstrap
         app.MapPost("/api/score", (Func<HttpContext, Task<IResult>>)(ctx => PostScoreAsync(ctx, leaderboard)));
 
         app.MapGet("/health", () => Results.Json(new { ok = true, players = hub.PlayerCount() }));
+
+        // Gameplay music phase manifest: derived by scanning wwwroot/audio for
+        // recorded Phase_N_Entry/Loop pairs (any count), with the configurable
+        // BPM ramp attached. The web client preloads everything listed here.
+        var music = MusicPhases.Build(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "audio"));
+        app.MapGet("/api/music", () => Results.Json(music));
+
+        // Version shown in the landing-page corner. Source of truth is the
+        // assembly version (set in FlappyServer.csproj, bumped per release);
+        // APP_VERSION env var overrides it if ever needed.
+        app.MapGet("/api/version", () => Results.Json(new { version = ResolveVersion() }));
         return app;
+    }
+
+    private static string ResolveVersion()
+    {
+        var env = Environment.GetEnvironmentVariable("APP_VERSION");
+        if (!string.IsNullOrWhiteSpace(env)) return env.Trim();
+
+        var asm = typeof(Bootstrap).Assembly;
+        var info = System.Reflection.CustomAttributeExtensions
+            .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(asm)?.InformationalVersion;
+        if (string.IsNullOrWhiteSpace(info)) info = asm.GetName().Version?.ToString();
+        info ??= "dev";
+        var plus = info.IndexOf('+');           // strip any source-revision suffix
+        if (plus >= 0) info = info[..plus];
+        return info;
     }
 
     private static async Task<IResult> PostScoreAsync(HttpContext ctx, Leaderboard leaderboard)

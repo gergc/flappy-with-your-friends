@@ -91,8 +91,11 @@ public class GameSim
     public double Spacing => Math.Max(330, PipeSpacing - Level * 10);
 
     /// <summary>
-    /// BPM the gameplay soundtrack adds per difficulty level, so the music's
-    /// 250 BPM ceiling lands exactly where the difficulty caps (level 10).
+    /// Legacy tuning reference: BPM the old synthesized soundtrack added per
+    /// difficulty level. The current music uses recorded Phase_N entry/loop
+    /// clips whose BPM ramps live in the recordings; the client maps
+    /// <see cref="Level"/> (pipes spawned / 4) onto those phases, clamped to
+    /// the last recorded one. Kept for difficulty-tuning continuity.
     /// </summary>
     public const int MusicBpmPerLevel = 11;
     /// <summary>World distance scrolled (for perfectly-synced ground parallax).</summary>

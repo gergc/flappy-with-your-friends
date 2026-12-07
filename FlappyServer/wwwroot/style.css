@@ -56,6 +56,23 @@ body { background: #123; }
   background: #fffbe8; color: #5b3c10; text-align: center; outline: none; width: min(70vw, 320px);
 }
 
+/* main-menu name editor (same look as the join screen's input) */
+.name-label { margin-top: 4vmin; z-index: 1; color: rgba(45,45,45,.9); font: 700 13px "Segoe UI", sans-serif; letter-spacing: 1px; text-transform: uppercase; }
+#menu-name {
+  margin-top: 6px; z-index: 1;
+  font: 600 18px "Segoe UI", sans-serif;
+  padding: 9px 16px; border-radius: 12px; border: 3px solid #a85a10;
+  background: #fffbe8; color: #5b3c10; text-align: center; outline: none; width: min(70vw, 320px);
+}
+#menu-name:focus { border-color: #ff9d2e; }
+
+/* version badge, bottom-left of the landing page */
+#app-version {
+  position: absolute; left: 12px; bottom: 10px; z-index: 2;
+  color: rgba(60,60,60,.55); font: 600 12px "Segoe UI", sans-serif;
+  user-select: none;
+}
+
 /* ---------- game ---------- */
 #game { flex-direction: row; background: #0b2530; gap: 0; }
 #field-wrap { position: relative; height: 100%; display: flex; align-items: center; justify-content: center; }
