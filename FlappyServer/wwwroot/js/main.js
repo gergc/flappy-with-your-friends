@@ -627,7 +627,11 @@ function loop(now) {
     }
     if ((sim.state === PHASE.Playing || sim.state === PHASE.Dead) && now - lastGhostAt > 1000 / 30) {
       lastGhostAt = now;
-      send({ type: 'ghost', name: myName, y: Math.round(sim.birdY), dead: sim.state === PHASE.Dead, score: sim.score, x: Math.round(sim.worldX()) });
+      // Dead ghosts stay pinned to their death spot in world space: streaming
+      // the live worldX would slide corpses along the bottom of survivors'
+      // screens instead of leaving them behind on the flight path.
+      const gx = sim.deathWorldX != null ? sim.deathWorldX : sim.worldX();
+      send({ type: 'ghost', name: myName, y: Math.round(sim.birdY), dead: sim.state === PHASE.Dead, score: sim.score, x: Math.round(gx) });
     }
   }
 
@@ -643,12 +647,16 @@ function loop(now) {
   // the lead (highest score, survivors preferred) instead of staring at an
   // empty frozen field.
   if (mp && sim.state === PHASE.Dead) {
-    sim.spectate = true;   // world keeps scrolling so ghosts stay in sync
+    // Spectate living players only. When nobody is left alive (you were the
+    // last bird standing, round over) there is no one to spectate: freeze the
+    // world and glide back to your own death spot instead of watching a
+    // corpse fly around.
     let lead = null;
     for (const g of ghosts.values()) {
-      if (g.Name === myName) continue;
-      if (!lead || g.Score > lead.Score || (g.Score === lead.Score && !g.Dead && lead.Dead)) lead = g;
+      if (g.Name === myName || g.Dead) continue;
+      if (!lead || g.Score > lead.Score) lead = g;
     }
+    sim.spectate = !!lead;   // world scrolls only while there's someone to watch
     const target = lead ? Math.max(0, lead.X - 180) : sim.distance;
     camPan += (target - camPan) * Math.min(1, (dtMs / 1000) * 3);
     if (lead) leaderName = lead.Name;
@@ -667,7 +675,7 @@ function loop(now) {
     // Deliberately static: this draws through the semi-transparent results
     // overlay, and swapping it with the ready state read as "the background
     // text keeps changing". Readiness shows as the green READY stamp + roster.
-    const who = leaderName ? `Spectating ${leaderName}… ` : 'Spectating… ';
+    const who = leaderName ? `Spectating ${leaderName}… ` : '';
     overlay = who + '(tap or SPACE to ready up)';
   }
 
