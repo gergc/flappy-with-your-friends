@@ -1,0 +1,231 @@
+namespace FlappyCore;
+
+/// <summary>
+/// Shared, deterministic Flappy Bird simulation. The seed guarantees every
+/// client in a multiplayer round sees the exact same pipe layout.
+/// Physics run in real-world units (pixels and seconds) at a fixed 240 Hz tick,
+/// so game speed is identical no matter the monitor's refresh rate.
+/// </summary>
+public class GameSim
+{
+    public const int WorldWidth = 360;
+    public const int WorldHeight = 600;
+    public const int GroundHeight = 80;
+
+    /// <summary>Simulation ticks per second.</summary>
+    public const int TickRate = 240;
+    public const double Dt = 1.0 / TickRate;
+
+    // Real-world units: px/s^2, px/s. On-screen speed matches the old 60 Hz
+    // per-frame values (0.22*60^2=792 gravity, 7.5*60=450 terminal, 3.5*60=210 pipes).
+    // Jump height scales with impulse^2, so halving the *height* (145 px -> ~73 px)
+    // means dividing the old -480 px/s impulse by sqrt(2).
+    public const double Gravity = 792;
+    public const double FlapImpulse = -340;
+    public const double TerminalVelocity = 450;
+    public const double PipeWidth = 60;
+    public const double PipeGap = 160;
+    public const double PipeSpacing = 420;
+    public const double PipeSpeed = 210;
+    public const double BirdX = 90;
+    public const double BirdRadius = 14;
+
+    public enum Phase { Ready, Countdown, Playing, Dead }
+
+    /// <summary>
+    /// When true (multiplayer), a dead bird keeps the world scrolling so the
+    /// player can spectate the survivors' ghosts instead of a frozen scene.
+    /// </summary>
+    public bool Spectate { get; set; }
+
+    /// <summary>Length of the synchronized 3-2-1 countdown before a MP round.</summary>
+    public const int CountdownTicks = 240 * 3;
+    /// <summary>"GO!" stays visible for this many ticks after the round starts.</summary>
+    public const int GoShowTicks = 144;
+
+    public Phase State { get; private set; } = Phase.Ready;
+    public double BirdY { get; private set; }
+    public double BirdV { get; private set; }
+    public int Score { get; private set; }
+    public int Frame { get; private set; }
+    /// <summary>Simulation time in seconds (Frame / TickRate).</summary>
+    public double TimeSeconds => Frame / (double)TickRate;
+    public long Seed { get; private set; }
+
+    /// <summary>
+    /// Small vertical offset applied to this bird's start height (multiplayer:
+    /// randomized per round so players don't all stack on the same pixel and
+    /// everyone's bird is visible at the start).
+    /// </summary>
+    public double StartYOffset { get; set; }
+
+    /// <summary>The hover/start height including the offset.</summary>
+    private double BaseY => WorldHeight / 2.0 - 40 + StartYOffset;
+
+    private readonly List<Pipe> _pipes = new();
+    private Random _rng;
+
+    public sealed class Pipe
+    {
+        public double X;
+        public double GapY;   // top of the gap
+        public double Gap;    // gap height for THIS pipe (shrinks as difficulty ramps)
+        public bool Passed;
+    }
+
+    public IReadOnlyList<Pipe> Pipes => _pipes;
+
+    // ----- difficulty ramp -----
+    // Keyed to pipes spawned (the shared world timeline), NOT per-player
+    // score, so every player faces the identical course ramp.
+    private int _spawned;
+    private double _distance;
+
+    /// <summary>Difficulty level: +1 every 4 pipes spawned.</summary>
+    public int Level => _spawned / 4;
+    /// <summary>Current pipe speed (capped at +80% over base).</summary>
+    public double Speed => PipeSpeed * (1 + Math.Min(0.8, Level * 0.08));
+    /// <summary>Current gap height (floor 110 px vs base 160).</summary>
+    public double GapSize => Math.Max(110, PipeGap - Level * 8);
+    /// <summary>Current pipe spacing (floor 330 px vs base 420).</summary>
+    public double Spacing => Math.Max(330, PipeSpacing - Level * 10);
+
+    /// <summary>
+    /// BPM the gameplay soundtrack adds per difficulty level, so the music's
+    /// 250 BPM ceiling lands exactly where the difficulty caps (level 10).
+    /// </summary>
+    public const int MusicBpmPerLevel = 11;
+    /// <summary>World distance scrolled (for perfectly-synced ground parallax).</summary>
+    public double Distance => _distance;
+
+    /// <summary>This bird's horizontal position in world coordinates.</summary>
+    public double WorldX => _distance + BirdX;
+
+    /// <summary>World X where the bird died; null while alive. The dead bird
+    /// stays pinned here while survivors scroll past (multiplayer spectate).</summary>
+    public double? DeathWorldX { get; private set; }
+
+    public GameSim(long seed)
+    {
+        Seed = seed;
+        _rng = MakeRng(seed);
+        Reset();
+    }
+
+    private static Random MakeRng(long seed) =>
+        new(unchecked((int)seed ^ (int)(seed >> 32)));
+
+    public void Reset()
+    {
+        _rng = MakeRng(Seed);
+        BirdY = BaseY;
+        BirdV = 0;
+        Score = 0;
+        Frame = 0;
+        _spawned = 0;
+        _distance = 0;
+        DeathWorldX = null;
+        State = Phase.Ready;
+        _pipes.Clear();
+    }
+
+    /// <summary>Start a brand-new run with a different seed (multiplayer rounds).</summary>
+    public void ResetWithSeed(long seed)
+    {
+        Seed = seed;
+        Reset();
+    }
+
+    /// <summary>
+    /// Multiplayer round start: same course for everyone, preceded by a
+    /// synchronized 3-2-1-GO countdown so all players begin flying together
+    /// (their ghosts line up).
+    /// </summary>
+    public void BeginMultiplayerRound(long seed)
+    {
+        ResetWithSeed(seed);
+        State = Phase.Countdown;
+    }
+
+    /// <summary>Seconds left in the countdown (0 when not counting down).</summary>
+    public double CountdownRemaining =>
+        State == Phase.Countdown ? (CountdownTicks - Frame) / (double)TickRate : 0;
+
+    /// <summary>First flap starts the run.</summary>
+    public void Flap()
+    {
+        if (State == Phase.Dead || State == Phase.Countdown) return;
+        if (State == Phase.Ready) State = Phase.Playing;
+        BirdV = FlapImpulse;
+    }
+
+    public void Step()
+    {
+        Frame++;
+        if (State == Phase.Countdown)
+        {
+            // Bird hovers during the countdown; the round begins on GO.
+            if (Frame >= CountdownTicks) State = Phase.Playing;
+            else BirdY = BaseY + Math.Sin(TimeSeconds * 4.8) * 6;
+            return;
+        }
+        if (State == Phase.Ready)
+        {
+            BirdY = BaseY + Math.Sin(TimeSeconds * 4.8) * 6;
+            return;
+        }
+        if (State == Phase.Dead && !Spectate) return;
+
+        if (State == Phase.Playing)
+        {
+            BirdV += Gravity * Dt;
+            if (BirdV > TerminalVelocity) BirdV = TerminalVelocity;
+            BirdY += BirdV * Dt;
+        }
+
+        var last = _pipes.Count > 0 ? _pipes[^1] : null;
+        if (last is null || last.X < WorldWidth - Spacing)
+            AddPipe(last is null ? WorldWidth + 40 : last.X + Spacing);
+
+        _distance += Speed * Dt;
+        foreach (var p in _pipes)
+        {
+            p.X -= Speed * Dt;
+            if (State == Phase.Playing && !p.Passed && p.X + PipeWidth < BirdX - BirdRadius)
+            {
+                p.Passed = true;
+                Score++;
+            }
+        }
+        _pipes.RemoveAll(p => p.X + PipeWidth < -10); // drop pipes fully off the left edge
+
+        if (State != Phase.Playing) return; // spectating: world keeps scrolling, no collisions
+
+        if (BirdY < -BirdRadius || BirdY > WorldHeight - GroundHeight - BirdRadius)
+        {
+            DeathWorldX ??= WorldX;
+            State = Phase.Dead;
+            return;
+        }
+        foreach (var p in _pipes)
+        {
+            bool withinX = BirdX + BirdRadius > p.X && BirdX - BirdRadius < p.X + PipeWidth;
+            if (withinX && (BirdY - BirdRadius < p.GapY || BirdY + BirdRadius > p.GapY + p.Gap))
+            {
+                DeathWorldX ??= WorldX;
+                State = Phase.Dead;
+                return;
+            }
+        }
+    }
+
+    private void AddPipe(double x)
+    {
+        const double margin = 60;
+        double gap = GapSize;
+        double range = WorldHeight - GroundHeight - margin * 2 - gap;
+        double gapY = margin + _rng.NextDouble() * range;
+        _pipes.Add(new Pipe { X = x, GapY = gapY, Gap = gap });
+        _spawned++;
+    }
+}

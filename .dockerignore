@@ -1,0 +1,7 @@
+**/bin/
+**/obj/
+FlappyClient/
+publish/
+*.exe
+*.zip
+archive/

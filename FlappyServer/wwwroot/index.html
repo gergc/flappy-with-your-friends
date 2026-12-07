@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>Flappy With Your Friends</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- ============ main menu ============ -->
+  <div id="menu" class="screen">
+    <div class="sky-deco"><span class="cloud c1"></span><span class="cloud c2"></span><span class="cloud c3"></span></div>
+    <h1 class="title">FLAPPY WITH<br>YOUR FRIENDS</h1>
+    <div class="menu-buttons">
+      <button id="btn-sp" class="glossy">Single Player</button>
+      <button id="btn-mp" class="glossy">Multiplayer</button>
+      <button id="btn-settings" class="glossy alt">Settings</button>
+    </div>
+    <p class="foot">ready up and fly together</p>
+  </div>
+
+  <!-- ============ game screen ============ -->
+  <div id="game" class="screen" hidden>
+    <div id="field-wrap">
+      <canvas id="cv"></canvas>
+      <button id="btn-menu" class="corner" title="Back to menu">Menu</button>
+      <button id="btn-gear" class="corner right" title="Settings">⚙ Settings</button>
+    </div>
+    <div id="sidebar" hidden>
+      <h2>Players</h2>
+      <ul id="roster"></ul>
+    </div>
+  </div>
+
+  <!-- ============ join / name prompt ============ -->
+  <div id="join" class="screen" hidden>
+    <h1 class="title small">JOIN LOBBY</h1>
+    <input id="name" maxlength="16" placeholder="Your name" autocomplete="off">
+    <div class="menu-buttons">
+      <button id="btn-join" class="glossy">Fly</button>
+      <button id="btn-join-back" class="glossy alt">Back</button>
+    </div>
+    <p id="join-err" class="err"></p>
+  </div>
+
+  <!-- ============ round results ============ -->
+  <div id="results" class="screen" hidden>
+    <h1 class="title small">ROUND OVER</h1>
+    <ol id="standings"></ol>
+    <p class="foot">next round starting…</p>
+  </div>
+
+  <!-- ============ settings overlay ============ -->
+  <div id="settings" class="overlay" hidden>
+    <h1 class="title small">SETTINGS</h1>
+    <div class="settings-box">
+      <label>Music
+        <input id="vol-music" type="range" min="0" max="100" step="1">
+        <span id="vol-music-val">100</span>
+      </label>
+      <label>Flap sound
+        <input id="vol-sfx" type="range" min="0" max="100" step="1">
+        <span id="vol-sfx-val">100</span>
+      </label>
+    </div>
+    <div class="menu-buttons">
+      <button id="btn-settings-back" class="glossy">Back</button>
+    </div>
+  </div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

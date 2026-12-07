@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<Container>
+  <Beta>False</Beta>
+  <Category>GameServers:Productivity:Other:</Category>
+  <Name>Flappy With Your Friends</Name>
+  <Description>Browser Flappy Bird with single player and a shared multiplayer lobby. One container serves the web client and the WebSocket server.</Description>
+  <Overview>Flappy With Your Friends: browser Flappy Bird with single player and a shared multiplayer lobby. Single container: static web client + WebSocket lobby server on port 8080.</Overview>
+  <Registry>https://github.com/matthewaasi/flappy-with-your-friends/pkgs/container/flappy-with-your-friends</Registry>
+  <GitHub>https://github.com/matthewaasi/flappy-with-your-friends</GitHub>
+  <Repository>ghcr.io/matthewaasi/flappy-with-your-friends</Repository>
+  <Branch>latest</Branch>
+  <Network>bridge</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/matthewaasi/flappy-with-your-friends/issues</Support>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <Icon>https://raw.githubusercontent.com/matthewaasi/flappy-with-your-friends/main/flappy.ico</Icon>
+  <Changes>
+### 1.0
+- First public release: web client + shared multiplayer lobby in a single container.
+  </Changes>
+  <Config Name="Web Port" Target="8080" Default="8080" Mode="tcp" Description="Port the game (web + WebSocket) listens on inside the container" Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+</Container>

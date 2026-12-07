@@ -1,0 +1,49 @@
+# Flappy With Your Friends
+
+[![build & publish image](https://github.com/matthewaasi/flappy-with-your-friends/workflows/build%20&%20publish%20image/badge.svg)](https://github.com/matthewaasi/flappy-with-your-friends/actions/workflows/docker.yml)
+
+Browser Flappy Bird with single player and a shared multiplayer lobby —
+everyone who opens the site plays together: ready up, fly a synchronized
+round on the same course, watch ghosts of the others, spectate after you
+crash, and see the round standings.
+
+One Docker container is the whole game: an ASP.NET Core app serving the web
+client (canvas + WebAudio) and the WebSocket lobby server on a single port.
+The soundtrack is procedurally synthesized by the same C# synth the original
+desktop builds used, pre-rendered into the image with baked-in seamless loop
+points; the difficulty ramp crossfades the music tempo mid-round.
+
+## Run it on unRAID
+
+**Image (pulls the latest build):**
+
+```
+ghcr.io/matthewaasi/flappy-with-your-friends:latest
+```
+
+- Docker tab → **Add Container** → paste the image reference above into the
+  Repository field (or use the template below), map port **8080**.
+- Or from a terminal: `docker run -d --name flappy --restart unless-stopped -p 8080:8080 ghcr.io/matthewaasi/flappy-with-your-friends:latest`
+- Or with the Community Applications plugin: add this repo as a custom
+  template repository and pick *Flappy With Your Friends* (`flappy.xml` at
+  the repo root).
+
+Publishing `:latest` happens through the Actions workflow (dispatched on each
+release, plus a nightly backstop); version tags publish `:1.0`, `:1.0.0`, etc.
+Updating = re-pull and recreate the container.
+
+Publishing it at a domain of your own needs a reverse proxy with
+WebSocket upgrade support — ready-made Caddy/nginx configs are in
+[README-unraid.md](README-unraid.md).
+
+## Develop
+
+```
+.\build.ps1            # render audio assets, build, run tests, build docker image
+```
+
+- `FlappyCore` — deterministic game sim, protocol, and the soundtrack synth.
+- `FlappyServer` — ASP.NET Core host: static `wwwroot` web client + `/ws` lobby.
+  Render audio assets with `dotnet run -- --render-assets <wwwroot>`.
+- `FlappyTest` — test suite, including a live two-client WebSocket lobby test.
+- `Dockerfile` — multi-stage build; `PORT` env overrides 8080.

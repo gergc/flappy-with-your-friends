@@ -1,0 +1,131 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace FlappyCore;
+
+/// <summary>JSON-line protocol messages shared by client and server.</summary>
+public static class Protocol
+{
+    public const int MaxPlayers = 8;
+
+    public static readonly JsonSerializerOptions Json = new()
+    {
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+    };
+
+    public static string Serialize(Message m) => JsonSerializer.Serialize(m, m.GetType(), Json) + "\n";
+
+    public static Message? Deserialize(string line)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(line);
+            var type = doc.RootElement.GetProperty("type").GetString();
+            return type switch
+            {
+                "join" => JsonSerializer.Deserialize<JoinMsg>(line, Json),
+                "flap" => new FlapMsg(),
+                "score" => JsonSerializer.Deserialize<ScoreMsg>(line, Json),
+                "startRound" => new StartRoundMsg(),
+                "ready" => JsonSerializer.Deserialize<ReadyMsg>(line, Json),
+                "ghost" => JsonSerializer.Deserialize<GhostMsg>(line, Json),
+                "joined" => JsonSerializer.Deserialize<JoinedMsg>(line, Json),
+                "roundStart" => JsonSerializer.Deserialize<RoundStartMsg>(line, Json),
+                "lobby" => JsonSerializer.Deserialize<LobbyMsg>(line, Json),
+                "roundResult" => JsonSerializer.Deserialize<RoundResultMsg>(line, Json),
+                "error" => JsonSerializer.Deserialize<ErrorMsg>(line, Json),
+                _ => null,
+            };
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    // ---- base ----
+    // Every message carries its wire "type" so the receiver can dispatch.
+    // Get-only, so it is serialized but ignored on deserialization.
+    public abstract class Message
+    {
+        public abstract string Type { get; }
+    }
+
+    // ---- client -> server ----
+    public class JoinMsg : Message
+    {
+        public override string Type => "join";
+        public string Name { get; set; } = "";
+    }
+    public class FlapMsg : Message
+    {
+        public override string Type => "flap";
+        /// <summary>Player name, so the server can relay flaps to everyone else.</summary>
+        public string Name { get; set; } = "";
+    }
+    public class ScoreMsg : Message
+    {
+        public override string Type => "score";
+        public int Score { get; set; }
+        public bool Finished { get; set; }
+    }
+    public class StartRoundMsg : Message { public override string Type => "startRound"; }
+    /// <summary>Client -> server: player toggles ready in the waiting room.</summary>
+    public class ReadyMsg : Message
+    {
+        public override string Type => "ready";
+        public bool Ready { get; set; }
+    }
+    /// <summary>A player's live bird position, relayed so others see it as a ghost.</summary>
+    public class GhostMsg : Message
+    {
+        public override string Type => "ghost";
+        public string Name { get; set; } = "";
+        public int Y { get; set; }
+        public bool Dead { get; set; }
+        /// <summary>Current score, so the sidebar can show dead players' scores live.</summary>
+        public int Score { get; set; }
+        /// <summary>World X of the bird (frozen at the death spot once dead),
+        /// so survivors see the dead bird stay where it died.</summary>
+        public double X { get; set; }
+    }
+
+    // ---- server -> client ----
+    public class JoinedMsg : Message
+    {
+        public override string Type => "joined";
+        public int PlayerId { get; set; }
+        public int RoundDelayMs { get; set; }
+    }
+    public class RoundStartMsg : Message
+    {
+        public override string Type => "roundStart";
+        public long Seed { get; set; }
+    }
+    public class LobbyMsg : Message
+    {
+        public override string Type => "lobby";
+        public List<PlayerInfo> Players { get; set; } = new();
+    }
+    public class RoundResultMsg : Message
+    {
+        public override string Type => "roundResult";
+        public List<PlayerInfo> Standings { get; set; } = new();
+        public int NextRoundInMs { get; set; }
+    }
+    public class ErrorMsg : Message
+    {
+        public override string Type => "error";
+        public string Reason { get; set; } = "";
+    }
+
+    public class PlayerInfo
+    {
+        public int PlayerId { get; set; }
+        public string Name { get; set; } = "";
+        public int Score { get; set; }
+        public bool Finished { get; set; }
+        public bool Ready { get; set; }
+    }
+}

@@ -1,0 +1,188 @@
+using System.Net.WebSockets;
+using System.Reflection;
+using System.Text;
+using System.Text.Json;
+using FlappyCore;
+using FlappyServer;
+using Microsoft.AspNetCore.Hosting.Server;
+using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.Extensions.DependencyInjection;
+
+var failures = 0;
+void Check(bool ok, string name)
+{
+    Console.WriteLine((ok ? "PASS  " : "FAIL  ") + name);
+    if (!ok) failures++;
+}
+
+// ============ 1. sim: determinism, ramp, countdown, spectate ============
+
+// Gentle autopilot: flap when sinking below a target height so the bird
+// survives a few seconds (may still die on a pipe — identical inputs make
+// identical deaths, which the comparisons below account for).
+{
+    var a = new GameSim(999);
+    var b = new GameSim(999);
+    for (int i = 0; i < 240 * 5; i++)
+    {
+        if (i == 0 || (i % 8 == 0 && a.BirdY > 280)) { a.Flap(); b.Flap(); }
+        a.Step(); b.Step();
+    }
+    bool same = a.Pipes.Count >= 1 && a.Pipes.Count == b.Pipes.Count
+        && a.Frame == b.Frame && a.Score == b.Score
+        && a.Pipes.Zip(b.Pipes).All(p =>
+            Math.Abs(p.First.X - p.Second.X) < 1e-9
+            && Math.Abs(p.First.GapY - p.Second.GapY) < 1e-9
+            && Math.Abs(p.First.Gap - p.Second.Gap) < 1e-9);
+    Check(same, "same seed -> identical course");
+
+    var c = new GameSim(1000);
+    for (int i = 0; i < 240 * 5; i++)
+    {
+        if (i == 0 || (i % 8 == 0 && c.BirdY > 280)) c.Flap();
+        c.Step();
+    }
+    bool different = c.Pipes.Count != a.Pipes.Count
+        || c.Pipes.Any(p => a.Pipes.Any(q => Math.Abs(q.GapY - p.GapY) > 1e-9))
+        || c.Score != a.Score;
+    Check(different, "different seed -> different course");
+}
+
+{
+    var s = new GameSim(1);
+    var spawned = typeof(GameSim).GetField("_spawned", BindingFlags.NonPublic | BindingFlags.Instance)!;
+    spawned.SetValue(s, 20);
+    Check(s.Level == 5 && Math.Abs(s.Speed - 210 * 1.4) < 1e-9 && Math.Abs(s.GapSize - 120) < 1e-9 && Math.Abs(s.Spacing - 370) < 1e-9,
+        "difficulty ramp at level 5");
+    spawned.SetValue(s, 100);
+    Check(s.Level == 25 && Math.Abs(s.Speed - 210 * 1.8) < 1e-9 && Math.Abs(s.GapSize - 110) < 1e-9 && Math.Abs(s.Spacing - 330) < 1e-9,
+        "difficulty ramp caps (speed 1.8x, gap 110, spacing 330)");
+}
+
+{
+    var s = new GameSim(5);
+    s.BeginMultiplayerRound(77);
+    Check(s.State == GameSim.Phase.Countdown && Math.Abs(s.CountdownRemaining - 3.0) < 0.01,
+        "multiplayer round starts with 3s countdown");
+    for (int i = 0; i < 240 * 3 + 2; i++) s.Step();
+    Check(s.State == GameSim.Phase.Playing, "countdown rolls into playing");
+}
+
+{
+    var s = new GameSim(9);
+    s.Flap();
+    for (int i = 0; i < 240 * 3 && s.State != GameSim.Phase.Dead; i++) s.Step();
+    Check(s.State == GameSim.Phase.Dead, "bird dies without flapping");
+    s.Spectate = true;
+    double y0 = s.BirdY, d0 = s.Distance;
+    for (int i = 0; i < 240; i++) s.Step();
+    Check(s.Distance > d0 && Math.Abs(s.BirdY - y0) < 1e-9, "spectate: world scrolls, dead bird frozen");
+}
+
+// ============ 2. soundtrack assets ============
+
+{
+    bool WavOk(byte[] wav) => wav.Length > 44 && wav[0] == 'R' && wav[1] == 'I' && wav[2] == 'F' && wav[3] == 'F'
+        && wav[8] == 'W' && wav[9] == 'A' && wav[10] == 'V' && wav[11] == 'E';
+
+    Check(WavOk(Soundtrack.BuildLoopWav()), "menu wav header");
+    Check(WavOk(Soundtrack.BuildWaitingWav()), "waiting wav header");
+    Check(WavOk(Soundtrack.BuildSadWav()), "sad wav header");
+    Check(WavOk(Soundtrack.BuildFlapWav()), "quack wav header");
+
+    var (wav, bars) = Soundtrack.BuildGameplayWav(22050, 140);
+    Check(WavOk(wav) && bars.Length == 9 && Math.Abs(bars[8] - 8 * 4 * 60.0 / 140) < 0.01,
+        "gameplay wav + 8 bars at 140 bpm");
+
+    var (hot, hotBars) = Soundtrack.BuildGameplayWav(22050, 250);
+    Check(WavOk(hot) && hotBars.Length == 9 && hotBars[8] < bars[8], "250 bpm variant is shorter");
+
+    var baked = Soundtrack.BakeSeamlessLoop(wav);
+    Check(WavOk(baked) && Soundtrack.ParsePcm(baked).Length == Soundtrack.ParsePcm(wav).Length,
+        "seamless-loop bake preserves length");
+}
+
+// ============ 3. live WebSocket lobby (two clients) ============
+
+{
+    var app = Bootstrap.Create(url: "http://127.0.0.1:0");
+    await app.StartAsync();
+    var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+    var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
+
+    var a = new WsClient(); var b = new WsClient();
+    await a.Connect(wsUrl); await b.Connect(wsUrl);
+
+    await a.Send(new Protocol.JoinMsg { Name = "Ann" });
+    await a.RecvType("joined");
+    await b.Send(new Protocol.JoinMsg { Name = "Bob" });
+    await b.RecvType("joined");
+    await a.RecvType("lobby");
+
+    await a.Send(new Protocol.ReadyMsg { Ready = true });
+    await b.Send(new Protocol.ReadyMsg { Ready = true });
+    var ra = await a.RecvType("roundStart");
+    var rb = await b.RecvType("roundStart");
+    Check(ra.GetProperty("seed").GetInt64() == rb.GetProperty("seed").GetInt64(), "both clients get the same round seed");
+
+    await a.Send(new Protocol.GhostMsg { Y = 100, Dead = false, Score = 0, X = 90 });
+    var g = await b.RecvType("ghost");
+    Check(g.GetProperty("name").GetString() == "Ann", "ghost relay carries the sender's name");
+
+    await a.Send(new Protocol.FlapMsg());
+    var f = await b.RecvType("flap");
+    Check(f.GetProperty("type").GetString() == "flap", "flap relay reaches other players");
+
+    await a.Send(new Protocol.ScoreMsg { Score = 5, Finished = true });
+    await b.Send(new Protocol.ScoreMsg { Score = 3, Finished = true });
+    var res = await a.RecvType("roundResult");
+    var standings = res.GetProperty("standings").EnumerateArray().ToList();
+    Check(standings.Count == 2
+        && standings[0].GetProperty("name").GetString() == "Ann"
+        && standings[1].GetProperty("name").GetString() == "Bob",
+        "round result ranks Ann over Bob");
+
+    a.Dispose(); b.Dispose();
+    await app.StopAsync();
+}
+
+Console.WriteLine(failures == 0 ? "ALL TESTS PASSED" : $"{failures} TEST(S) FAILED");
+return failures == 0 ? 0 : 1;
+
+// ---- tiny WebSocket test client ----
+file sealed class WsClient : IDisposable
+{
+    private readonly ClientWebSocket _ws = new();
+
+    public Task Connect(Uri uri) => _ws.ConnectAsync(uri, CancellationToken.None);
+
+    public async Task Send(object msg)
+    {
+        var bytes = Encoding.UTF8.GetBytes(Protocol.Serialize((Protocol.Message)msg));
+        await _ws.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None);
+    }
+
+    public async Task<JsonElement> RecvType(string type, int timeoutMs = 8000)
+    {
+        using var cts = new CancellationTokenSource(timeoutMs);
+        while (true)
+        {
+            var sb = new StringBuilder();
+            while (true)
+            {
+                var buf = new byte[16 * 1024];
+                WebSocketReceiveResult r;
+                try { r = await _ws.ReceiveAsync(buf, cts.Token); }
+                catch (OperationCanceledException) { throw new TimeoutException($"timed out waiting for '{type}'"); }
+                if (r.MessageType == WebSocketMessageType.Close) throw new InvalidOperationException("server closed");
+                sb.Append(Encoding.UTF8.GetString(buf, 0, r.Count));
+                if (r.EndOfMessage) break;
+            }
+            using var doc = JsonDocument.Parse(sb.ToString());
+            if (doc.RootElement.GetProperty("type").GetString() == type)
+                return doc.RootElement.Clone();
+        }
+    }
+
+    public void Dispose() { _ws.Dispose(); }
+}
