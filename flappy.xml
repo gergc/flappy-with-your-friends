@@ -17,6 +17,12 @@
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <Icon>https://raw.githubusercontent.com/matthewaasi/flappy-with-your-friends/main/flappy.ico</Icon>
   <Changes>
+### 1.2.1
+- Name plate on the title screen moved under the logo and restyled to match
+  the arcade buttons.
+- Title theme now starts as early as the browser allows (first tap or key,
+  or immediately where autoplay is already permitted for the server).
+
 ### 1.2
 - New "Wing It!" arcade soundtrack: energetic title/lobby/dead cues plus an
   adaptive 5-phase gameplay score that ramps with difficulty (116→176 BPM),

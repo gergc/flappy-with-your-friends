@@ -428,11 +428,29 @@ fetch('api/version')
   .then(d => { if (d && d.version) $('app-version').textContent = 'v' + d.version; })
   .catch(() => { });
 
-// Browsers need a gesture before audio: first tap on the menu starts the theme.
-window.addEventListener('pointerdown', function firstTap() {
-  window.removeEventListener('pointerdown', firstTap);
-  audio.init().then(() => { audio.resume(); applyVolumes(); if (screen === 'menu') audio.setTrack('title'); });
-}, { once: true });
+// Browsers need a gesture before audio: the first tap OR keypress starts the
+// theme. Browsers that already allow autoplay for this origin (common after
+// earlier plays on the same server) get the menu music right on load.
+function kickIn() {
+  return audio.init().then(() => {
+    audio.resume();
+    applyVolumes();
+    if (screen === 'menu') audio.setTrack('title');
+  });
+}
+let gestureKicked = false;
+function firstGesture() {
+  if (gestureKicked) return;
+  gestureKicked = true;
+  window.removeEventListener('pointerdown', firstGesture);
+  window.removeEventListener('keydown', firstGesture);
+  kickIn();
+}
+window.addEventListener('pointerdown', firstGesture);
+window.addEventListener('keydown', firstGesture);
+audio.init().then(() => {
+  if (audio.ctx && audio.ctx.state === 'running' && screen === 'menu') audio.setTrack('title');
+}).catch(() => { });
 
 // ---------- testing hooks ----------
 // ?musicLevel=N pins the gameplay music to phase N+1's difficulty target —
@@ -500,6 +518,20 @@ if (queryParams.get('autotest') === '1') {
     }, 39000);
     setTimeout(() => { tlog('after restart — ' + dbg()); tlog('AUTOTEST COMPLETE'); }, 44000);
   }, { once: true });
+}
+
+// ?musicdbg=1 — live readout of what the audio engine is playing right now
+// (mode / current clip / pending phase), so it is easy to confirm which cue a
+// screen uses without opening devtools.
+if (queryParams.get('musicdbg') === '1') {
+  const panel = document.createElement('pre');
+  panel.style.cssText = 'position:fixed;left:4px;bottom:4px;z-index:99;background:#000c;color:#0f0;' +
+    'font:12px/1.4 monospace;padding:6px;pointer-events:none';
+  document.body.append(panel);
+  setInterval(() => {
+    const s = audio.debugState();
+    panel.textContent = `mode=${s.mode} clip=${s.clip ? s.clip.kind + ':' + s.clip.name : '-'} pending=${s.pending}`;
+  }, 500);
 }
 
 function doJoin() {
