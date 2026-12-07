@@ -13,5 +13,8 @@ FROM mcr.microsoft.com/dotnet/aspnet:8.0
 WORKDIR /app
 COPY --from=build /app .
 ENV PORT=8080
+# Leaderboard persistence: point this at a mounted volume to keep scores
+# across container rebuilds (e.g. -v /mnt/user/appdata/flappy:/app/data).
+ENV LEADERBOARD_FILE=/app/data/leaderboard.json
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "FlappyServer.dll"]

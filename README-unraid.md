@@ -18,13 +18,18 @@ docker build -t flappy:latest .
 Plain docker:
 
 ```
-docker run -d --name flappy --restart unless-stopped -p 8080:8080 flappy:latest
+docker run -d --name flappy --restart unless-stopped -p 8080:8080 \
+  -v /mnt/user/appdata/flappy:/app/data flappy:latest
 ```
+
+(The volume keeps the leaderboard across container rebuilds — see `LEADERBOARD_FILE` in the Dockerfile.)
 
 Or in the unRAID UI: Docker tab → Add Container →
 - Repository: `flappy:latest` (after building on the box, or push to a registry)
 - Console flag: none needed (port is baked in)
 - Port mapping: `8080` → `8080` (or any host port you like)
+- Path mapping (optional, recommended): `/mnt/user/appdata/flappy` → `/app/data`
+  (the CA template maps this for you — it keeps the leaderboard across updates)
 
 Health check: `http://<unraid-ip>:8080/health` returns `{"ok":true,"players":N}`.
 
