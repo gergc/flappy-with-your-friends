@@ -89,6 +89,9 @@ public static class Protocol
         /// <summary>World X of the bird (frozen at the death spot once dead),
         /// so survivors see the dead bird stay where it died.</summary>
         public double X { get; set; }
+        /// <summary>Equipped bird skin id (server fills this from the client's
+        /// account, so ghosts render in the right colors).</summary>
+        public string? Skin { get; set; }
     }
 
     // ---- server -> client ----
@@ -127,5 +130,9 @@ public static class Protocol
         public int Score { get; set; }
         public bool Finished { get; set; }
         public bool Ready { get; set; }
+        /// <summary>Account level, null for guests (who have no account).</summary>
+        public int? Level { get; set; }
+        /// <summary>Equipped bird skin id (default when unset/guest).</summary>
+        public string? Skin { get; set; }
     }
 }

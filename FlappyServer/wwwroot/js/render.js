@@ -3,16 +3,57 @@ import { W, H, GROUND, PIPE_W, BIRD_X, BIRD_R, PHASE, GO_SHOW } from './sim.js';
 
 const SKY_TOP = '#8ed6df', SKY_BOT = '#c9eef2';
 
+// Bird-skin palettes, keyed by the ids the server lists in /api/skins.
+// Keep in sync with FlappyServer/Skins.cs.
+const SKIN_COLORS = {
+  default: { body: '#ffd23e', line: '#8a6d1f', wing: '#f4b81f', beak: '#f28018', beakLine: '#a85a10' },
+  emerald: { body: '#5ad489', line: '#1e6b3a', wing: '#2fae5f', beak: '#ffb534', beakLine: '#a85a10' },
+};
+export function skinColors(id) { return SKIN_COLORS[id] || SKIN_COLORS.default; }
+
+// Draws one bird centered at the origin (ctx pre-translated/rotated by the
+// caller). flap in [0,1] swings the wing — used by the menu/skin previews.
+export function drawBirdSprite(ctx, skinId, flap = 0) {
+  const c = skinColors(skinId);
+  ctx.fillStyle = c.body;
+  ctx.strokeStyle = c.line;
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(0, 0, BIRD_R, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+
+  // wing (rotates a little as it flaps)
+  ctx.save();
+  ctx.translate(-4, 3);
+  ctx.rotate(-0.9 + flap * 1.4);
+  ctx.fillStyle = c.wing;
+  ellipse(ctx, 0, 0, 8, 5);
+  ctx.restore();
+
+  // eye
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(6, -4, 5, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = c.line; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.fillStyle = '#222';
+  ctx.beginPath(); ctx.arc(7.5, -4, 2.2, 0, Math.PI * 2); ctx.fill();
+
+  // beak
+  ctx.fillStyle = c.beak;
+  ctx.strokeStyle = c.beakLine;
+  ctx.beginPath();
+  ctx.moveTo(10, 1); ctx.lineTo(20, 4); ctx.lineTo(10, 8);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+}
+
 // camPan: world X at the left edge of the view. Normally equals sim.distance;
 // after dying in MP it glides toward the leader so you can spectate them.
-export function draw(ctx, sim, overlay, ghosts, fps, camPan) {
+// mySkin: the local player's equipped skin id ('default' when unset).
+export function draw(ctx, sim, overlay, ghosts, fps, camPan, mySkin) {
   const pan = camPan == null ? sim.distance : camPan;
   ctx.clearRect(0, 0, W, H);
   drawBackground(ctx, sim.timeSeconds());
   if (ghosts) for (let i = 0; i < ghosts.length; i++) drawGhost(ctx, ghosts[i], i);
   drawPipes(ctx, sim, pan);
   drawGround(ctx, sim, pan);
-  drawBird(ctx, sim, pan);
+  drawBird(ctx, sim, pan, mySkin);
   drawHud(ctx, sim, overlay, fps);
 }
 
@@ -78,7 +119,7 @@ function drawGround(ctx, sim, pan) {
   ctx.stroke();
 }
 
-function drawBird(ctx, sim, pan) {
+function drawBird(ctx, sim, pan, mySkin) {
   // Dead bird stays pinned at its death spot in world space; the camera pan
   // decides where that lands on screen.
   const worldX = sim.deathWorldX != null ? sim.deathWorldX : sim.worldX();
@@ -89,42 +130,22 @@ function drawBird(ctx, sim, pan) {
   ctx.save();
   ctx.translate(x, sim.birdY);
   ctx.rotate(tilt);
-
-  ctx.fillStyle = '#ffd23e';
-  ctx.strokeStyle = '#8a6d1f';
-  ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.arc(0, 0, BIRD_R, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-
-  // wing
-  ctx.fillStyle = '#f4b81f';
-  ellipse(ctx, -4, 3, 8, 5);
-
-  // eye
-  ctx.fillStyle = '#fff';
-  ctx.beginPath(); ctx.arc(6, -4, 5, 0, Math.PI * 2); ctx.fill();
-  ctx.strokeStyle = '#8a6d1f'; ctx.lineWidth = 1.5; ctx.stroke();
-  ctx.fillStyle = '#222';
-  ctx.beginPath(); ctx.arc(7.5, -4, 2.2, 0, Math.PI * 2); ctx.fill();
-
-  // beak
-  ctx.fillStyle = '#f28018';
-  ctx.strokeStyle = '#a85a10';
-  ctx.beginPath();
-  ctx.moveTo(10, 1); ctx.lineTo(20, 4); ctx.lineTo(10, 8);
-  ctx.closePath(); ctx.fill(); ctx.stroke();
+  drawBirdSprite(ctx, mySkin || 'default');
   ctx.restore();
 }
 
 function drawGhost(ctx, gh, i) {
-  const hue = [210, 280, 120, 30, 340, 180, 60, 250][i % 8];
+  // Ghosts wear the player's equipped skin (server-verified), so custom
+  // birds are visible in multiplayer; the name label keeps them identifiable.
+  const c = skinColors(gh.Skin);
   ctx.save();
-  ctx.globalAlpha = 0.45;
-  ctx.fillStyle = `hsl(${hue} 70% 55%)`;
-  ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-  ctx.lineWidth = 1.5;
-  ctx.beginPath(); ctx.arc(gh.ScreenX, gh.Y, BIRD_R, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
-  ctx.globalAlpha = 0.8;
-  ctx.fillStyle = '#fff';
+  ctx.globalAlpha = 0.5;
+  ctx.translate(gh.ScreenX, gh.Y);
+  drawBirdSprite(ctx, gh.Skin || 'default');
+  ctx.restore();
+  ctx.save();
+  ctx.fillStyle = c.line;
+  ctx.globalAlpha = 0.9;
   ctx.font = 'bold 11px "Segoe UI", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(gh.Name + (gh.Dead ? ' ✕' : ''), gh.ScreenX, gh.Y - 20);

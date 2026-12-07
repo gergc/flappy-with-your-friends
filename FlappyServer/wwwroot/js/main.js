@@ -1,6 +1,6 @@
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
 import { Sim, PHASE } from './sim.js';
-import { draw } from './render.js';
+import { draw, drawBirdSprite } from './render.js';
 import { AudioEngine } from './audio.js';
 
 const $ = id => document.getElementById(id);
@@ -37,6 +37,11 @@ function rememberedName() { return getCookie(NAME_COOKIE).slice(0, 16); }
 // ---------- account (username + password, server-side sessions) ----------
 // Signed-in players are identified by their account everywhere (multiplayer
 // join name, chat, leaderboard); the legacy cookie name is guest-only.
+// The account also carries progression: XP/level and the equipped bird skin
+// (server-authoritative; /api/auth/me serves the current snapshot).
+let account = null;               // {name, level, xp, xpIntoLevel, xpForNextLevel, skin} | null
+function mySkin() { return (account && account.skin) || 'default'; }
+
 function applyAccountUI() {
   const signedIn = !!accountName;
   $('menu-name').hidden = signedIn;   // legacy name field is guest-only
@@ -44,20 +49,53 @@ function applyAccountUI() {
   $('btn-login').hidden = signedIn;
   $('account-name').hidden = !signedIn;
   $('btn-logout').hidden = !signedIn;
+  $('level-plate').hidden = !signedIn;
   if (signedIn) {
     $('account-name').textContent = accountName;
     myName = accountName;
+    renderLevelPlate();
   }
   syncMenuName();
+}
+
+function renderLevelPlate() {
+  if (!account) return;
+  $('level-badge').textContent = 'LV ' + account.level;
+  const need = account.xpForNextLevel;
+  const pct = need > 0 ? Math.min(100, Math.round((account.xpIntoLevel / need) * 100)) : 100;
+  $('xp-fill').style.width = pct + '%';
+  $('xp-text').textContent = need > 0
+    ? `${account.xpIntoLevel} / ${need} XP`
+    : 'MAX LEVEL';
 }
 
 async function refreshAccount() {
   try {
     const res = await fetch('/api/auth/me');
-    if (res.ok) accountName = (await res.json()).name || '';
-    else accountName = '';
-  } catch { accountName = ''; }
+    if (res.ok) {
+      const d = await res.json();
+      accountName = d.name || '';
+      account = accountName ? {
+        name: d.name,
+        level: d.level || 0,
+        xp: d.xp || 0,
+        xpIntoLevel: d.xpIntoLevel || 0,
+        xpForNextLevel: d.xpForNextLevel || 0,
+        skin: d.skin || 'default',
+      } : null;
+    } else { accountName = ''; account = null; }
+  } catch { accountName = ''; account = null; }
   applyAccountUI();
+}
+
+// Small floating notice (XP earned, level up, skin problems).
+let toastTimer = null;
+function showToast(text, ms = 3500) {
+  const el = $('toast');
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
 async function authSubmit(kind) {
@@ -76,7 +114,7 @@ async function authSubmit(kind) {
       accountName = data.name;
       $('auth-pass').value = '';
       $('auth').hidden = true;
-      applyAccountUI();
+      refreshAccount();     // pull level/XP/skin for the new session
     } else {
       $('auth-err').textContent = data.error || 'Something went wrong.';
     }
@@ -96,6 +134,7 @@ $('btn-auth-signup').addEventListener('click', () => authSubmit('signup'));
 $('btn-logout').addEventListener('click', async () => {
   try { await fetch('/api/auth/logout', { method: 'POST' }); } catch { }
   accountName = '';
+  account = null;
   myName = '';
   applyAccountUI();
 });
@@ -140,7 +179,88 @@ function show(name) {
   $('game').hidden = name !== 'game';
   $('join').hidden = name !== 'join';
   $('leaderboard').hidden = name !== 'leaderboard';
+  $('skins').hidden = name !== 'skins';
   if (name === 'menu') { $('results').hidden = true; $('sidebar').hidden = true; syncMenuName(); refreshChat(); }
+}
+
+// ---------- bird skins (customization page) ----------
+// Catalog comes from the server (GET /api/skins); each card previews the bird
+// with the same sprite the game draws. Locked skins show their unlock level;
+// equipping is verified server-side against the account's level.
+async function showSkins() {
+  show('skins');
+  const list = $('skin-list');
+  list.textContent = '';
+  const signedIn = !!account;
+  $('skins-hint').textContent = signedIn
+    ? `Level ${account.level} — earn XP by flying, longer runs earn more`
+    : 'Log in to unlock and equip bird skins';
+  let skins = [];
+  try {
+    const res = await fetch('/api/skins');
+    skins = (await res.json()).skins || [];
+  } catch { /* fall through: empty list below */ }
+  if (!skins.length) {
+    const p = document.createElement('p');
+    p.className = 'skin-state';
+    p.textContent = 'Could not load skins.';
+    list.append(p);
+    return;
+  }
+  const level = account ? account.level : 0;
+  for (const s of skins) {
+    const unlocked = signedIn && level >= (s.unlockLevel || 0);
+    const equipped = signedIn && account.skin === s.id;
+    const card = document.createElement('div');
+    card.className = 'skin-card' + (equipped ? ' equipped' : '') + (unlocked ? '' : ' locked');
+
+    const cvs = document.createElement('canvas');
+    cvs.width = 144; cvs.height = 144;           // 2x for crisp sprites
+    const cctx = cvs.getContext('2d');
+    cctx.setTransform(3, 0, 0, 3, 62, 72);       // world units -> backing px, bird centered
+    cctx.rotate(-0.12);
+    drawBirdSprite(cctx, s.id);
+
+    const name = document.createElement('div');
+    name.className = 'skin-name';
+    name.textContent = s.name;
+
+    const state = document.createElement('div');
+    state.className = 'skin-state';
+    state.textContent = equipped ? 'Equipped'
+      : unlocked ? 'Unlocked'
+      : !signedIn ? (s.unlockLevel ? `Unlocks at level ${s.unlockLevel}` : 'Log in to equip')
+      : `Unlocks at level ${s.unlockLevel}`;
+
+    card.append(cvs, name, state);
+
+    if (unlocked && !equipped) {
+      const btn = document.createElement('button');
+      btn.className = 'skin-equip';
+      btn.textContent = 'Equip';
+      btn.addEventListener('click', async () => {
+        btn.disabled = true;
+        try {
+          const res = await fetch('/api/auth/skin', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ skin: s.id }),
+          });
+          if (res.ok) {
+            if (account) account.skin = s.id;
+            showToast(`${s.name} equipped!`);
+            showSkins();                          // repaint card states
+          } else {
+            const d = await res.json().catch(() => ({}));
+            showToast(d.error || 'Could not equip that skin.');
+            btn.disabled = false;
+          }
+        } catch { showToast('Could not reach the server.'); btn.disabled = false; }
+      });
+      card.append(btn);
+    }
+    list.append(card);
+  }
 }
 
 // ---------- leaderboard ----------
@@ -315,13 +435,14 @@ function handleMessage(m) {
       break;
     }
     case 'ghost':
-      ghosts.set(m.name, { Name: m.name, Y: m.y, Dead: m.dead, Score: m.score, X: m.x });
+      ghosts.set(m.name, { Name: m.name, Y: m.y, Dead: m.dead, Score: m.score, X: m.x, Skin: m.skin || 'default' });
       break;
     case 'flap':
       audio.quack();   // hear every player's quack
       break;
     case 'roundResult':
       renderResults(m.standings);
+      refreshAccount();      // the server just credited this round's XP
       break;
     case 'error':
       flashJoin(m.reason || 'Server error.');
@@ -338,7 +459,8 @@ function renderRoster(players) {
     if (p.name === myName) li.className = 'me';
     const name = document.createElement('span');
     name.className = 'name';
-    name.textContent = (p.ready ? '✔ ' : '') + p.name;
+    name.textContent = (p.ready ? '✔ ' : '') + p.name
+      + (p.level != null ? `  ·  Lv ${p.level}` : '');   // account level, guests have none
     const score = document.createElement('span');
     score.className = 'score';
     score.textContent = roundStarted || p.finished ? String(p.score) : (p.ready ? 'ready' : '…');
@@ -352,7 +474,7 @@ function renderResults(standings) {
   ol.textContent = '';
   standings.forEach(s => {
     const li = document.createElement('li');
-    li.textContent = `${s.name} — ${s.score}`;
+    li.textContent = `${s.name}${s.level != null ? ` (Lv ${s.level})` : ''} — ${s.score}`;
     ol.append(li);
   });
   updateResultsHint();
@@ -378,7 +500,16 @@ function submitSpScore() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, score: sim.score }),
-  }).catch(() => { });
+  })
+    .then(r => (r.ok ? r.json() : null))
+    .then(d => {
+      // Signed-in runs also earn XP; celebrate gains and level-ups.
+      if (!d || !d.xpGained) return;
+      refreshAccount();
+      if (d.levelUp) showToast(`⭐ LEVEL UP! You reached level ${d.level} — check the Skins page`);
+      else showToast(`+${d.xpGained} XP  (${d.xpIntoLevel}/${d.xpForNextLevel} to level ${d.level + 1})`);
+    })
+    .catch(() => { });
 }
 
 function leaveToMenu() {
@@ -498,9 +629,9 @@ function loop(now) {
   const s = cv.width / 360;   // backing-store px per world px (DPI-aware)
   ctx.setTransform(s, 0, 0, s, 0, 0);
   const ghostList = [...ghosts.values()].map(g => ({
-    Name: g.Name, Y: g.Y, Dead: g.Dead, ScreenX: g.X - camPan, Leader: g.Name === leaderName,
+    Name: g.Name, Y: g.Y, Dead: g.Dead, ScreenX: g.X - camPan, Leader: g.Name === leaderName, Skin: g.Skin,
   }));
-  draw(ctx, sim, overlay, ghostList, fps, camPan);
+  draw(ctx, sim, overlay, ghostList, fps, camPan, mySkin());
 
   frames++;
   if (now - fpsAt >= 500) { fps = Math.round(frames * 1000 / (now - fpsAt)); frames = 0; fpsAt = now; }
@@ -527,6 +658,8 @@ $('btn-join').addEventListener('click', doJoin);
 $('name').addEventListener('keydown', e => { if (e.key === 'Enter') doJoin(); });
 $('btn-join-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
 $('btn-menu').addEventListener('click', leaveToMenu);
+$('btn-skins').addEventListener('click', showSkins);
+$('btn-skins-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
 $('btn-lb').addEventListener('click', showLeaderboard);
 $('btn-lb-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
 

@@ -11,9 +11,79 @@ body { background: #123; }
 }
 .sky-deco { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .cloud { position: absolute; background: rgba(255,255,255,.75); border-radius: 50%; filter: blur(2px); }
+/* slow drift so the menu sky feels alive (transform-only: cheap to animate) */
+.cloud { animation: cloud-drift 46s ease-in-out infinite alternate; }
 .c1 { width: 180px; height: 60px; top: 12%; left: 8%; }
-.c2 { width: 240px; height: 70px; top: 30%; right: 6%; }
-.c3 { width: 140px; height: 50px; top: 55%; left: 22%; }
+.c2 { width: 240px; height: 70px; top: 30%; right: 6%; animation-duration: 64s; animation-delay: -22s; }
+.c3 { width: 140px; height: 50px; top: 55%; left: 22%; animation-duration: 37s; animation-delay: -11s; }
+@keyframes cloud-drift {
+  from { transform: translateX(-36px); }
+  to   { transform: translateX(52px); }
+}
+
+/* ---------- ambient birds on the menu ---------- */
+/* Same palette as the in-game default bird (yellow body, brown outline,
+   darker wing, orange beak). Each bird rides a long horizontal "flight"
+   track; the body itself bobs gently and the wing flaps. */
+.mb-flight {
+  position: absolute; left: 0; z-index: 0;
+  animation: mb-fly-l2r linear infinite;
+  will-change: transform;
+}
+.mb-flight.f1 { top: 16%; animation-duration: 29s; animation-delay: -6s; }
+.mb-flight.f2 { top: 38%; animation: mb-fly-r2l 37s linear infinite; animation-delay: -19s; }
+.mb-flight.f3 { top: 64%; animation-duration: 23s; animation-delay: -13s; }
+@keyframes mb-fly-l2r {
+  from { transform: translateX(-80px); }
+  to   { transform: translateX(calc(100vw + 80px)); }
+}
+@keyframes mb-fly-r2l {
+  from { transform: translateX(calc(100vw + 80px)); }
+  to   { transform: translateX(-80px); }
+}
+.menu-bird {
+  position: relative; display: block;
+  width: 28px; height: 28px; border-radius: 50%;
+  background: #ffd23e; border: 2px solid #8a6d1f;
+  animation: mb-bob 2.6s ease-in-out infinite alternate;
+}
+.menu-bird.flip { transform: scaleX(-1); }        /* face left when flying right-to-left */
+.menu-bird.small { width: 20px; height: 20px; animation-duration: 2.1s; }
+.menu-bird.small .mb-wing { width: 11px; height: 7px; left: 3px; top: 7px; }
+.menu-bird.small .mb-eye { width: 7px; height: 7px; right: 3px; top: 2px; }
+.menu-bird.small .mb-beak { right: -7px; top: 7px; width: 9px; height: 7px; }
+@keyframes mb-bob {
+  from { margin-top: -9px; }
+  to   { margin-top: 9px; }
+}
+.mb-wing {
+  position: absolute; left: 4px; top: 11px;
+  width: 15px; height: 10px; border-radius: 50%;
+  background: #f4b81f; border: 2px solid #8a6d1f;
+  transform-origin: 80% 25%;
+  animation: mb-flap .26s ease-in-out infinite alternate;
+}
+@keyframes mb-flap {
+  from { transform: rotate(-42deg); }
+  to   { transform: rotate(26deg); }
+}
+.mb-eye {
+  position: absolute; right: 4px; top: 3px;
+  width: 9px; height: 9px; border-radius: 50%;
+  background: radial-gradient(circle at 62% 50%, #222 0 2px, #fff 2.6px);
+  border: 1.5px solid #8a6d1f;
+}
+.mb-beak {
+  position: absolute; right: -9px; top: 9px;
+  width: 11px; height: 9px;
+  background: #f28018;
+  clip-path: polygon(0 0, 100% 42%, 0 100%);
+}
+
+/* respect the OS "reduce motion" preference: freeze the whole show */
+@media (prefers-reduced-motion: reduce) {
+  .cloud, .mb-flight, .menu-bird, .mb-wing { animation: none; }
+}
 
 .title {
   font-size: clamp(48px, 12vmin, 96px);
@@ -210,6 +280,86 @@ body { background: #123; }
   text-decoration: underline;
 }
 .auth-back:hover { color: #dfeff2; }
+
+/* ---------- level / XP plate (main menu, signed-in only) ---------- */
+/* Same cream-and-gold arcade language as the name plate: level badge,
+   XP progress bar, and the raw numbers, all in one pill under the title. */
+#level-plate {
+  margin-top: 3vmin; z-index: 1;
+  display: flex; align-items: center; gap: 12px;
+  background: linear-gradient(#fffbe8, #ffe9b8);
+  border: 3px solid #a85a10; border-radius: 999px;
+  box-shadow: 0 4px 0 #a85a10, 0 8px 14px rgba(0,0,0,.25), inset 0 2px 3px rgba(255,255,255,.8);
+  padding: 8px 18px 8px 10px;
+}
+#level-badge {
+  font: 900 15px "Segoe UI", sans-serif; letter-spacing: 1px; color: #fff;
+  text-shadow: 0 1px 2px rgba(0,0,0,.45);
+  background: linear-gradient(#ffcf7d 0%, #ff9d2e 45%, #f28018 50%, #ff9d2e 100%);
+  border: 2px solid #a85a10; border-radius: 999px; padding: 5px 12px;
+  white-space: nowrap;
+}
+#xp-bar {
+  width: clamp(90px, 22vw, 180px); height: 12px;
+  background: rgba(91,60,16,.18);
+  border: 2px solid #a85a10; border-radius: 999px; overflow: hidden;
+}
+#xp-fill {
+  height: 100%; width: 0%;
+  background: linear-gradient(#ffe27a, #ffb534);
+  border-radius: 999px;
+  transition: width .4s ease;
+}
+#xp-text { font: 700 12px "Segoe UI", sans-serif; color: #5b3c10; white-space: nowrap; }
+
+/* ---------- bird skins page ---------- */
+#skins { background: linear-gradient(#8ed6df, #c9eef2 70%, #dfe8c8 100%); }
+#skin-list {
+  margin-top: 2.5vmin; z-index: 1;
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 16px;
+  max-width: min(92vw, 760px); max-height: 56vh; overflow-y: auto;
+  padding: 6px; overscroll-behavior: contain;
+}
+.skin-card {
+  width: 168px;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  background: linear-gradient(#fffbe8, #ffe9b8);
+  border: 3px solid #a85a10; border-radius: 14px;
+  box-shadow: 0 4px 0 #a85a10, 0 8px 14px rgba(0,0,0,.25), inset 0 2px 3px rgba(255,255,255,.8);
+  padding: 14px 12px 12px;
+}
+.skin-card.equipped { border-color: #ff9d2e; background: linear-gradient(#fff6dd, #ffedc2); }
+.skin-card.locked { filter: saturate(.25) brightness(.92); }
+.skin-card canvas { width: 72px; height: 72px; }
+.skin-name { font: 800 15px "Segoe UI", sans-serif; color: #5b3c10; letter-spacing: .5px; }
+.skin-state { font: 600 12px "Segoe UI", sans-serif; color: rgba(91,60,16,.7); text-align: center; min-height: 16px; }
+.skin-equip {
+  font: 700 13px "Segoe UI", sans-serif; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.4);
+  background: linear-gradient(#ffcf7d 0%, #ff9d2e 45%, #f28018 50%, #ff9d2e 100%);
+  border: 2px solid #a85a10; border-radius: 10px; padding: 6px 16px; cursor: pointer;
+  box-shadow: 0 3px 0 #a85a10, 0 5px 10px rgba(0,0,0,.25), inset 0 2px 3px rgba(255,255,255,.7);
+}
+.skin-equip:active { transform: translateY(2px); box-shadow: 0 1px 0 #a85a10, 0 2px 6px rgba(0,0,0,.25); }
+.skin-equip[disabled] {
+  background: linear-gradient(#b9c6cf 0%, #8fa2ad 45%, #7c919d 50%, #8fa2ad 100%);
+  border-color: #4d5a63; box-shadow: 0 3px 0 #4d5a63; cursor: default;
+}
+
+/* ---------- toast (XP / level-up notices) ---------- */
+#toast {
+  position: fixed; top: 16px; left: 50%; transform: translateX(-50%);
+  z-index: 50; pointer-events: none;
+  font: 800 15px "Segoe UI", sans-serif; color: #5b3c10; text-align: center;
+  background: linear-gradient(#fffbe8, #ffe9b8);
+  border: 3px solid #a85a10; border-radius: 999px;
+  box-shadow: 0 4px 0 #a85a10, 0 8px 16px rgba(0,0,0,.3), inset 0 2px 3px rgba(255,255,255,.8);
+  padding: 10px 22px; max-width: 86vw;
+  animation: toast-in .25s ease-out;
+}
+@keyframes toast-in {
+  from { opacity: 0; transform: translateX(-50%) translateY(-12px); }
+  to   { opacity: 1; transform: translateX(-50%) translateY(0); }
+}
 
 /* ---------- game ---------- */
 #game { flex-direction: row; background: #0b2530; gap: 0; }

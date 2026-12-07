@@ -30,6 +30,10 @@ public class Accounts
         public string Name { get; set; } = "";
         public string PasswordHash { get; set; } = "";
         public List<Session> Sessions { get; set; } = new();
+        /// <summary>Lifetime XP; the level is derived from it (never stored).</summary>
+        public long Xp { get; set; }
+        /// <summary>Id of the equipped bird skin (see Skins.cs).</summary>
+        public string Skin { get; set; } = Skins.DefaultId;
     }
 
     public sealed class Session
@@ -40,6 +44,47 @@ public class Accounts
 
     /// <summary>Outcome of a sign-in attempt: name + session token on success, error message on failure.</summary>
     public sealed record AuthResult(string? Name, string Token, string? Error);
+
+    /// <summary>Level/skin snapshot for one account (what /api/auth/me serves).</summary>
+    public sealed record Profile(string Name, int Level, long Xp, long XpIntoLevel, long XpForNextLevel, string Skin);
+
+    /// <summary>Result of crediting one run's XP to an account.</summary>
+    public sealed record XpAward(int Score, long XpGained, int LevelBefore, int LevelAfter, long Xp, long XpIntoLevel, long XpForNextLevel)
+    {
+        public bool LevelUp => LevelAfter > LevelBefore;
+    }
+
+    // ---- XP / level math ----
+    // Levels run 0..999. Advancing from level L costs XpToNext(L) XP, so the
+    // climb gets steadily longer. A run's XP grows superlinearly with the
+    // score, so longer runs are worth distinctly more than several short ones.
+    public const int MaxLevel = 999;
+
+    /// <summary>XP needed to go from `level` to `level + 1`.</summary>
+    public static long XpToNext(int level) => 100 + 50L * Math.Clamp(level, 0, MaxLevel);
+
+    /// <summary>Total XP required to reach `level` (level 0 = 0 XP).</summary>
+    public static long XpForLevel(int level)
+    {
+        level = Math.Clamp(level, 0, MaxLevel);
+        return 100L * level + 25L * level * (level - 1);
+    }
+
+    /// <summary>XP earned for one run of `score` pipes: score plus a quadratic bonus.</summary>
+    public static long XpForRun(int score)
+    {
+        score = Math.Clamp(score, 0, Leaderboard.MaxScore);
+        return score + (long)Math.Floor(score * (double)score / 20.0);
+    }
+
+    /// <summary>Highest level whose XP threshold the total has passed, capped at MaxLevel.</summary>
+    public static int LevelForXp(long xp)
+    {
+        if (xp <= 0) return 0;
+        int level = 0;
+        while (level < MaxLevel && xp >= XpForLevel(level + 1)) level++;
+        return level;
+    }
 
     private readonly string _path;
     private readonly object _lock = new();
@@ -128,6 +173,67 @@ public class Accounts
 
     public int Count { get { lock (_lock) return _accounts.Count; } }
 
+    /// <summary>Level/skin snapshot for an account, or null when no such account.</summary>
+    public Profile? GetProfile(string? name)
+    {
+        name = CleanName(name);
+        if (name.Length == 0) return null;
+        lock (_lock)
+        {
+            if (!_accounts.TryGetValue(name, out var acc)) return null;
+            return MakeProfile(acc);
+        }
+    }
+
+    /// <summary>
+    /// Credit a completed run to the account (server-authoritative: only ever
+    /// called with the session-resolved name). Returns null for guests.
+    /// </summary>
+    public XpAward? AwardXp(string? name, int score)
+    {
+        name = CleanName(name);
+        if (name.Length == 0 || score < 0) return null;
+        lock (_lock)
+        {
+            if (!_accounts.TryGetValue(name, out var acc)) return null;
+            var before = LevelForXp(acc.Xp);
+            var gained = XpForRun(score);
+            acc.Xp = Math.Min(long.MaxValue / 2, acc.Xp + gained);   // absurd cap: never overflow
+            var after = LevelForXp(acc.Xp);
+            Save();
+            return new XpAward(score, gained, before, after, acc.Xp, acc.Xp - XpForLevel(after),
+                after >= MaxLevel ? 0 : XpToNext(after));
+        }
+    }
+
+    /// <summary>
+    /// Equip a skin, verified server-side: it must exist in the catalog and
+    /// the account must have reached its unlock level. True when equipped.
+    /// </summary>
+    public bool SetSkin(string? name, string? skinId)
+    {
+        name = CleanName(name);
+        var skin = Skins.Find(skinId);
+        if (name.Length == 0 || skin is null) return false;
+        lock (_lock)
+        {
+            if (!_accounts.TryGetValue(name, out var acc)) return false;
+            if (LevelForXp(acc.Xp) < skin.UnlockLevel) return false;
+            acc.Skin = skin.Id;
+            Save();
+            return true;
+        }
+    }
+
+    private static Profile MakeProfile(Account acc)
+    {
+        var level = LevelForXp(acc.Xp);
+        return new Profile(acc.Name, level, acc.Xp,
+            acc.Xp - XpForLevel(level),
+            level >= MaxLevel ? 0 : XpToNext(level),
+            Skins.Find(acc.Skin) is null ? Skins.DefaultId : acc.Skin);
+    }
+
     private void TrimSessions(Account acc)
     {
         if (acc.Sessions.Count <= MaxSessionsPerAccount) return;
@@ -186,6 +292,8 @@ public class Accounts
                     Name = name,
                     PasswordHash = acc.PasswordHash,
                     Sessions = acc.Sessions?.Where(s => !string.IsNullOrEmpty(s.TokenHash)).ToList() ?? new List<Session>(),
+                    Xp = Math.Max(0, acc.Xp),
+                    Skin = Skins.Find(acc.Skin)?.Id ?? Skins.DefaultId,
                 };
                 TrimSessions(_accounts[name]);
             }

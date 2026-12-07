@@ -10,7 +10,13 @@
 <body>
   <!-- ============ main menu ============ -->
   <div id="menu" class="screen">
-    <div class="sky-deco"><span class="cloud c1"></span><span class="cloud c2"></span><span class="cloud c3"></span></div>
+    <div class="sky-deco">
+      <span class="cloud c1"></span><span class="cloud c2"></span><span class="cloud c3"></span>
+      <!-- ambient birds: same look as the in-game bird, drifting across the sky -->
+      <span class="mb-flight f1"><span class="menu-bird"><span class="mb-wing"></span><span class="mb-eye"></span><span class="mb-beak"></span></span></span>
+      <span class="mb-flight f2"><span class="menu-bird flip"><span class="mb-wing"></span><span class="mb-eye"></span><span class="mb-beak"></span></span></span>
+      <span class="mb-flight f3"><span class="menu-bird small"><span class="mb-wing"></span><span class="mb-eye"></span><span class="mb-beak"></span></span></span>
+    </div>
 
     <!-- account widget, top right -->
     <div id="account">
@@ -20,10 +26,17 @@
     </div>
 
     <h1 class="title">FLAPPY WITH<br>YOUR FRIENDS</h1>
+    <!-- level + XP plate (signed-in accounts only; level is account-bound) -->
+    <div id="level-plate" hidden>
+      <span id="level-badge">LV 0</span>
+      <div id="xp-bar"><div id="xp-fill"></div></div>
+      <span id="xp-text">0 / 100 XP</span>
+    </div>
     <input id="menu-name" maxlength="16" placeholder="Your name" autocomplete="off" spellcheck="false">
     <div class="menu-buttons">
       <button id="btn-sp" class="glossy">Single Player</button>
       <button id="btn-mp" class="glossy">Multiplayer</button>
+      <button id="btn-skins" class="glossy alt">Skins</button>
       <button id="btn-lb" class="glossy alt">Leaderboard</button>
       <button id="btn-settings" class="glossy alt">Settings</button>
     </div>
@@ -84,6 +97,19 @@
       <button id="btn-lb-back" class="glossy">Back</button>
     </div>
   </div>
+
+  <!-- ============ bird skins (customization) ============ -->
+  <div id="skins" class="screen" hidden>
+    <h1 class="title small">BIRD SKINS</h1>
+    <p id="skins-hint" class="foot">earn XP by flying — longer runs earn more</p>
+    <div id="skin-list"></div>
+    <div class="menu-buttons">
+      <button id="btn-skins-back" class="glossy">Back</button>
+    </div>
+  </div>
+
+  <!-- transient notification (XP earned / level up), floats above everything -->
+  <div id="toast" hidden></div>
 
   <!-- ============ settings overlay ============ -->
   <div id="settings" class="overlay" hidden>

@@ -13,6 +13,7 @@ public class GameHub
 {
     private readonly Action<string> _log;
     private readonly Leaderboard _leaderboard;
+    private readonly Accounts _accounts;
     private readonly object _lock = new();
     private readonly List<Client> _clients = new();
     private bool _roundActive;
@@ -21,6 +22,11 @@ public class GameHub
     {
         public required WebSocket Ws;
         public required string Name;
+        /// <summary>Server-verified account name; null for guests (no XP/level).</summary>
+        public string? AccountName;
+        /// <summary>Account level (0 for guests) and equipped skin, snapshotted at join.</summary>
+        public int Level;
+        public string Skin = Skins.DefaultId;
         public int Score;
         public bool Finished;
         public bool Ready;
@@ -45,10 +51,11 @@ public class GameHub
         }
     }
 
-    public GameHub(Action<string> log, Leaderboard leaderboard)
+    public GameHub(Action<string> log, Leaderboard leaderboard, Accounts accounts)
     {
         _log = log;
         _leaderboard = leaderboard;
+        _accounts = accounts;
     }
 
     public int PlayerCount() { lock (_lock) return _clients.Count; }
@@ -76,6 +83,13 @@ public class GameHub
                     var name = (string.IsNullOrWhiteSpace(accountName) ? j.Name : accountName).Trim();
                     if (name.Length > 16) name = name[..16];
                     client = new Client { Ws = ws, Name = name };
+                    if (!string.IsNullOrWhiteSpace(accountName))
+                    {
+                        // Level + equipped skin come from the account, never the client.
+                        client.AccountName = accountName;
+                        var profile = _accounts.GetProfile(accountName);
+                        if (profile is not null) { client.Level = profile.Level; client.Skin = profile.Skin; }
+                    }
                     _clients.Add(client);
                 }
             }
@@ -125,6 +139,9 @@ public class GameHub
                             Dead = g.Dead,
                             Score = g.Score,
                             X = g.X,
+                            // Server-side truth: the ghost wears the skin the
+                            // account has equipped, whatever the client claims.
+                            Skin = client.Skin,
                         });
                         foreach (var c in Snapshot())
                             if (!ReferenceEquals(c, client)) await c.SendAsync(relay);
@@ -185,12 +202,23 @@ public class GameHub
             _roundActive = false;
         }
 
+        // Credit the round's XP to everyone who took part (accounts only;
+        // guests have no progression). Done before standings so the levels
+        // shown already include this round's earnings.
+        foreach (var c in Snapshot().Where(c => c.InRound && c.AccountName is not null))
+        {
+            var award = _accounts.AwardXp(c.AccountName, c.Score);
+            if (award is not null) c.Level = award.LevelAfter;
+        }
+
         var standings = Snapshot().Where(c => c.InRound).OrderByDescending(c => c.Score).Select(c => new Protocol.PlayerInfo
         {
             PlayerId = 0,
             Name = c.Name,
             Score = c.Score,
             Finished = c.Finished,
+            Level = c.AccountName is null ? null : c.Level,
+            Skin = c.AccountName is null ? null : c.Skin,
         }).ToList();
 
         _log("Round over. " + string.Join(", ", standings.Select(s => $"{s.Name}: {s.Score}")));
@@ -233,7 +261,15 @@ public class GameHub
 
     private void BroadcastLobby()
     {
-        var players = Snapshot().Select(c => new Protocol.PlayerInfo { Name = c.Name, Score = c.Score, Finished = c.Finished, Ready = c.Ready }).ToList();
+        var players = Snapshot().Select(c => new Protocol.PlayerInfo
+        {
+            Name = c.Name,
+            Score = c.Score,
+            Finished = c.Finished,
+            Ready = c.Ready,
+            Level = c.AccountName is null ? null : c.Level,
+            Skin = c.AccountName is null ? null : c.Skin,
+        }).ToList();
         var msg = Protocol.Serialize(new Protocol.LobbyMsg { Players = players });
         foreach (var c in Snapshot()) _ = c.SendAsync(msg);
     }

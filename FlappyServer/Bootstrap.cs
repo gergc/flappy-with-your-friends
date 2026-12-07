@@ -21,7 +21,7 @@ public static class Bootstrap
         leaderboard ??= new Leaderboard();
         chat ??= new Chat();
         accounts ??= new Accounts();
-        var hub = new GameHub(log ?? (msg => Console.WriteLine($"[flappy] {msg}")), leaderboard);
+        var hub = new GameHub(log ?? (msg => Console.WriteLine($"[flappy] {msg}")), leaderboard, accounts);
 
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
         app.UseDefaultFiles();
@@ -46,8 +46,28 @@ public static class Bootstrap
         app.MapGet("/api/auth/me", (HttpContext ctx) =>
         {
             var name = ResolveAccountName(ctx, accounts);
-            return name is null ? Results.Unauthorized() : Results.Json(new { name });
+            if (name is null) return Results.Unauthorized();
+            var p = accounts.GetProfile(name)!;
+            return Results.Json(new { name = p.Name, level = p.Level, xp = p.Xp, xpIntoLevel = p.XpIntoLevel, xpForNextLevel = p.XpForNextLevel, skin = p.Skin });
         });
+
+        // Bird-skin catalog (public): id + display name + unlock level.
+        app.MapGet("/api/skins", () =>
+            Results.Json(new { skins = Skins.All }));
+
+        // Equip a skin. Server validates the catalog entry and the unlock level.
+        app.MapPost("/api/auth/skin", (Func<HttpContext, Task<IResult>>)(async ctx =>
+        {
+            var name = ResolveAccountName(ctx, accounts);
+            if (name is null) return Results.Unauthorized();
+            SkinPost? post;
+            try { post = await ctx.Request.ReadFromJsonAsync<SkinPost>(); }
+            catch { return Results.BadRequest(); }
+            if (!accounts.SetSkin(name, post?.Skin))
+                return Results.BadRequest(new { error = "That skin is not available at your level." });
+            var p = accounts.GetProfile(name)!;
+            return Results.Json(new { skin = p.Skin });
+        }));
 
         app.MapPost("/api/auth/signup", (Func<HttpContext, Task<IResult>>)(ctx => AuthAsync(ctx, accounts, signup: true)));
         app.MapPost("/api/auth/login", (Func<HttpContext, Task<IResult>>)(ctx => AuthAsync(ctx, accounts, signup: false)));
@@ -112,7 +132,19 @@ public static class Bootstrap
             post!.Score < 0 || post.Score > Leaderboard.MaxScore)
             return Results.BadRequest();
         leaderboard.Submit(name, post.Score);
-        return Results.Ok();
+        // Runs feed the account's XP/level progression (null for guests).
+        var award = accounts.AwardXp(name, post.Score);
+        return award is null
+            ? Results.Ok()
+            : Results.Json(new
+            {
+                xpGained = award.XpGained,
+                level = award.LevelAfter,
+                levelUp = award.LevelUp,
+                xp = award.Xp,
+                xpIntoLevel = award.XpIntoLevel,
+                xpForNextLevel = award.XpForNextLevel,
+            });
     }
 
     private static async Task<IResult> PostChatAsync(HttpContext ctx, Chat chat, Accounts accounts)
@@ -155,4 +187,5 @@ public static class Bootstrap
     private sealed record ScorePost(string? Name, int Score);
     private sealed record ChatPost(string? Name, string? Text);
     private sealed record AuthPost(string? Name, string? Password);
+    private sealed record SkinPost(string? Skin);
 }

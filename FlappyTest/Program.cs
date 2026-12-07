@@ -350,6 +350,108 @@ void Check(bool ok, string name)
     File.Delete(path);
 }
 
+// ============ 7. XP / levels / bird skins ============
+
+{
+    // Level curve: level N starts at 100*N + 25*N*(N-1) total XP.
+    Check(Accounts.XpForRun(0) == 0 && Accounts.XpForRun(10) == 10 + 5 && Accounts.XpForRun(50) == 50 + 125,
+        "XP per run = score + quadratic bonus (longer runs earn more)");
+    Check(Accounts.XpForRun(10) > Accounts.XpForRun(5) * 2 - 100 && Accounts.XpForRun(50) > Accounts.XpForRun(10) * 4,
+        "XP grows superlinearly with score");
+    Check(Accounts.LevelForXp(0) == 0 && Accounts.LevelForXp(99) == 0 && Accounts.LevelForXp(100) == 1
+        && Accounts.LevelForXp(Accounts.XpForLevel(10)) == 10 && Accounts.LevelForXp(Accounts.XpForLevel(10) - 1) == 9,
+        "level thresholds match the curve");
+    Check(Accounts.LevelForXp(long.MaxValue / 4) == Accounts.MaxLevel && Accounts.MaxLevel == 999,
+        "level caps at 999");
+
+    var path = Path.Combine(Path.GetTempPath(), $"flappy-xp-unit-{Guid.NewGuid():N}.json");
+    var acc = new Accounts(path);
+    acc.Signup("Zed", "s3cr3t-pw");
+
+    Check(acc.AwardXp("Zed", 10) is { XpGained: 15, LevelBefore: 0, LevelAfter: 0 }, "running credits XP to the account");
+    Check(acc.AwardXp("zed", 10) is { Xp: 30 }, "XP award is case-insensitive on the name and accumulates");
+    Check(acc.AwardXp("Ghost", 10) is null, "guests (no account) earn no XP");
+
+    // Level-up: 100 XP is needed for level 1, and this run pushes well past it.
+    long expectedTotal = 30 + Accounts.XpForRun(90);
+    Check(acc.AwardXp("Zed", 90) is { LevelBefore: 0, LevelUp: true, Xp: var t } && t == expectedTotal
+        && Accounts.LevelForXp(t) > 0,
+        "crossing a threshold reports a level-up");
+
+    // Skins: default always equips; the level-10 skin is locked until level 10.
+    Check(acc.SetSkin("Zed", "default"), "equipping the default skin works at level 0+");
+    Check(!acc.SetSkin("Zed", "emerald"), "a locked skin cannot be equipped below its unlock level");
+    Check(!acc.SetSkin("Zed", "rocket"), "an unknown skin id is rejected");
+
+    // Push past level 10 (cumXp(10) = 3250) with one big run.
+    var award = acc.AwardXp("Zed", 250);
+    Check(award is { LevelAfter: >= 10 }, "a long run can cross multiple levels");
+    Check(acc.SetSkin("Zed", "emerald"), "the level-10 skin equips once unlocked");
+
+    // "Server restart": XP, level and equipped skin all survive.
+    var reloaded = new Accounts(path);
+    var p = reloaded.GetProfile("Zed");
+    Check(p is { Level: >= 10, Skin: "emerald" } && p.Xp == reloaded.GetProfile("zed")!.Xp,
+        "XP and equipped skin persist across restarts");
+    Check(reloaded.GetProfile("Nobody") is null, "unknown accounts have no profile");
+    File.Delete(path);
+}
+
+{
+    // HTTP surface: catalog, me-with-level, score awards XP, skin equip is
+    // validated server-side against the session's account.
+    var accountsPath = Path.Combine(Path.GetTempPath(), $"flappy-xp-http-{Guid.NewGuid():N}.json");
+    var lbPath = Path.Combine(Path.GetTempPath(), $"flappy-lb-xp-{Guid.NewGuid():N}.json");
+    var chatPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-xp-{Guid.NewGuid():N}.json");
+    var app = Bootstrap.Create(url: "http://127.0.0.1:0",
+        leaderboard: new Leaderboard(lbPath),
+        chat: new Chat(chatPath),
+        accounts: new Accounts(accountsPath));
+    await app.StartAsync();
+    var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+    using var http = new HttpClient { BaseAddress = new Uri(url) };
+
+    var skins = await http.GetStringAsync("/api/skins");
+    using var skinsDoc = JsonDocument.Parse(skins);
+    var catalog = skinsDoc.RootElement.GetProperty("skins").EnumerateArray().ToList();
+    Check(catalog.Any(s => s.GetProperty("id").GetString() == "default" && s.GetProperty("unlockLevel").GetInt32() == 0)
+        && catalog.Any(s => s.GetProperty("id").GetString() == "emerald" && s.GetProperty("unlockLevel").GetInt32() == 10),
+        "GET /api/skins serves the catalog with unlock levels");
+
+    await http.PostAsync("/api/auth/signup",
+        new StringContent("""{"name":"Flyer","password":"pw12345"}""", Encoding.UTF8, "application/json"));
+
+    var me = JsonDocument.Parse(await http.GetStringAsync("/api/auth/me")).RootElement;
+    Check(me.GetProperty("name").GetString() == "Flyer" && me.GetProperty("level").GetInt32() == 0
+        && me.GetProperty("skin").GetString() == "default",
+        "me reports level and skin for a signed-in account");
+
+    var scoreRes = await http.PostAsync("/api/score",
+        new StringContent("""{"score":10}""", Encoding.UTF8, "application/json"));
+    var scoreDoc = JsonDocument.Parse(await scoreRes.Content.ReadAsStringAsync()).RootElement;
+    Check(scoreDoc.GetProperty("xpGained").GetInt64() == 15 && scoreDoc.GetProperty("level").GetInt32() == 0,
+        "POST /api/score credits XP and reports progress");
+
+    var locked = await http.PostAsync("/api/auth/skin",
+        new StringContent("""{"skin":"emerald"}""", Encoding.UTF8, "application/json"));
+    Check(!locked.IsSuccessStatusCode, "equipping a locked skin is rejected over HTTP");
+
+    await http.PostAsync("/api/score",
+        new StringContent("""{"score":250}""", Encoding.UTF8, "application/json"));   // -> level 10+
+    var unlocked = await http.PostAsync("/api/auth/skin",
+        new StringContent("""{"skin":"emerald"}""", Encoding.UTF8, "application/json"));
+    Check(unlocked.IsSuccessStatusCode, "equipping the level-10 skin succeeds once unlocked");
+
+    var me2 = JsonDocument.Parse(await http.GetStringAsync("/api/auth/me")).RootElement;
+    Check(me2.GetProperty("level").GetInt32() >= 10 && me2.GetProperty("skin").GetString() == "emerald",
+        "me reflects the new level and equipped skin");
+
+    await app.StopAsync();
+    File.Delete(accountsPath);
+    File.Delete(lbPath);
+    File.Delete(chatPath);
+}
+
 Console.WriteLine(failures == 0 ? "ALL TESTS PASSED" : $"{failures} TEST(S) FAILED");
 return failures == 0 ? 0 : 1;
 
