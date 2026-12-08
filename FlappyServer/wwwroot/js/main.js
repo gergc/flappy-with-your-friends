@@ -127,6 +127,15 @@ async function refreshAccount() {
     } else { accountName = ''; account = null; myAdmin = false; }
   } catch { accountName = ''; account = null; myAdmin = false; }
   applyAccountUI();
+  // When the account changes (sign-in, or already signed in on page load):
+  // pull its server settings so they follow the account to this browser.
+  // The synced-for guard keeps later refreshes (XP credit after a round,
+  // …) from clobbering local tweaks with a stale server copy.
+  if (accountName && settingsSyncedFor !== accountName) {
+    settingsSyncedFor = accountName;
+    pullSettings();
+  }
+  if (!accountName) settingsSyncedFor = '';
 }
 
 // Small floating notice (XP earned, level up, skin problems).
@@ -178,6 +187,8 @@ $('btn-logout').addEventListener('click', async () => {
   account = null;
   myAdmin = false;
   myName = '';
+  settingsSyncedFor = '';
+  restoreLocalSettings();   // guests play on this browser's local copy
   applyAccountUI();
 });
 for (const id of ['auth-user', 'auth-pass'])
@@ -1661,6 +1672,7 @@ $('btn-mute').addEventListener('click', () => {
   muted = !muted;
   try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch { }
   applyMute();
+  pushSettings();
   audio.resume();
 });
 applyMute();
@@ -1685,8 +1697,8 @@ $('btn-settings').addEventListener('click', () => { applyVolumes(); $('settings'
 $('btn-settings-ru').addEventListener('click', () => { applyVolumes(); $('settings').hidden = false; });
 $('btn-settings-rs').addEventListener('click', () => { applyVolumes(); $('settings').hidden = false; });
 $('btn-settings-back').addEventListener('click', () => { $('settings').hidden = true; });
-$('vol-music').addEventListener('input', e => { vols.music = +e.target.value; saveVolumes(); applyVolumes(); });
-$('vol-sfx').addEventListener('input', e => { vols.sfx = +e.target.value; saveVolumes(); applyVolumes(); });
+$('vol-music').addEventListener('input', e => { vols.music = +e.target.value; saveVolumes(); applyVolumes(); pushSettings(); });
+$('vol-sfx').addEventListener('input', e => { vols.sfx = +e.target.value; saveVolumes(); applyVolumes(); pushSettings(); });
 applyVolumes();   // no-op before audio init; buses pick values up on init
 
 // ---------- settings: FPS counter (client-side only, persisted) ----------
@@ -1700,6 +1712,7 @@ $('fps-toggle').addEventListener('click', () => {
   fpsEnabled = !fpsEnabled;
   try { localStorage.setItem(FPS_KEY, fpsEnabled ? '1' : '0'); } catch { }
   applyFpsSetting();
+  pushSettings();
 });
 applyFpsSetting();
 
@@ -1718,6 +1731,7 @@ $('live-toggle').addEventListener('click', () => {
   liveScoreEnabled = !liveScoreEnabled;
   try { localStorage.setItem(LIVE_KEY, liveScoreEnabled ? '1' : '0'); } catch { }
   applyLiveSetting();
+  pushSettings();
 });
 applyLiveSetting();
 
@@ -1735,8 +1749,75 @@ $('flap-toggle').addEventListener('click', () => {
   flapSoundsEnabled = !flapSoundsEnabled;
   try { localStorage.setItem(FLAP_KEY, flapSoundsEnabled ? '1' : '0'); } catch { }
   applyFlapSetting();
+  pushSettings();
 });
 applyFlapSetting();
+
+// ---------- settings: server-synced (follow the account across devices) ----------
+// localStorage keeps a copy for guests and for offline play, but for signed-in
+// accounts the server is the source of truth: the account's server copy is
+// pulled on sign-in and every change is pushed back fire-and-forget, so the
+// same settings follow the account to any browser instead of living in one
+// localStorage.
+let settingsSyncedFor = '';    // account name whose server settings we pulled
+function currentSettings() {
+  return {
+    music: vols.music, sfx: vols.sfx,
+    fps: fpsEnabled, liveScores: liveScoreEnabled,
+    flapSounds: flapSoundsEnabled, muted,
+  };
+}
+function persistLocalSettings() {
+  saveVolumes();
+  try {
+    localStorage.setItem(FPS_KEY, fpsEnabled ? '1' : '0');
+    localStorage.setItem(LIVE_KEY, liveScoreEnabled ? '1' : '0');
+    localStorage.setItem(FLAP_KEY, flapSoundsEnabled ? '1' : '0');
+    localStorage.setItem(MUTE_KEY, muted ? '1' : '0');
+  } catch { }
+}
+let pushTimer = null;
+function pushSettings() {
+  if (!accountName) return;    // guests have no server copy to write to
+  // Debounced: the volume sliders fire `input` on every pixel of a drag —
+  // one POST (and one server-side file write) per settled change instead.
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => {
+    fetch('/api/settings/me', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(currentSettings()),
+    }).catch(() => { });       // offline: the localStorage copy still has it
+  }, 400);
+}
+// Apply a server-served bundle to the live settings state (volumes clamped to
+// the slider range the same way the server does).
+function applyRemoteSettings(d) {
+  const num = (v, dflt) => Number.isFinite(+v) ? Math.min(100, Math.max(0, Math.round(+v))) : dflt;
+  vols = { music: num(d.music, 100), sfx: num(d.sfx, 100) };
+  fpsEnabled = d.fps !== false;
+  liveScoreEnabled = d.liveScores !== false;
+  flapSoundsEnabled = d.flapSounds !== false;
+  muted = d.muted === true;
+  persistLocalSettings();
+  applyVolumes(); applyFpsSetting(); applyLiveSetting(); applyFlapSetting(); applyMute();
+}
+async function pullSettings() {
+  if (!accountName) return;
+  try {
+    const res = await fetch('/api/settings/me');
+    if (res.ok) applyRemoteSettings(await res.json());
+  } catch { }                  // server unreachable: keep the local copy
+}
+// Back to this browser's local copy after signing out.
+function restoreLocalSettings() {
+  vols = loadVolumes();
+  try { fpsEnabled = localStorage.getItem(FPS_KEY) !== '0'; } catch { }
+  try { liveScoreEnabled = localStorage.getItem(LIVE_KEY) !== '0'; } catch { }
+  try { flapSoundsEnabled = localStorage.getItem(FLAP_KEY) !== '0'; } catch { }
+  try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch { }
+  applyVolumes(); applyFpsSetting(); applyLiveSetting(); applyFlapSetting(); applyMute();
+}
 
 // ---------- main-screen name editor ----------
 // The cookie is the single source of truth: the join screen prefills from it

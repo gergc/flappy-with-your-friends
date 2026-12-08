@@ -18,7 +18,7 @@ public static class Bootstrap
 
     public static WebApplication Create(Action<string>? log = null, string? url = null,
         Leaderboard? leaderboard = null, Chat? chat = null, Accounts? accounts = null, CrewRecords? records = null,
-        Stats? stats = null)
+        Stats? stats = null, Settings? settings = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -31,6 +31,7 @@ public static class Bootstrap
         accounts ??= new Accounts();
         records ??= new CrewRecords();
         stats ??= new Stats();
+        settings ??= new Settings();
         app.Lifetime.ApplicationStopped.Register(stats.Dispose);
         var hub = new GameHub(log ?? (msg => Console.WriteLine($"[flappy] {msg}")), leaderboard, accounts, records, stats);
 
@@ -166,6 +167,29 @@ public static class Bootstrap
             return chat.Delete(post.Id.Value)
                 ? Results.Ok()
                 : Results.NotFound(new { error = "No message with that id." });
+        }));
+
+        // ---- per-account client settings (server-synced) ----
+        // The client's localStorage copy only survives on one browser; this
+        // server copy is the source of truth for signed-in accounts, so the
+        // same settings follow the account to any device. Signed-in only:
+        // guests keep using their local copy (no account to key on).
+        app.MapGet("/api/settings/me", (HttpContext ctx) =>
+        {
+            var name = ResolveAccountName(ctx, accounts);
+            if (name is null) return Results.Unauthorized();
+            return Results.Json(settings.Get(name));
+        });
+
+        app.MapPost("/api/settings/me", (Func<HttpContext, Task<IResult>>)(async ctx =>
+        {
+            var name = ResolveAccountName(ctx, accounts);
+            if (name is null) return Results.Unauthorized();
+            Settings.Profile? post;
+            try { post = await ctx.Request.ReadFromJsonAsync<Settings.Profile>(); }
+            catch { return Results.BadRequest(); }
+            // Echo the stored (clamped) copy back so the client can adopt it.
+            return Results.Json(settings.Set(name, post));
         }));
 
         // Live chat push (server-sent events): a friend's message reaches every

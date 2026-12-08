@@ -1350,6 +1350,78 @@ await MultiplayerTimingTests.CheckEndurance(Check);
     File.Delete(recordsPath);
 }
 
+// ============ 8. server-synced settings: per-account, clamped, persistent ============
+
+{
+    var settingsPath = Path.Combine(Path.GetTempPath(), $"flappy-settings-{Guid.NewGuid():N}.json");
+    var accountsPath = Path.Combine(Path.GetTempPath(), $"flappy-acc-settings-{Guid.NewGuid():N}.json");
+    var settings = new Settings(settingsPath);
+    var app = Bootstrap.Create(url: "http://127.0.0.1:0",
+        accounts: new Accounts(accountsPath), settings: settings);
+    await app.StartAsync();
+    var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+
+    // Guests have no account to key settings on: both endpoints are signed-in only.
+    using (var guest = new HttpClient { BaseAddress = new Uri(url) })
+    {
+        Check((await guest.GetAsync("/api/settings/me")).StatusCode == HttpStatusCode.Unauthorized,
+            "reading settings rejects guests");
+        Check((await guest.PostAsync("/api/settings/me",
+            new StringContent("""{"music":10}""", Encoding.UTF8, "application/json"))).StatusCode == HttpStatusCode.Unauthorized,
+            "writing settings rejects guests");
+    }
+
+    var cookies = new CookieContainer();
+    using var http = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
+    await http.PostAsync("/api/auth/signup",
+        new StringContent("""{"name":"Flyer","password":"hunter2"}""", Encoding.UTF8, "application/json"));
+
+    // An account that never saved anything reads back the client's defaults.
+    var fresh = JsonDocument.Parse(await http.GetStringAsync("/api/settings/me")).RootElement;
+    Check(fresh.GetProperty("music").GetInt32() == 100 && fresh.GetProperty("sfx").GetInt32() == 100
+        && fresh.GetProperty("fps").GetBoolean() && fresh.GetProperty("liveScores").GetBoolean()
+        && fresh.GetProperty("flapSounds").GetBoolean() && !fresh.GetProperty("muted").GetBoolean(),
+        "an account that never saved reads back the defaults");
+
+    // A saved bundle is stored per account and echoed back; volumes clamp to
+    // the slider range the same way the client sliders enforce.
+    var savedRes = await http.PostAsync("/api/settings/me",
+        new StringContent("""{"music":40,"sfx":500,"fps":false,"liveScores":false,"flapSounds":false,"muted":true}""",
+            Encoding.UTF8, "application/json"));
+    var saved = JsonDocument.Parse(await savedRes.Content.ReadAsStringAsync()).RootElement;
+    Check(saved.GetProperty("music").GetInt32() == 40 && saved.GetProperty("sfx").GetInt32() == 100
+        && !saved.GetProperty("fps").GetBoolean() && !saved.GetProperty("liveScores").GetBoolean()
+        && !saved.GetProperty("flapSounds").GetBoolean() && saved.GetProperty("muted").GetBoolean(),
+        "saved settings are stored per-account with volumes clamped");
+    Check(JsonDocument.Parse(await http.GetStringAsync("/api/settings/me")).RootElement
+        .GetProperty("music").GetInt32() == 40, "the server serves back the saved settings");
+
+    // Settings are per-account: a second account keeps its own copy.
+    using (var other = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(url) })
+    {
+        await other.PostAsync("/api/auth/signup",
+            new StringContent("""{"name":"Wing","password":"hunter2"}""", Encoding.UTF8, "application/json"));
+        Check(JsonDocument.Parse(await other.GetStringAsync("/api/settings/me")).RootElement
+            .GetProperty("music").GetInt32() == 100,
+            "a different account still reads the defaults");
+        await other.PostAsync("/api/settings/me",
+            new StringContent("""{"music":7}""", Encoding.UTF8, "application/json"));
+        Check(JsonDocument.Parse(await other.GetStringAsync("/api/settings/me")).RootElement
+            .GetProperty("music").GetInt32() == 7, "one account's settings save independently");
+    }
+    Check(JsonDocument.Parse(await http.GetStringAsync("/api/settings/me")).RootElement
+        .GetProperty("music").GetInt32() == 40, "saving for one account leaves the other's alone");
+    Check(settings.Get("FLYER").Music == 40, "settings keys are case-insensitive, like the rest of the server");
+
+    // "Server restart": a fresh Settings over the same file serves the bundle back.
+    Check(new Settings(settingsPath).Get("Flyer") is { Music: 40, Sfx: 100, Fps: false, Muted: true },
+        "settings survive a server restart");
+
+    await app.StopAsync();
+    File.Delete(settingsPath);
+    File.Delete(accountsPath);
+}
+
 Console.WriteLine(failures == 0 ? "ALL TESTS PASSED" : $"{failures} TEST(S) FAILED");
 return failures == 0 ? 0 : 1;
 
