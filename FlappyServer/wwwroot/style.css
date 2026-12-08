@@ -489,8 +489,6 @@ body { background: #123; }
 }
 #lb-list li.me { border-color: #ff9d2e; background: #fff3d6; }
 
-/* ---------- results: make it clear the screen is tappable ---------- */
-#results { cursor: pointer; }
 #results-hint { margin-top: 4vmin; color: #ffd27d; font-size: 16px; font-weight: 600; text-align: center; padding: 0 16px; }
 
 /* Results-screen actions: a real ready/unready toggle button with a smaller
@@ -514,14 +512,13 @@ body { background: #123; }
 .results-menu-btn:active { transform: translateY(1px); }
 
 /* ---------- ready-up screen (waiting room between rounds) ---------- */
-/* Player cards (bird, name, level, ready stamp) on the left; a live score
-   board on the right that reshuffles as scores change. Tap anywhere to
-   toggle ready, same gesture language as the results screen. */
+/* Player cards (bird, name, level, ready stamp). The Ready button (or
+   SPACE) is the only way to ready up. */
 #readyup {
   position: absolute; inset: 0; z-index: 20;
   background: rgba(6, 26, 34, .82);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
-  cursor: pointer; padding: 14px; overflow-y: auto;
+  padding: 14px; overflow-y: auto;
 }
 #readyup-body {
   margin-top: 2vmin; z-index: 2;
@@ -551,15 +548,6 @@ body { background: #123; }
 }
 .ru-status.ready { color: #06230f; background: #4fc45e; }
 .ru-status.wait { color: #9fb6bf; background: #123540; border: 1px solid #2a5666; }
-#readyup-board-wrap {
-  background: rgba(13, 43, 54, .8); border: 2px solid #1d4a5a; border-radius: 12px;
-  padding: 12px; width: min(38vw, 260px);
-}
-#readyup-board-wrap h2 {
-  font: 800 13px "Segoe UI", sans-serif; letter-spacing: 2px;
-  color: #8fd6e0; text-align: center; margin-bottom: 8px;
-}
-#readyup-board { max-height: 46vh; overflow-y: auto; }
 /* The hint sits on the dark overlay: give it the results screen's warm
    color (the plain .foot grey is unreadable here). */
 #readyup-hint { margin-top: 3vmin; z-index: 2; color: #ffd27d; font-size: 16px; font-weight: 600; text-align: center; padding: 0 16px; }
@@ -581,5 +569,4 @@ body { background: #123; }
   .plist li .bird { width: 22px; height: 22px; }
   #readyup-body { flex-direction: column; align-items: center; }
   #readyup-players { max-width: 92vw; }
-  #readyup-board-wrap { width: min(88vw, 300px); }
 }

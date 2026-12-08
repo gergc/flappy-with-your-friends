@@ -662,7 +662,6 @@ function refreshReadyup() {
   if (!want) return;
   const merged = mergeLiveScores(lastLobbyPlayers);
   renderReadyupPlayers(merged);
-  renderPlayerList($('readyup-board'), merged);
   updateReadyButtons();
 }
 
@@ -799,16 +798,10 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Escape' && !typing && screen === 'game') leaveToMenu();
 });
 cv.addEventListener('pointerdown', e => { e.preventDefault(); flapInput(); });
-// Taps on the results / ready-up overlays must reach the ready handler too —
-// the overlays cover the canvas, and ignoring their taps is what used to leave
-// players stuck on "ROUND OVER" forever.
-for (const id of ['results', 'readyup'])
-  $(id).addEventListener('pointerdown', e => { e.preventDefault(); flapInput(); });
-// The ready toggles and the "Main Menu" buttons are real buttons; their
-// presses must not bubble into the overlay's tap handler (the toggle would
-// flip twice per click).
-for (const id of ['btn-ready', 'btn-results-menu', 'btn-readyup', 'btn-readyup-menu'])
-  $(id).addEventListener('pointerdown', e => e.stopPropagation());
+// Ready-up is a deliberate act: the Ready button (or SPACE) is the ONLY way
+// to toggle ready. Taps on the overlays deliberately do nothing — tap-anywhere
+// used to let a stray click flip a ready player back to NOT READY and stall
+// the next round without anyone understanding why.
 $('btn-ready').addEventListener('click', () => flapInput());
 $('btn-results-menu').addEventListener('click', () => leaveToMenu());
 $('btn-readyup').addEventListener('click', () => flapInput());
@@ -923,6 +916,11 @@ function loop(now) {
     overlay = who + '(tap or SPACE to ready up)';
   }
 
+  // The ready-up and results overlays each carry their own "Main Menu"
+  // button, so the top-left Menu corner button is redundant while either is
+  // up — hide it there (Settings stays); it returns for live play.
+  $('btn-menu').hidden = !$('readyup').hidden || !$('results').hidden;
+
   // Interpolate ghost snapshots into this frame's positions; prune anyone the
   // server stopped reporting (they left or the round ended).
   const s = cv.width / viewW;   // backing-store px per world px (DPI-aware)
@@ -945,7 +943,6 @@ function loop(now) {
     rosterDirty = false;
     const merged = mergeLiveScores(lastLobbyPlayers);
     if (!$('sidebar').hidden) renderPlayerList($('roster'), merged);
-    if (!$('readyup').hidden) renderPlayerList($('readyup-board'), merged);
   }
   draw(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, camPan, mySkin(), viewW);
 
