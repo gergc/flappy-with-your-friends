@@ -174,7 +174,8 @@ function drawHud(ctx, sim, overlay, fps, vw, scoreFeedback) {
   if (sim.state === PHASE.Dead && overlay == null) {
     text(ctx, 'Game Over', cx, 180, 28, '#fff');
     text(ctx, 'Score: ' + sim.score, cx, 225, 18, '#fff');
-    text(ctx, 'Click or press Space to retry', cx, 250, 14, '#fff');
+    text(ctx, 'Flaps: ' + sim.flaps, cx, 250, 16, '#fff');
+    text(ctx, 'Click or press Space to retry', cx, 275, 14, '#fff');
   }
   if (overlay) text(ctx, overlay, cx, H - 40, 15, '#fff');
 

@@ -67,7 +67,12 @@ WebSocket upgrade support — ready-made Caddy/nginx configs are in
   + `/api/auth/*` accounts (set `ACCOUNTS_FILE` to relocate the accounts
   file; passwords stored as PBKDF2 hashes).
   + `/api/stats` (set `FLAPS_FILE` to relocate the all-time flap counter;
-  it persists through restarts and streams live to the main menu).
+  it persists through restarts and streams live to the main menu). The same
+  file also carries the per-player counters behind `/api/profile` — flaps
+  flown (multiplayer is server-validated; single-player runs report their own
+  count with the score), rounds played, race wins and pipes cleared — shown
+  on the profile page that any clickable name opens (leaderboard, chat, lobby
+  cards, the account widget).
   Matt and Greg are admins by default (re-granted on every load); admins get
   the red Admin menu (promote more via `/api/admin/admins`) and red Force
   Start buttons that begin a multiplayer round at any time — an empty lobby

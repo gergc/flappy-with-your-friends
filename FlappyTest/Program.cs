@@ -319,6 +319,9 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         && standings[1].GetProperty("name").GetString() == "Bob"
         && standings[1].GetProperty("score").GetInt32() == 0,
         "server-authoritative round: Ann's flown score outranks Bob's crash, despite a mid-round joiner");
+    Check(standings[0].TryGetProperty("flaps", out var annFlaps) && annFlaps.GetInt32() > 0
+        && standings[1].GetProperty("flaps").GetInt32() == 0,
+        "standings carry each player's flaps for the round (the death screen's report)");
 
     // MP scores land on the all-time leaderboard, queryable over HTTP.
     using (var http = new HttpClient { BaseAddress = new Uri(url) })
@@ -367,6 +370,27 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
             Check(pollDoc.GetProperty("players").GetInt32() >= 1,
                 "a stats poll counts as presence even with no streams or sockets");
         }
+
+        // Player profiles (the clickable names): the round above credited Ann
+        // with flaps, a round, the win and her pipes; single-player flaps
+        // arrive with the score post.
+        using var profDoc = JsonDocument.Parse(await http.GetStringAsync("/api/profile?name=Ann"));
+        var prof = profDoc.RootElement;
+        Check(prof.GetProperty("name").GetString() == "Ann"
+            && prof.GetProperty("flaps").GetInt64() > 0
+            && prof.GetProperty("rounds").GetInt32() >= 1
+            && prof.GetProperty("wins").GetInt32() >= 1
+            && prof.GetProperty("pipes").GetInt64() > 0,
+            "the profile reports the MP round's flaps, rounds, win and pipes");
+        var spPost = await http.PostAsync("/api/score",
+            new StringContent("""{"name":"SoloFly","score":7,"flaps":12}""", Encoding.UTF8, "application/json"));
+        Check(spPost.IsSuccessStatusCode, "POST /api/score with flaps accepted");
+        using var spDoc = JsonDocument.Parse(await http.GetStringAsync("/api/profile?name=SoloFly"));
+        Check(spDoc.RootElement.GetProperty("flaps").GetInt64() >= 12
+            && spDoc.RootElement.GetProperty("bestSolo").GetInt32() == 7,
+            "single-player flaps and best score land on the profile");
+        Check((await http.GetAsync("/api/profile?name=GhostNobody")).StatusCode == HttpStatusCode.NotFound,
+            "an unknown name 404s the profile");
 
         var man = await http.GetStringAsync("/api/music");
         using var manDoc = JsonDocument.Parse(man);
@@ -1001,10 +1025,21 @@ await MultiplayerTimingTests.CheckEndurance(Check);
         stats.AddFlaps();
         stats.AddFlaps(4);
         Check(stats.Flaps == 5, "flaps accumulate");
+        // Per-player counters behind the profile page: flaps, rounds, wins,
+        // pipes — keyed case-insensitively, like the leaderboards.
+        stats.AddUserFlaps("Matt", 3);
+        stats.AddUserFlaps("matt", 2);
+        stats.RecordRound("Matt", 4, won: true);
+        Check(stats.GetUser("MATT") is { Flaps: 5, Rounds: 1, Wins: 1, Pipes: 4 },
+            "per-player counters accumulate case-insensitively");
         stats.Flush();
     }
     using (var reloaded = new Stats(path))
+    {
         Check(reloaded.Flaps == 5, "the flap total survives a restart");
+        Check(reloaded.GetUser("Matt") is { Flaps: 5, Rounds: 1, Wins: 1, Pipes: 4 },
+            "per-player counters survive a restart");
+    }
     File.Delete(path);
 }
 

@@ -179,12 +179,17 @@ public class GameSim
     public double CountdownRemaining =>
         State == Phase.Countdown ? (CountdownTicks - Frame) / (double)TickRate : 0;
 
+    /// <summary>Flaps applied this run (the death screen and profile report it).
+    /// Counts only live flaps — dead/countdown taps never get here.</summary>
+    public int Flaps;
+
     /// <summary>First flap starts the run.</summary>
     public void Flap()
     {
         if (State == Phase.Dead || State == Phase.Countdown) return;
         if (State == Phase.Ready) State = Phase.Playing;
         BirdV = FlapImpulse;
+        Flaps++;
     }
 
     public void Step()

@@ -228,5 +228,9 @@ public static class Protocol
         /// <summary>True = watching, not playing: no ready-up required and
         /// doesn't block round start.</summary>
         public bool Spectator { get; set; }
+        /// <summary>Flaps this player registered in the current (or just
+        /// finished) round — server-authoritative; the results screen reports
+        /// it per card. Additive: older clients simply ignore it.</summary>
+        public int Flaps { get; set; }
     }
 }

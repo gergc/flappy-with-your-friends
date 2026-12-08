@@ -44,6 +44,15 @@ public class Leaderboard
         }
     }
 
+    /// <summary>One player's best score in a mode, or null when they have
+    /// none (the profile page reads this per player).</summary>
+    public Entry? Best(string name, ScoreMode mode)
+    {
+        name = Normalize(name);
+        if (name.Length == 0) return null;
+        lock (_lock) return _best[mode].GetValueOrDefault(name);
+    }
+
     public List<Entry> Top(int n, ScoreMode? mode = null)
     {
         lock (_lock)

@@ -115,7 +115,7 @@ public static class Bootstrap
             _ => Results.BadRequest(new { error = "Unknown leaderboard category." }),
         });
 
-        app.MapPost("/api/score", (Func<HttpContext, Task<IResult>>)(ctx => PostScoreAsync(ctx, leaderboard, accounts)));
+        app.MapPost("/api/score", (Func<HttpContext, Task<IResult>>)(ctx => PostScoreAsync(ctx, leaderboard, accounts, stats)));
 
         // ---- global chat (main menu): history on GET, post on POST ----
         app.MapGet("/api/chat", () => Results.Json(new { messages = chat.History() }));
@@ -208,6 +208,37 @@ public static class Bootstrap
             catch { /* client went away */ }
         });
 
+        // ---- player profiles (the clickable names: leaderboard, chat, lobby) ----
+        // Public, like the leaderboards: one player's account progression plus
+        // the per-player counters (flaps/rounds/wins/pipes) and best scores.
+        // 404 when nothing at all is known about the name.
+        app.MapGet("/api/profile", (HttpContext ctx, string? name) =>
+        {
+            name = (name ?? "").Trim();
+            if (name.Length == 0 || name.Length > Accounts.MaxNameLength) return Results.BadRequest();
+            var profile = accounts.GetProfile(name);
+            var user = stats.GetUser(name);
+            var solo = leaderboard.Best(name, Leaderboard.ScoreMode.SinglePlayer);
+            var race = leaderboard.Best(name, Leaderboard.ScoreMode.Multiplayer);
+            if (profile is null && user is null && solo is null && race is null)
+                return Results.NotFound();
+            return Results.Json(new
+            {
+                name = profile?.Name ?? name,
+                level = profile?.Level,
+                xp = profile?.Xp,
+                xpIntoLevel = profile?.XpIntoLevel,
+                xpForNextLevel = profile?.XpForNextLevel,
+                skin = profile?.Skin ?? Skins.DefaultId,
+                flaps = user?.Flaps ?? 0,
+                rounds = user?.Rounds ?? 0,
+                wins = user?.Wins ?? 0,
+                pipes = user?.Pipes ?? 0,
+                bestSolo = solo?.Score ?? 0,
+                bestRace = race?.Score ?? 0,
+            }, WebJson);
+        });
+
         // ---- admin menu: who is admin, promote more ----
         // Both endpoints are admins-only: the session cookie must resolve to
         // an account carrying the admin flag. Guests get 401, signed-in
@@ -264,7 +295,7 @@ public static class Bootstrap
         return info;
     }
 
-    private static async Task<IResult> PostScoreAsync(HttpContext ctx, Leaderboard leaderboard, Accounts accounts)
+    private static async Task<IResult> PostScoreAsync(HttpContext ctx, Leaderboard leaderboard, Accounts accounts, Stats stats)
     {
         ScorePost? post;
         try { post = await ctx.Request.ReadFromJsonAsync<ScorePost>(); }
@@ -277,6 +308,9 @@ public static class Bootstrap
             post.Score < 0 || post.Score > Leaderboard.MaxScore)
             return Results.BadRequest();
         leaderboard.Submit(name, post.Score, Leaderboard.ScoreMode.SinglePlayer);
+        // Single-player flaps are client-reported (same trust as the SP score):
+        // they feed the player's profile flap total. Absent from old clients.
+        if (post.Flaps is > 0) stats.AddUserFlaps(name, post.Flaps.Value);
         // Runs feed the account's XP/level progression (null for guests).
         var award = accounts.AwardXp(account, post.Score);
         return award is null
@@ -334,7 +368,7 @@ public static class Bootstrap
     private static string? ResolveAccountName(HttpContext ctx, Accounts accounts) =>
         accounts.ResolveSession(ctx.Request.Cookies[Accounts.CookieName]);
 
-    private sealed record ScorePost(string? Name, int Score);
+    private sealed record ScorePost(string? Name, int Score, int? Flaps);
     private sealed record ChatPost(string? Name, string? Text);
     private sealed record AuthPost(string? Name, string? Password);
     private sealed record SkinPost(string? Skin);

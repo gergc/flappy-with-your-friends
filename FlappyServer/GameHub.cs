@@ -37,6 +37,9 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         public bool Ready;
         public int Score;
         public bool Finished;
+        /// <summary>Flaps this player registered in the current round
+        /// (reset at round start; the results screen reports it per card).</summary>
+        public int Flaps;
         /// <summary>Stamped server-side from the session account at join —
         /// never trusted from the client (gates the force-start button).</summary>
         public bool IsAdmin;
@@ -45,6 +48,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         {
             PlayerId = Id, Name = Name, Level = Level, Skin = Skin,
             Spectator = Spectator, Ready = Ready, Score = Score, Finished = Finished,
+            Flaps = Flaps,
         };
     }
 
@@ -280,6 +284,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         foreach (var client in _clients)
         {
             client.Score = 0;
+            client.Flaps = 0;
             client.Finished = false;
             client.Ready = false;
             SendStart(client, round);
@@ -342,8 +347,11 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         racer.Recent.Enqueue(frame);
         racer.Pending.Enqueue(new Input(flap.Seq, frame));
         // The all-time flap counter (main-menu plate): one per flap the
-        // authoritative sim accepts. Rejected inputs above never count.
+        // authoritative sim accepts. Rejected inputs above never count. The
+        // sender's per-player profile counters move with it.
         _stats?.AddFlaps();
+        client.Flaps++;
+        _stats?.AddUserFlaps(client.Name);
     }
 
     private void ReceivePass(Client client, Protocol.PassControlMsg pass)
@@ -430,12 +438,23 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             var state = Capture(round);
             if (round.Shared is null)
             {
+                // Race: credit XP, then the profile counters — rounds +1, the
+                // run's pipes, and a win for whoever topped the board (ties
+                // all count; a 0-0 round awards none).
+                var top = round.Racers.Values.Count > 0 ? round.Racers.Values.Max(r => r.Sim.Score) : 0;
                 foreach (var racer in round.Racers.Values)
                 {
                     var client = racer.Client;
                     var award = accounts.AwardXp(client.AccountName, racer.Sim.Score);
                     if (award is not null) client.Level = award.LevelAfter;
+                    _stats?.RecordRound(client.Name, racer.Sim.Score, top > 0 && racer.Sim.Score == top);
                 }
+            }
+            else
+            {
+                // Endurance: the crew shares one run — everyone gets the round,
+                // nobody gets pipes or a win from it.
+                foreach (var member in round.Team) _stats?.RecordRound(member.Name, 0, false);
             }
 
             var standings = round.Participants.Select(c => c.Info()).OrderByDescending(p => p.Score).ToList();

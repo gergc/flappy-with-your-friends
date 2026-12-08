@@ -7,9 +7,11 @@ namespace FlappyServer;
 /// (every flap the authoritative sim accepted, persisted to a small JSON
 /// file so it survives restarts — mount a volume in Docker, mirroring
 /// ACCOUNTS_FILE / CHAT_FILE; see FLAPS_FILE) and the number of users
-/// online right now. The flap total is incremented in memory and written
-/// to disk on a short debounce, so a busy server never touches the file
-/// per flap. Never throws: a stats problem must not take the game down.
+/// online right now. The same file also carries the per-player counters
+/// behind the profile page (flaps flown, MP rounds played, race wins, pipes
+/// cleared). The totals are incremented in memory and written to disk on a
+/// short debounce, so a busy server never touches the file per flap. Never
+/// throws: a stats problem must not take the game down.
 /// </summary>
 public sealed class Stats : IDisposable
 {
@@ -24,6 +26,13 @@ public sealed class Stats : IDisposable
     private long _flaps;         // in-memory truth (Interlocked; never locked)
     private long _savedFlaps;    // last value written to disk
     private int _viewers;        // open chat streams = users attached right now (Interlocked)
+
+    // Per-player counters (the profile page): flaps flown, MP rounds played,
+    // race wins, pipes cleared. Keyed by display name, case-insensitive — the
+    // same name the leaderboards use. Persisted alongside the flap total in
+    // the same file (one debounced flush covers both).
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, UserCounters> _users = new(StringComparer.OrdinalIgnoreCase);
+    private bool _usersDirty;    // pending user-counter writes (checked under _lock)
 
     // Presence fallback: a browser behind a proxy (or one that refuses to
     // hold SSE) never opens the chat stream, but the main-menu plate keeps
@@ -59,6 +68,50 @@ public sealed class Stats : IDisposable
     /// <summary>Track an open (or closed) chat stream for the online counter.</summary>
     public void AddViewers(int count) => Interlocked.Add(ref _viewers, count);
 
+    /// <summary>Immutable snapshot of one player's counters.</summary>
+    public sealed record UserStats(long Flaps, int Rounds, int Wins, long Pipes);
+
+    /// <summary>Mutable per-player counters (Interlocked; read via Snapshot).</summary>
+    private sealed class UserCounters
+    {
+        public long Flaps;
+        public int Rounds;
+        public int Wins;
+        public long Pipes;
+        public UserStats Snapshot() => new(
+            Interlocked.Read(ref Flaps), Volatile.Read(ref Rounds),
+            Volatile.Read(ref Wins), Interlocked.Read(ref Pipes));
+    }
+
+    /// <summary>Register flaps for one player (MP: server-validated; SP: the
+    /// client-reported run count, same trust as the SP score).</summary>
+    public void AddUserFlaps(string? name, int count = 1)
+    {
+        if (string.IsNullOrWhiteSpace(name) || count <= 0) return;
+        var stat = _users.GetOrAdd(name.Trim(), _ => new UserCounters());
+        Interlocked.Add(ref stat.Flaps, Math.Min(count, 100_000));   // one run can't exceed this
+        _usersDirty = true;
+    }
+
+    /// <summary>Record one completed MP round for a player: rounds +1, race
+    /// pipes added, race win flagged. Endurance contributes the round only.</summary>
+    public void RecordRound(string? name, int score, bool won)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return;
+        var stat = _users.GetOrAdd(name.Trim(), _ => new UserCounters());
+        Interlocked.Increment(ref stat.Rounds);
+        if (score > 0) Interlocked.Add(ref stat.Pipes, score);
+        if (won) Interlocked.Increment(ref stat.Wins);
+        _usersDirty = true;
+    }
+
+    /// <summary>Snapshot of one player's counters, or null when unknown.</summary>
+    public UserStats? GetUser(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        return _users.TryGetValue(name.Trim(), out var stat) ? stat.Snapshot() : null;
+    }
+
     /// <summary>Stamp a client that just polled /api/stats (the presence
     /// signal of a tab whose SSE died). Key: account name when signed in,
     /// else the remote IP.</summary>
@@ -91,14 +144,24 @@ public sealed class Stats : IDisposable
         long snapshot = Interlocked.Read(ref _flaps);
         lock (_lock)
         {
-            if (snapshot == _savedFlaps) return;
+            if (snapshot == _savedFlaps && !_usersDirty) return;
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
                 var tmp = _path + ".tmp";
-                File.WriteAllText(tmp, JsonSerializer.Serialize(new { flaps = snapshot }));
+                var payload = new
+                {
+                    flaps = snapshot,
+                    users = _users.ToDictionary(kv => kv.Key, kv =>
+                    {
+                        var s = kv.Value.Snapshot();
+                        return new { flaps = s.Flaps, rounds = s.Rounds, wins = s.Wins, pipes = s.Pipes };
+                    }),
+                };
+                File.WriteAllText(tmp, JsonSerializer.Serialize(payload));
                 File.Move(tmp, _path, overwrite: true);
                 _savedFlaps = snapshot;
+                _usersDirty = false;
             }
             catch { /* best effort — never crash the server over the counter */ }
         }
@@ -120,15 +183,34 @@ public sealed class Stats : IDisposable
         {
             if (!File.Exists(_path)) return;
             using var doc = JsonDocument.Parse(File.ReadAllText(_path));
-            if (doc.RootElement.ValueKind == JsonValueKind.Object
-                && doc.RootElement.TryGetProperty("flaps", out var flaps)
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return;
+            if (doc.RootElement.TryGetProperty("flaps", out var flaps)
                 && flaps.TryGetInt64(out long value) && value > 0)
             {
                 Interlocked.Exchange(ref _flaps, value);
                 _savedFlaps = value;
             }
+            if (doc.RootElement.TryGetProperty("users", out var users)
+                && users.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var u in users.EnumerateObject())
+                {
+                    if (ReadCounters(u.Value) is { } counters) _users[u.Name] = counters;
+                }
+            }
         }
         catch { /* corrupt or unreadable file: start fresh rather than crash */ }
+    }
+
+    private static UserCounters? ReadCounters(JsonElement e)
+    {
+        if (e.ValueKind != JsonValueKind.Object) return null;
+        var c = new UserCounters();
+        if (e.TryGetProperty("flaps", out var f) && f.TryGetInt64(out var fl) && fl > 0) c.Flaps = fl;
+        if (e.TryGetProperty("rounds", out var r) && r.TryGetInt32(out var ro) && ro > 0) c.Rounds = ro;
+        if (e.TryGetProperty("wins", out var w) && w.TryGetInt32(out var wi) && wi > 0) c.Wins = wi;
+        if (e.TryGetProperty("pipes", out var p) && p.TryGetInt64(out var pi) && pi > 0) c.Pipes = pi;
+        return c;
     }
 
     public void Dispose()

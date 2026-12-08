@@ -245,6 +245,7 @@ function show(name) {
   $('leaderboard').hidden = name !== 'leaderboard';
   $('skins').hidden = name !== 'skins';
   $('admin').hidden = name !== 'admin';
+  $('profile').hidden = name !== 'profile';
   if (name === 'menu') { $('results').hidden = true; $('sidebar').hidden = true; $('readyup').hidden = true; syncMenuName(); refreshChat(); }
 }
 
@@ -442,7 +443,17 @@ async function loadLeaderboard(category) {
       rank.textContent = index + 1;
       const name = document.createElement('span');
       name.className = 'lb-name';
-      name.textContent = names.join(' · ');
+      // Each name is its own link (crew entries list several) — clicking
+      // opens that player's profile page.
+      names.forEach((n, i) => {
+        if (i) name.append(' · ');
+        const link = document.createElement('a');
+        link.href = '#';
+        link.className = 'name-link';
+        link.textContent = n;
+        link.addEventListener('click', e => { e.preventDefault(); openProfile(n); });
+        name.append(link);
+      });
       const value = document.createElement('strong');
       value.className = 'lb-value';
       value.textContent = category === 'level' ? 'Level ' + entry.level : leaderboardNumber.format(entry.score);
@@ -463,6 +474,81 @@ async function loadLeaderboard(category) {
 }
 for (const button of leaderboardButtons)
   button.addEventListener('click', () => loadLeaderboard(button.dataset.category));
+
+// ---------- player profiles ----------
+// Anywhere a player's name appears — leaderboard, chat, lobby cards, the
+// account widget — it's clickable and opens this page: the account's
+// progression plus the "User Stats" block from GET /api/profile.
+const profileStatRows = [
+  ['🐦', 'Flaps', 'flaps flown, all time'],
+  ['🎮', 'Rounds played', 'multiplayer rounds'],
+  ['👑', 'Race wins', 'topped the board'],
+  ['🔢', 'Pipes cleared', 'multiplayer, all time'],
+  ['🏆', 'Best single player', 'pipes in one run'],
+  ['🏁', 'Best race', 'pipes in one run'],
+];
+
+async function openProfile(name) {
+  name = (name || '').trim();
+  if (!name) return;
+  show('profile');
+  const status = $('profile-status');
+  $('profile-stats').replaceChildren();
+  $('profile-level').hidden = true;
+  $('profile-name').textContent = name;
+  status.hidden = false;
+  status.textContent = 'Loading profile…';
+  try {
+    const res = await fetch('/api/profile?name=' + encodeURIComponent(name));
+    if (res.status === 404) { status.textContent = `No player named “${name}” yet.`; return; }
+    if (!res.ok) throw new Error();
+    renderProfile(await res.json());
+  } catch {
+    status.textContent = 'Could not load that profile.';
+  }
+}
+
+function renderProfile(d) {
+  $('profile-status').hidden = true;
+  $('profile-name').textContent = d.name;
+  // The bird wearing the player's equipped skin — the same sprite the game
+  // draws, on the same backing-store math as the skin cards.
+  const cvs = $('profile-bird');
+  const c = cvs.getContext('2d');
+  c.setTransform(1, 0, 0, 1, 0, 0);
+  c.clearRect(0, 0, cvs.width, cvs.height);
+  c.setTransform(3, 0, 0, 3, 62, 72);
+  c.rotate(-0.12);
+  drawBirdSprite(c, d.skin || 'default');
+
+  if (d.level != null) {
+    $('profile-level').hidden = false;
+    $('profile-badge').textContent = 'LV ' + d.level;
+    const need = d.xpForNextLevel;
+    const pct = need > 0 ? Math.min(100, Math.round((d.xpIntoLevel / need) * 100)) : 100;
+    $('profile-xp-fill').style.width = pct + '%';
+    $('profile-xp-text').textContent = need > 0
+      ? `${d.xpIntoLevel} / ${need} XP`
+      : 'MAX LEVEL';
+  }
+
+  const values = [d.flaps, d.rounds, d.wins, d.pipes, d.bestSolo, d.bestRace];
+  const wrap = $('profile-stats');
+  profileStatRows.forEach(([icon, label, hint], i) => {
+    const row = document.createElement('div');
+    row.className = 'ustat';
+    row.title = hint;
+    const lab = document.createElement('span');
+    lab.className = 'ustat-label';
+    lab.textContent = icon + ' ' + label;
+    const val = document.createElement('strong');
+    val.className = 'ustat-value';
+    val.textContent = leaderboardNumber.format(values[i] || 0);
+    row.append(lab, val);
+    wrap.append(row);
+  });
+}
+$('btn-profile-back').addEventListener('click', () => show('menu'));
 
 // ---------- global chat (main menu, server-stored) ----------
 // History comes from GET /api/chat; new messages POST there too. The menu
@@ -489,7 +575,14 @@ function renderChat(messages) {
     const who = document.createElement('span');
     who.className = 'who';
     // "<Name - Level X>" — the level is stamped server-side; guests have none.
-    who.textContent = m.level != null ? `${m.name} - Level ${m.level}` : m.name;
+    // The name links to that player's profile page.
+    const link = document.createElement('a');
+    link.href = '#';
+    link.className = 'name-link';
+    link.textContent = m.name;
+    link.addEventListener('click', e => { e.preventDefault(); openProfile(m.name); });
+    who.append(link);
+    if (m.level != null) who.append(` - Level ${m.level}`);
     const when = document.createElement('span');
     when.className = 'when';
     const t = new Date(m.whenUtc);
@@ -788,6 +881,8 @@ function renderPlayerList(ul, players) {
       li._bird.className = 'bird';
       li._name = document.createElement('span');
       li._name.className = 'name';
+      li._name.title = 'View profile';
+      li._name.addEventListener('click', () => openProfile(li._pname || ''));
       li._lvl = document.createElement('span');
       li._lvl.className = 'lvl';
       li._score = document.createElement('span');
@@ -806,6 +901,7 @@ function renderPlayerList(ul, players) {
     }
     li.classList.toggle('me', p.playerId === myPlayerId);
     li.classList.toggle('dead', !!p.finished);
+    li._pname = p.name;
     li._name.textContent = p.name;
     li._lvl.textContent = p.level != null ? 'Lv ' + p.level : '';
     li._lvl.hidden = p.level == null;
@@ -835,6 +931,8 @@ function renderReadyupPlayers(players) {
     const name = document.createElement('div');
     name.className = 'ru-name';
     name.textContent = p.name;
+    name.title = 'View ' + p.name + "'s profile";
+    name.addEventListener('click', () => openProfile(p.name));
     const lvl = document.createElement('div');
     lvl.className = 'ru-level';
     lvl.textContent = p.level != null ? 'Level ' + p.level : 'Guest';
@@ -947,20 +1045,26 @@ function renderResults(standings) {
     const name = document.createElement('div');
     name.className = 'ru-name';
     name.textContent = s.name;
+    name.title = 'View ' + s.name + "'s profile";
+    name.addEventListener('click', () => openProfile(s.name));
     const lvl = document.createElement('div');
     lvl.className = 'ru-level';
     lvl.textContent = s.level != null ? 'Level ' + s.level : 'Guest';
     const score = document.createElement('div');
     score.className = 'ru-score';
     score.textContent = s.score + (s.score === 1 ? ' pipe' : ' pipes');
+    // This run's flaps (server-counted): the death screen's flap report.
+    const flaps = document.createElement('div');
+    flaps.className = 'ru-flaps';
+    flaps.textContent = '🐦 ' + (s.flaps || 0) + (s.flaps === 1 ? ' flap' : ' flaps');
     // Ready stamp under the name — the same chip the ready-up screen shows.
     // The standings message carries no ready state, so it is filled in from
     // the latest lobby snapshot by stampResultsReady().
     const st = document.createElement('div');
     st.className = 'ru-status';
     li._playerId = s.playerId;
-    if (round?.endurance) li.append(cvs, name, lvl, st);
-    else li.append(cvs, rank, name, lvl, score, st);
+    if (round?.endurance) li.append(cvs, name, lvl, flaps, st);
+    else li.append(cvs, rank, name, lvl, score, flaps, st);
     ol.append(li);
   });
   updateReadyButtons();
@@ -1042,7 +1146,8 @@ function submitSpScore() {
   fetch('/api/score', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, score: sim.score }),
+    // flaps: this run's flap count (the sim's) — feeds the profile page.
+    body: JSON.stringify({ name, score: sim.score, flaps: sim.flaps }),
   })
     .then(r => (r.ok ? r.json() : null))
     .then(d => {
@@ -1466,6 +1571,8 @@ function saveMenuName() {
 $('menu-name').addEventListener('change', saveMenuName);
 $('menu-name').addEventListener('keydown', e => { if (e.key === 'Enter') { saveMenuName(); e.target.blur(); } });
 syncMenuName();
+// The account widget's name opens your own profile page.
+$('account-name').addEventListener('click', () => openProfile(accountName));
 
 // ---------- version badge (bottom-left of the landing page) ----------
 // Numeric versions get the "v" prefix (v2.0.2); named releases like
