@@ -1,4 +1,4 @@
-import { makeMesh, projectMesh, paintMesh } from './mesh.js';
+import { bakeMeshSprite, makeMesh } from './mesh.js';
 
 // Models share the simulation origin. These proportions never feed into
 // collision detection. Four values give the body, wing, head and bill colors.
@@ -55,12 +55,12 @@ function buildBird(id, admin) {
     if (admin) crown(m, ...(crownSeats[id] ?? [7, -14]));
     if (id === 'goose') {
       feather(m, -11, 2, 0, 9, 4, wing);
-      m.oval(-4, 4, 0, 14, 8.5, 8, body, -0.08, 6, 12);
+      m.oval(-4, 4, 0, 14, 8.5, 8, body, -0.08, 10, 24);
       m.oval(-7, 3, 6, 10, 4, 3, wing, 0.16);
       feather(m, -5, 4, 8, 11, 2.6, '#a6a59e');
       m.oval(6, -5, 0, 4, 10, 3.5, body, 0.22);
       m.oval(8, -12, 0, 3.3, 7.5, 3.3, head, -0.12);
-      m.oval(10, -17, 0, 5.5, 4.7, 4.3, head, 0, 5, 10);
+      m.oval(10, -17, 0, 5.5, 4.7, 4.3, head, 0, 9, 20);
       bill(m, 14, -15, 7.5, 2.6, beak, 1);
       eye(m, 11, -18, 3.6, true);
       for (const z of [-2, 3]) {
@@ -108,7 +108,7 @@ function buildBird(id, admin) {
     const raptor = ['falcon', 'hawk', 'eagle'].includes(id);
     const tail = classic ? 8 : id === 'raven' ? 16 : 12;
     feather(m, -8, 2, 1, tail, raptor ? 5 : 4, wing);
-    m.oval(-2, 2, 0, seabird ? 15 : 13, classic ? 13 : 10, 9, body, -0.12, 7, 14);
+    m.oval(-2, 2, 0, seabird ? 15 : 13, classic ? 13 : 10, 9, body, -0.12, 10, 24);
     if (id === 'robin') m.oval(5, 5, 2, 8, 8, 7, '#ed8750', -0.28);
     if (id === 'falcon' || id === 'hawk') {
       m.oval(4, 7, 4, 8, 6, 6, '#edd8b4');
@@ -118,7 +118,7 @@ function buildBird(id, admin) {
       feather(m, 2, 1, 5, 22, 5, wing);
       m.oval(-5, 0, 8, 12, 4, 3, '#f9efe1', 0.15);
     } else {
-      m.oval(-6, 4, 8, raptor ? 11 : 9, raptor ? 4 : 5, 3.5, wing, 0.24, 5, 10);
+      m.oval(-6, 4, 8, raptor ? 11 : 9, raptor ? 4 : 5, 3.5, wing, 0.24);
       feather(m, -5, 4, 9, raptor ? 12 : 8, 3, wing);
     }
     if (id === 'pigeon') {
@@ -127,7 +127,7 @@ function buildBird(id, admin) {
       m.oval(5, -1, 4, 6, 7, 6, '#66969c', -0.2);
     }
     const hx = classic ? 6 : 7, hy = classic ? -5 : -8;
-    m.oval(hx, hy, 0, classic ? 9 : 7.5, classic ? 9 : 7, classic ? 8 : 6.5, head, 0, 6, 12);
+    m.oval(hx, hy, 0, classic ? 9 : 7.5, classic ? 9 : 7, classic ? 8 : 6.5, head, 0, 9, 20);
     if (id === 'cardinal') {
       m.wedge([1, -11, -3], [8, -12, 4], [10, -9, 0], [0, -23, 0], '#ed3244');
       m.oval(11, -5, 3, 5, 4.4, 4, '#3c2434');
@@ -148,7 +148,11 @@ export function birdModel(skin, admin = false) {
 
 export function drawBirdSprite(ctx, skin, admin = false) {
   const mesh = birdModel(skin, admin);
-  if (!portrait.has(mesh)) portrait.set(mesh, projectMesh(mesh, -0.06));
+  if (!portrait.has(mesh)) portrait.set(mesh, bakeMeshSprite(ctx.canvas.ownerDocument, mesh));
+  const { sprite, left, top, width, height } = portrait.get(mesh);
   const scale = admin && (crownSeats[skin]?.[1] ?? 0) <= -17 ? 0.6 : 0.84;
-  paintMesh(ctx, portrait.get(mesh), 0, 0, 0, scale, scale, scale);
+  ctx.save();
+  ctx.rotate(-0.06);
+  ctx.drawImage(sprite, left * scale, top * scale, width * scale, height * scale);
+  ctx.restore();
 }

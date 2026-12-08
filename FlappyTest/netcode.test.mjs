@@ -12,6 +12,7 @@ import { PHASE, Sim, COUNTDOWN, TICK, BIRD_X, BIRD_R, PIPE_W, W, H, GROUND, MAX_
 import { MULTIPLAYER_VERSION, ServerClock, RoundPrediction, ghostPosition, updateGhosts } from '../FlappyServer/wwwroot/js/netcode.js';
 import { drawOverlay, ScoreFeedback } from '../FlappyServer/wwwroot/js/render.js';
 import { birdModel } from '../FlappyServer/wwwroot/js/birds.js';
+import { DEPTH_Y, bakeMeshSprite, makeMesh } from '../FlappyServer/wwwroot/js/mesh.js';
 
 const start = { roundId: 10, seed: 1234, startAtMs: 5000, startYOffset: 0, spectating: false };
 const at = frame => frame * 1000 / TICK + 0.01;
@@ -247,6 +248,53 @@ test('each equipped species has a distinct finite 3D mesh', () => {
   }
   assert.equal(shapes.size, ids.length);
   assert.equal(birdModel('unknown-species'), birdModel('default'));
+});
+
+test('rounded meshes share lighting at their seams and retain hard edges at pipe caps', () => {
+  const oval = makeMesh(m => m.oval(0, 0, 0, 8, 4, 2, '#ffbb55', 0.3));
+  const colors = new Map();
+  for (let i = 0; i < oval.length; i += 6) {
+    const point = oval.slice(i, i + 3).join(',');
+    const color = oval.slice(i + 3, i + 6).join(',');
+    if (colors.has(point)) assert.equal(color, colors.get(point));
+    colors.set(point, color);
+  }
+  assert.ok(new Set(colors.values()).size > 8);
+  assert.ok(Array.from({ length: oval.length / 18 }, (_, face) => {
+    const i = face * 18;
+    return oval[i + 3] !== oval[i + 9] && oval[i + 9] !== oval[i + 15];
+  }).some(Boolean));
+
+  const pipe = makeMesh(m => m.cylinder(30, 18, '#47ac83'));
+  assert.deepEqual(pipe.slice(0, 3), pipe.slice(42, 45), 'the top cap and side share the same rim');
+  assert.notDeepEqual(pipe.slice(3, 6), pipe.slice(45, 48), 'the cap and wall have different surface normals');
+});
+
+test('fallback sprites blend vertex colors and hide farther surfaces', () => {
+  let image;
+  const canvas = { getContext: () => ({
+    createImageData: (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
+    putImageData: pixels => { image = pixels; },
+  }) };
+  const vertices = new Float32Array([
+    0, -5 * DEPTH_Y, 5, 1, 0, 0,
+    12, -5 * DEPTH_Y, 5, 0, 1, 0,
+    0, 12 - 5 * DEPTH_Y, 5, 1, 0, 0,
+    0, 0, 0, 0, 0, 1,
+    12, 0, 0, 0, 0, 1,
+    0, 12, 0, 0, 0, 1,
+  ]);
+  const bounds = bakeMeshSprite({ createElement: () => canvas }, vertices);
+  function sample(x, y) {
+    const column = Math.floor((x - bounds.left) * image.width / bounds.width);
+    const row = Math.floor((y - bounds.top) * image.height / bounds.height);
+    const index = (row * image.width + column) * 4;
+    return image.data.slice(index, index + 4);
+  }
+  const [r1, g1, b1, alpha1] = sample(2, 2);
+  const [r2, g2, b2, alpha2] = sample(8, 2);
+  assert.ok(r1 > r2 && g1 < g2);
+  assert.deepEqual([b1, b2, alpha1, alpha2], [0, 0, 255, 255]);
 });
 
 test('single-player pipe history survives widening the view', () => {

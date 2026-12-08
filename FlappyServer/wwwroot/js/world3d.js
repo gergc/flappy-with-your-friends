@@ -1,11 +1,13 @@
 import { BIRD_X, BIRD_R, GROUND, H, PHASE, PIPE_W, W, clampBirdAngle } from './sim.js';
 import { birdModel } from './birds.js';
-import { DEPTH_Y, makeMesh, paintMesh, projectMesh } from './mesh.js';
+import { DEPTH_Y, bakeMeshSprite, makeMesh } from './mesh.js';
 
 const FLOOR = H - GROUND;
+const RIM_HEIGHT = 19;
+const TUBE_INSET = 12;
 const TITLE_SKINS = ['cardinal', 'pigeon', 'albatross', 'default', 'quetzalcoatlus', 'robin'];
-const PORTRAIT_RADIUS = 40;
 const SUN_DEPTH = -350;
+const SPRITE_VARIANTS = 12;
 const sky = new Float32Array([
   0, 0, 0, 0.40, 0.68, 0.79, 1, 0, 0, 0.40, 0.68, 0.79, 1, 1, 0, 0.95, 0.91, 0.76,
   0, 0, 0, 0.40, 0.68, 0.79, 1, 1, 0, 0.95, 0.91, 0.76, 0, 1, 0, 0.95, 0.91, 0.76,
@@ -30,13 +32,13 @@ const cloud = makeMesh(m => {
   m.oval(27, 4, 0, 40, 13, 15, '#eff9f2');
   m.oval(0, -7, 1, 35, 22, 18, '#f7fcf2', -0.12);
 });
-const hill = makeMesh(m => m.oval(0, 0, 0, 1, 1, 0.76, '#579b8a', 0, 5, 12));
-const distantHill = makeMesh(m => m.oval(0, 0, 0, 1, 1, 0.8, '#87baac', 0, 5, 12));
+const hill = makeMesh(m => m.oval(0, 0, 0, 1, 1, 0.76, '#579b8a', 0, 12, 28));
+const distantHill = makeMesh(m => m.oval(0, 0, 0, 1, 1, 0.8, '#87baac', 0, 10, 24));
 const pine = makeMesh(m => {
   for (let i = 0; i < 3; i++) {
     const y = i * 12;
-    m.wedge([-12 - 4 * i, y + 8, -7], [12 + 4 * i, y + 8, -7],
-      [0, y + 9, 12 + 2 * i], [0, y - 24, 0], i === 0 ? '#608f71' : '#4b866c');
+    m.cylinder(12 + i * 4, 9 + i * 2, i === 0 ? '#608f71' : '#4b866c', 16,
+      { y: y - 24, height: 33, top: 0.07 });
   }
   m.box(-2, 30, -2, 4, 12, 5, '#8c775e');
 });
@@ -46,9 +48,9 @@ const terrain = makeMesh(m => {
   m.box(0, 23, -12, 1, 83, 30, '#ddbb86');
 });
 const stone = makeMesh(m => m.oval(0, 0, 0, 7, 2.5, 1.5, '#b39376', 0.16, 3, 6));
-const tube = makeMesh(m => m.cylinder(30, 18, '#47ac83', 20));
-const rim = makeMesh(m => m.cylinder(33, 21, '#7bc792', 20));
-const band = makeMesh(m => m.cylinder(31, 19, '#2b806b', 20));
+const tube = makeMesh(m => m.cylinder(30, 18, '#47ac83'));
+const rim = makeMesh(m => m.cylinder(33, 21, '#7bc792'));
+const band = makeMesh(m => m.cylinder(31, 19, '#2b806b'));
 
 function shader(gl, type, source) {
   const id = gl.createShader(type);
@@ -102,7 +104,6 @@ export class WorldRenderer {
     this.revision = 0;
     this.objects = [];
     this.gl = canvas.getContext('webgl', { alpha: transparent, depth: true, antialias: true });
-    this.projected = new Map();
     this.sprites = new Map();
     if (!this.gl) {
       this.fallback = canvas.getContext('2d');
@@ -195,11 +196,12 @@ export class WorldRenderer {
     for (const pipe of sim.pipes) {
       const x = pipe.X + shift + PIPE_W / 2, top = pipe.GapY, bottom = top + pipe.Gap;
       if (x + 34 < 0 || x - 34 > width) continue;
-      this.add(tube, x, -25, 0, 1, top + 25);
-      this.add(rim, x, top - 19, 0, 1, 19);
+      // End each tube inside its rim so the two end caps never overlap.
+      this.add(tube, x, -25, 0, 1, top + 25 - TUBE_INSET);
+      this.add(rim, x, top - RIM_HEIGHT, 0, 1, RIM_HEIGHT);
       this.add(band, x, top - 22, 0, 1, 4);
-      this.add(tube, x, bottom, 0, 1, FLOOR - bottom + 21);
-      this.add(rim, x, bottom, 0, 1, 19);
+      this.add(tube, x, bottom + TUBE_INSET, 0, 1, FLOOR - bottom + 21 - TUBE_INSET);
+      this.add(rim, x, bottom, 0, 1, RIM_HEIGHT);
       this.add(band, x, bottom + 18, 0, 1, 4);
     }
 
@@ -252,24 +254,30 @@ export class WorldRenderer {
   }
 
   paintSprite(ctx, item) {
-    // Project each model once so the fallback can animate it without
-    // drawing its triangles individually on every frame.
-    const radius = item.mesh === sunRays ? 58 : PORTRAIT_RADIUS;
-    let sprite = this.sprites.get(item.mesh);
-    if (!sprite) {
-      sprite = this.canvas.ownerDocument.createElement('canvas');
-      sprite.width = sprite.height = radius * 4;
-      const portrait = sprite.getContext('2d');
-      portrait.setTransform(2, 0, 0, 2, sprite.width / 2, sprite.height / 2);
-      paintMesh(portrait, projectMesh(item.mesh), 0, 0);
-      this.sprites.set(item.mesh, sprite);
+    // Rays and banking birds can reuse an unscaled projection while they animate.
+    // Pipes and scenery keep their separately scaled horizontal and depth axes.
+    const animate = item.mesh === sunRays || item.angle !== 0;
+    const sx = animate ? 1 : item.sx, sy = animate ? 1 : item.sy, sz = animate ? 1 : item.sz;
+    const key = `${sx}/${sy}/${sz}`;
+    let variants = this.sprites.get(item.mesh);
+    if (!variants) {
+      variants = new Map();
+      this.sprites.set(item.mesh, variants);
     }
+    if (!variants.has(key)) {
+      const limit = item.mesh === terrain ? 2 : SPRITE_VARIANTS;
+      if (variants.size >= limit) variants.delete(variants.keys().next().value);
+      variants.set(key, bakeMeshSprite(this.canvas.ownerDocument, item.mesh, sx, sy, sz));
+    }
+    const { sprite, left, top, width, height } = variants.get(key);
     ctx.save();
     ctx.globalAlpha = item.alpha;
     ctx.translate(item.x, item.y + item.z * DEPTH_Y);
-    ctx.rotate(item.angle);
-    ctx.scale(item.sx, item.sy);
-    ctx.drawImage(sprite, -radius, -radius, radius * 2, radius * 2);
+    if (animate) {
+      ctx.rotate(item.angle);
+      ctx.scale(item.sx, item.sy);
+    }
+    ctx.drawImage(sprite, left, top, width, height);
     ctx.restore();
   }
 
@@ -287,16 +295,6 @@ export class WorldRenderer {
     gradient.addColorStop(1, '#f2e8c2');
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, width, H);
-    for (const item of this.objects.slice(1).sort((a, b) => a.z - b.z)) {
-      if (item.mesh === sun || item.mesh === sunRays) {
-        this.paintSprite(ctx, item);
-        continue;
-      }
-      if (!this.projected.has(item.mesh)) this.projected.set(item.mesh, projectMesh(item.mesh));
-      const faces = item.angle ? projectMesh(item.mesh, item.angle) : this.projected.get(item.mesh);
-      ctx.globalAlpha = item.alpha;
-      paintMesh(ctx, faces, item.x, item.y, item.z, item.sx, item.sy, item.sz);
-    }
-    ctx.globalAlpha = 1;
+    for (const item of this.objects.slice(1).sort((a, b) => a.z - b.z)) this.paintSprite(ctx, item);
   }
 }
