@@ -268,7 +268,9 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         using var client = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
         var up = await client.PostAsync("/api/auth/signup",
             new StringContent($$"""{"name":"{{name}}","password":"pw12345"}""", Encoding.UTF8, "application/json"));
-        if (!up.IsSuccessStatusCode) throw new InvalidOperationException($"signup failed: {name}");
+        if (!up.IsSuccessStatusCode)
+            throw new InvalidOperationException(
+                $"signup failed: {name} ({(int)up.StatusCode}): {await up.Content.ReadAsStringAsync()}");
         return cookies.GetCookies(new Uri(url)).Single(c => c.Name == Accounts.CookieName).ToString();
     }
     var annCookie = await SignUpCookie("Ann");
@@ -804,6 +806,29 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         new StringContent("""{"name":"Ghost"}""", Encoding.UTF8, "application/json"))).IsSuccessStatusCode,
         "promoting a nonexistent account fails");
 
+    // Chat moderation is admins-only over HTTP: guests get 401, signed-in
+    // non-admins 403, and an admin's clear wipes the transcript for everyone.
+    // (Norm was promoted above, so the non-admin check needs a fresh account.)
+    using (var guestChat = new HttpClient { BaseAddress = new Uri(url) })
+        Check((await guestChat.PostAsync("/api/chat/clear", null)).StatusCode == HttpStatusCode.Unauthorized,
+            "clearing the chat rejects guests");
+    using (var randoHttp = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(url) })
+    {
+        await randoHttp.PostAsync("/api/auth/signup",
+            new StringContent("""{"name":"Rando","password":"hunter2"}""", Encoding.UTF8, "application/json"));
+        Check((await randoHttp.PostAsync("/api/chat/clear", null)).StatusCode == HttpStatusCode.Forbidden,
+            "clearing the chat rejects signed-in non-admins");
+    }
+    Check((await http.PostAsync("/api/chat",
+        new StringContent("""{"text":"moderate me"}""", Encoding.UTF8, "application/json"))).IsSuccessStatusCode,
+        "an admin can post to chat for the clear test");
+    Check((await http.GetStringAsync("/api/chat")).Contains("moderate me"),
+        "the posted message lands in the transcript");
+    Check((await http.PostAsync("/api/chat/clear", null)).IsSuccessStatusCode,
+        "an admin can clear the chat history");
+    Check(!(await http.GetStringAsync("/api/chat")).Contains("moderate me"),
+        "clearing the chat wipes the transcript");
+
     // ---- over WebSockets ----
     // Matt (signed in via the handshake cookie) joins alone: an "empty" lobby.
     var admin = new WsClient();
@@ -994,6 +1019,14 @@ await MultiplayerTimingTests.CheckEndurance(Check);
 
     var reloaded = new Chat(path);
     Check(reloaded.History().Count == Chat.MaxHistory, "chat persists across restarts");
+
+    // Admin moderation: clearing empties the transcript — and the empty state
+    // persists, so a restart can't resurrect the wiped history.
+    chat.Post("Ann", "one more");
+    chat.Clear();
+    Check(chat.History().Count == 0, "clearing the chat empties the transcript");
+    var clearedReload = new Chat(path);
+    Check(clearedReload.History().Count == 0, "a cleared chat stays empty across restarts");
     File.Delete(path);
 
     // The level is part of the stored log: a "restarted" server (fresh Chat

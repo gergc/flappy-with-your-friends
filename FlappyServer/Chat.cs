@@ -12,7 +12,7 @@ namespace FlappyServer;
 /// </summary>
 public class Chat
 {
-    public const int MaxHistory = 200;
+    public const int MaxHistory = 100;
     public const int MaxTextLength = 200;
     public const int MaxNameLength = 16;
 
@@ -76,6 +76,18 @@ public class Chat
     {
         lock (_lock)
             return _messages.Skip(Math.Max(0, _messages.Count - n)).ToList();
+    }
+
+    /// <summary>Drop the entire transcript (admin-only moderation). The
+    /// version still bumps so every live stream repaints to the empty log.</summary>
+    public void Clear()
+    {
+        lock (_lock)
+        {
+            _messages.Clear();
+            Version++;
+            Save();
+        }
     }
 
     /// <summary>Strip control characters so messages can't smuggle terminal escapes or newlines.</summary>
