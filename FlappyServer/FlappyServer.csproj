@@ -5,13 +5,13 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>FlappyServer</AssemblyName>
     <RootNamespace>FlappyServer</RootNamespace>
-    <Version>2.0.6</Version>
-    <FileVersion>2.0.6</FileVersion>
-    <AssemblyVersion>2.0.6</AssemblyVersion>
+    <Version>2.0.0</Version>
+    <FileVersion>2.0.0</FileVersion>
+    <AssemblyVersion>2.0.0</AssemblyVersion>
     <!-- The name players see (main-menu badge, release titles): the 2.0 RC
-         line continues here, so the badge reads "2.0 RC6" while the numeric
+         line is now shipped, so the badge reads "2.0" while the numeric
          assembly version stays a clean semver for tooling. -->
-    <InformationalVersion>2.0 RC6</InformationalVersion>
+    <InformationalVersion>2.0</InformationalVersion>
     <Product>Flappy With Your Friends Server</Product>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
