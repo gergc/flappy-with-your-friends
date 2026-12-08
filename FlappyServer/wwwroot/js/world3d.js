@@ -10,6 +10,8 @@ const TITLE_WING_SPEED = 0.55;
 const TITLE_LIFT_SECONDS = 0.42;
 const SUN_DEPTH = -350;
 const SPRITE_VARIANTS = 12;
+const PINE_BASE = 42;
+const ROOT_INSET = 2;
 const sky = new Float32Array([
   0, 0, 0, 0.40, 0.68, 0.79, 1, 0, 0, 0.40, 0.68, 0.79, 1, 1, 0, 0.95, 0.91, 0.76,
   0, 0, 0, 0.40, 0.68, 0.79, 1, 1, 0, 0.95, 0.91, 0.76, 0, 1, 0, 0.95, 0.91, 0.76,
@@ -34,15 +36,26 @@ const cloud = makeMesh(m => {
   m.oval(27, 4, 0, 40, 13, 15, '#eff9f2');
   m.oval(0, -7, 1, 35, 22, 18, '#f7fcf2', -0.12);
 });
-const hill = makeMesh(m => m.oval(0, 0, 0, 1, 1, 0.76, '#579b8a', 0, 12, 28));
-const distantHill = makeMesh(m => m.oval(0, 0, 0, 1, 1, 0.8, '#87baac', 0, 10, 24));
+const NEAR_HILL_DEPTH = 0.76;
+const FAR_HILL_DEPTH = 0.8;
+const hill = makeMesh(m => m.oval(0, 0, 0, 1, 1, NEAR_HILL_DEPTH, '#579b8a', 0, 12, 28));
+const distantHill = makeMesh(m => m.oval(0, 0, 0, 1, 1, FAR_HILL_DEPTH, '#87baac', 0, 10, 24));
+const RIDGES = [
+  { mesh: distantHill, offset: 167, y: 551, z: -410, sx: 174, sy: 102, sz: 46, depth: FAR_HILL_DEPTH, treeSize: 0.26 },
+  { mesh: hill, offset: 48, y: 566, z: -220, sx: 186, sy: 100, sz: 55, depth: NEAR_HILL_DEPTH, treeSize: 0.47 },
+];
+const RIDGE_TREES = [
+  { x: -0.54, z: 0.55, size: 0.88 },
+  { x: -0.12, z: 0.43, size: 1 },
+  { x: 0.44, z: 0.61, size: 0.76 },
+];
 const pine = makeMesh(m => {
   for (let i = 0; i < 3; i++) {
     const y = i * 12;
     m.cylinder(12 + i * 4, 9 + i * 2, i === 0 ? '#608f71' : '#4b866c', 16,
       { y: y - 24, height: 33, top: 0.07 });
   }
-  m.box(-2, 30, -2, 4, 12, 5, '#8c775e');
+  m.box(-2, 30, -2, 4, PINE_BASE - 30, 5, '#8c775e');
 });
 const terrain = makeMesh(m => {
   m.box(0, 0, -12, 1, 16, 30, '#78af63');
@@ -165,6 +178,22 @@ export class WorldRenderer {
     this.add(sun, x, y, SUN_DEPTH);
   }
 
+  plantPine(x, surfaceY, z, size, width) {
+    if (x + 20 * size < 0 || x - 20 * size > width) return;
+    this.add(pine, x, surfaceY + ROOT_INSET - PINE_BASE * size, z, size, size, size);
+  }
+
+  addRidge(x, ridge, mirror, width) {
+    const { mesh, y, z, sx, sy, sz, depth, treeSize } = ridge;
+    this.add(mesh, x, y, z, sx, sy, sz);
+    for (const tree of RIDGE_TREES) {
+      // The front slope is an ellipsoid. Sample its surface where the tree
+      // stands and tuck the trunk just into it.
+      const surfaceY = y - sy * Math.sqrt(1 - tree.x ** 2 - tree.z ** 2);
+      this.plantPine(x + tree.x * mirror * sx, surfaceY, z + tree.z * sz * depth, treeSize * tree.size, width);
+    }
+  }
+
   landscape(width, cameraX, time, sunTime = null) {
     this.objects.length = 0;
     // The sky plane has a depth of its own. Offset its ground-space y so
@@ -172,14 +201,16 @@ export class WorldRenderer {
     this.add(sky, 0, 1250 * DEPTH_Y, -1250, width, H);
     if (sunTime != null) this.addSun(width, sunTime);
     const tile = 285;
-    for (let x = -270 - wrap(cameraX * 0.14, tile); x < width + 240; x += tile) {
-      this.add(distantHill, x + 167, 551, -410, 174, 102, 46);
-      this.add(hill, x + 48, 566, -220, 186, 100, 55);
+    const hillScroll = cameraX * 0.14;
+    let tileIndex = Math.floor(hillScroll / tile);
+    for (let x = -270 - wrap(hillScroll, tile); x < width + 240; x += tile, tileIndex++) {
+      const mirror = tileIndex % 2 === 0 ? 1 : -1;
+      for (const ridge of RIDGES) this.addRidge(x + ridge.offset, ridge, mirror, width);
     }
     for (let x = -130 - wrap(cameraX * 0.29, 152); x < width + 45; x += 152) {
-      this.add(pine, x, 488, -78, 0.77, 0.90, 0.85);
-      this.add(pine, x + 36, 505, -54, 0.7, 0.7, 0.8);
-      this.add(pine, x + 101, 481, -98, 0.92, 1.18, 1);
+      this.plantPine(x, FLOOR, -9, 0.76, width);
+      this.plantPine(x + 39, FLOOR, -5, 0.64, width);
+      this.plantPine(x + 104, FLOOR, -11, 0.93, width);
     }
     this.add(terrain, -1, FLOOR, 0, width + 2);
     for (let x = -wrap(cameraX, 54); x < width + 12; x += 54) {

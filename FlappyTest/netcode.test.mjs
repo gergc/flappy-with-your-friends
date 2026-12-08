@@ -341,6 +341,34 @@ test('the title birds lift during slower flaps, glide down, and repeat sooner', 
   assert.equal(pose(1.2, false).mesh, resting);
 });
 
+test('landscape pines are rooted at the ground and hill slopes, with smaller trees at a distance', () => {
+  const world = new WorldRenderer({ getContext: () => null });
+  world.landscape(1000, 125, 3);
+  const pine = world.objects.find(item => item.z === -9).mesh;
+  const trunkBase = Math.max(...pine.filter((_, i) => i % 6 === 1));
+  const sizes = { far: [], near: [], ground: [] };
+  let ridge, radiusZ;
+  for (const item of world.objects) {
+    if (item.z === -410 || item.z === -220) {
+      ridge = item;
+      radiusZ = item.sz * Math.max(...item.mesh.filter((_, i) => i % 6 === 2));
+    }
+    if (item.mesh !== pine) continue;
+    const rootY = item.y + trunkBase * item.sy;
+    let surfaceY = H - GROUND, layer = 'ground';
+    if (item.z < -100) {
+      const dx = (item.x - ridge.x) / ridge.sx, dz = (item.z - ridge.z) / radiusZ;
+      surfaceY = ridge.y - ridge.sy * Math.sqrt(1 - dx ** 2 - dz ** 2);
+      layer = ridge.z === -410 ? 'far' : 'near';
+    }
+    assert.ok(rootY >= surfaceY && rootY < surfaceY + 3, `${layer} roots meet their surface`);
+    sizes[layer].push(item.sy);
+  }
+  assert.ok(Object.values(sizes).every(layer => layer.length > 0));
+  assert.ok(Math.max(...sizes.far) < Math.min(...sizes.near));
+  assert.ok(Math.max(...sizes.near) < Math.min(...sizes.ground));
+});
+
 test('rounded meshes share lighting at their seams and retain hard edges at pipe caps', () => {
   const oval = makeMesh(m => m.oval(0, 0, 0, 8, 4, 2, '#ffbb55', 0.3));
   const colors = new Map();
