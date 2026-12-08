@@ -8,6 +8,7 @@ import { AudioEngine, MUSIC_MAX_LEVEL, TITLE_BPM } from './audio.js';
 
 const $ = id => document.getElementById(id);
 const audio = new AudioEngine();
+const soloResults = $('solo-results');
 
 // ---------- state ----------
 let screen = 'menu';          // menu | game
@@ -722,6 +723,7 @@ function startSP(difficulty = 'easy') {
   $('sidebar').hidden = true;
   $('results').hidden = true;
   $('readyup').hidden = true;
+  soloResults.hidden = true;
   refreshModeLabel();
   show('game');
   fit();
@@ -754,6 +756,7 @@ function startMP() {
   $('sidebar').hidden = false;
   $('results').hidden = true;
   $('readyup').hidden = true;          // appears once the first lobby lands
+  soloResults.hidden = true;
   refreshModeLabel();
   show('game');
   fit();
@@ -1142,11 +1145,6 @@ function renderResults(standings) {
     else li.append(cvs, rank, name, lvl, wins, score, flaps, st);
     ol.append(li);
   });
-  updateReadyButtons();
-  // Spectators get the Ready toggle's slot filled by a same-shaped
-  // "Join next game" button instead.
-  $('btn-ready').hidden = mySpectating;
-  $('btn-join-next-rs').hidden = !mySpectating;
   $('results').hidden = false;
   stampResultsReady();
 }
@@ -1159,6 +1157,8 @@ function renderResults(standings) {
 function stampResultsReady() {
   if ($('results').hidden) return;
   updateReadyButtons();
+  $('btn-ready').hidden = mySpectating;
+  $('btn-join-next-rs').hidden = !mySpectating;
   const eligible = eligiblePlayers();
   const ready = eligible.filter(p => p.ready).length;
   $('btn-force-start-rs').hidden = !myAdmin;
@@ -1176,11 +1176,6 @@ function stampResultsReady() {
   }
 }
 
-// The results screen used to swallow every tap, so touch players could never
-// ready up for the next round and the screen hung forever. Tapping it (or
-// pressing SPACE) toggles ready — and ready is also a real toggle button now
-// (the big green stamp is gone), which mirrors the current state. Both the
-// results screen and the ready-up screen carry such a button.
 function updateReadyButtons() {
   $('btn-ready').textContent = myReady ? 'Cancel rematch' : 'Run it back';
   $('btn-readyup').textContent = myReady ? '✔ Ready' : 'Not Ready';
@@ -1305,6 +1300,8 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Escape' && !typing && screen === 'game') leaveToMenu();
 });
 cv.addEventListener('pointerdown', e => { e.preventDefault(); flapInput(); });
+$('btn-solo-retry').addEventListener('click', flapInput);
+$('btn-solo-menu').addEventListener('click', leaveToMenu);
 // Ready-up is a deliberate act: the Ready button (or SPACE) is the ONLY way
 // to toggle ready. Taps on the overlays deliberately do nothing — tap-anywhere
 // used to let a stray click flip a ready player back to NOT READY and stall
@@ -1328,13 +1325,7 @@ function joinNextGame() {
   mySpectating = false;
   myReady = true;   // we just readied: keep the local stamp in sync
   refreshReadyup();
-  // If the results overlay is up it keeps showing until the next round starts;
-  // swap its spectator buttons back to the player ones so it doesn't sit
-  // there stale (the round will start as soon as everyone is ready).
-  if (!$('results').hidden) {
-    $('btn-ready').hidden = false;
-    stampResultsReady();
-  }
+  stampResultsReady();
 }
 $('btn-join-next').addEventListener('click', joinNextGame);
 $('btn-join-next-ru').addEventListener('click', joinNextGame);
@@ -1403,6 +1394,9 @@ function loop(now) {
   // SP: report the run's score once, for the all-time leaderboard
   if (!mp && sim.state === PHASE.Dead && !spScoreSent) {
     spScoreSent = true;
+    $('solo-final-score').textContent = sim.score;
+    $('solo-final-flaps').textContent = sim.flaps;
+    soloResults.hidden = false;
     submitSpScore();
   }
 
@@ -1452,10 +1446,7 @@ function loop(now) {
     else $('readyup').hidden = !wantReadyup;
     if (!wantReadyup && !lastLobbyPlayers.length) overlay = 'Connecting to lobby…';
   }
-  else if (mp && watching) {
-    // Deliberately static: this draws through the semi-transparent results
-    // overlay, and swapping it with the ready state read as "the background
-    // text keeps changing". Readiness shows as the green READY stamp + roster.
+  else if (mp && watching && $('results').hidden) {
     const who = leader ? `Spectating ${leader.name}… ` : '';
     overlay = mySpectating
       ? who + 'hit “Join next game” to fly the next round'
@@ -1463,10 +1454,7 @@ function loop(now) {
   }
   else if (round?.endurance && sim.state === PHASE.Dead) overlay = 'Team run ended';
 
-  // The ready-up and results overlays each carry their own "Main Menu"
-  // button, so the top-left Menu corner button is redundant while either is
-  // up — hide it there (Settings stays); it returns for live play.
-  $('btn-menu').hidden = !$('readyup').hidden || !$('results').hidden;
+  $('btn-menu').hidden = !soloResults.hidden || !$('readyup').hidden || !$('results').hidden;
   // The spectator's live-round control: the centered float. It stands in for
   // the ready-up / results overlays' own copies, so it hides whenever either
   // overlay is up (that copy is the visible one). Players never see it.
@@ -1630,8 +1618,6 @@ function applyVolumes() {
   $('vol-sfx-val').textContent = vols.sfx;
 }
 $('btn-settings').addEventListener('click', () => { applyVolumes(); $('settings').hidden = false; });
-// Settings lives beside Main Menu on the ready-up / results overlays now
-// (the in-game corner gear is gone). Both copies open the same overlay.
 $('btn-settings-ru').addEventListener('click', () => { applyVolumes(); $('settings').hidden = false; });
 $('btn-settings-rs').addEventListener('click', () => { applyVolumes(); $('settings').hidden = false; });
 $('btn-settings-back').addEventListener('click', () => { $('settings').hidden = true; });

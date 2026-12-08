@@ -99,57 +99,59 @@
 
       <!-- round results: lives inside the field so it centers on the play area,
            not the whole window (the sidebar sits outside field-wrap) -->
-      <div id="results" class="screen" hidden>
-        <h1 class="title small">ROUND OVER</h1>
-        <p id="team-result" hidden></p>
-        <ol id="standings"></ol>
-        <!-- ready is a real toggle button now (the big green stamp is gone),
-             with a way home underneath; the button (or SPACE) is the only way to ready.
-             Spectators get the same-shaped "Join next game" toggle on top instead. -->
-        <div class="results-actions">
+      <div id="results" class="screen round-screen" hidden>
+        <div class="round-panel">
+          <h1 class="title small">ROUND OVER</h1>
+          <p id="team-result" hidden></p>
+          <ol id="standings"></ol>
+          <p class="round-hint" id="results-hint" aria-live="polite"></p>
           <label class="round-mode">Mode <select data-round-mode>
             <option value="race">Race</option>
             <option value="endurance">Endurance Co-op</option>
           </select></label>
-          <!-- admins only (red): start the round now, even before everyone is ready -->
-          <button id="btn-force-start-rs" class="glossy danger" hidden
-            title="Admin: start the round now, regardless of ready state">Force Start</button>
-          <button id="btn-join-next-rs" class="glossy alt" hidden>Join next game</button>
-          <button id="btn-ready" class="glossy">Run it back</button>
-          <div class="results-subrow">
-            <button id="btn-settings-rs" class="results-menu-btn" title="Settings">⚙ Settings</button>
-            <button id="btn-results-menu" class="results-menu-btn">Main Menu</button>
+          <div class="game-actions">
+            <button id="btn-join-next-rs" class="glossy alt" hidden>Join next game</button>
+            <button id="btn-ready" class="glossy alt">Run it back</button>
+            <button id="btn-settings-rs" class="glossy alt">Settings</button>
+            <button id="btn-results-menu" class="glossy alt">Main Menu</button>
           </div>
         </div>
-        <p class="foot" id="results-hint" aria-live="polite"></p>
+        <button id="btn-force-start-rs" class="glossy danger round-admin" hidden
+          title="Admin: start the round now, regardless of ready state">Force Start</button>
       </div>
 
-      <!-- ready-up screen: every player's bird, level and ready status. The Ready button (or SPACE) is the only way to ready up. -->
-      <div id="readyup" class="screen" hidden>
-        <h1 class="title small">READY UP</h1>
-        <div id="readyup-body">
+      <div id="readyup" class="screen round-screen" hidden>
+        <div class="round-panel">
+          <h1 class="title small">READY UP</h1>
           <div id="readyup-players" aria-label="Players"></div>
-        </div>
-        <div class="results-actions">
+          <p class="round-hint" id="readyup-hint" aria-live="polite"></p>
           <label class="round-mode">Mode <select data-round-mode>
             <option value="race">Race</option>
             <option value="endurance">Endurance Co-op</option>
           </select></label>
-          <button id="btn-join-next-ru" class="glossy alt" hidden>Join next game</button>
-          <button id="btn-readyup" class="glossy alt">Not Ready</button>
-          <button id="btn-spectate" class="glossy">Spectate</button>
-          <!-- admins only (red): tucked under Spectate so the everyday player
-               actions stay together — start the round now, empty lobby or
-               not-yet-ready players included -->
-          <button id="btn-force-start-ru" class="glossy danger" hidden
-            title="Admin: start the round now, regardless of ready state">Force Start</button>
-          <div class="results-subrow">
-            <button id="btn-settings-ru" class="results-menu-btn" title="Settings">⚙ Settings</button>
-            <button id="btn-readyup-menu" class="results-menu-btn">Main Menu</button>
+          <div class="game-actions">
+            <button id="btn-join-next-ru" class="glossy alt" hidden>Join next game</button>
+            <button id="btn-readyup" class="glossy alt">Not Ready</button>
+            <button id="btn-spectate" class="glossy alt">Spectate</button>
+            <button id="btn-settings-ru" class="glossy alt">Settings</button>
+            <button id="btn-readyup-menu" class="glossy alt">Main Menu</button>
           </div>
         </div>
-        <p class="foot" id="readyup-hint" aria-live="polite"></p>
+        <button id="btn-force-start-ru" class="glossy danger round-admin" hidden
+          title="Admin: start the round now, regardless of ready state">Force Start</button>
       </div>
+
+      <section id="solo-results" class="screen" aria-labelledby="solo-results-title" hidden>
+        <div class="solo-summary">
+          <h1 id="solo-results-title">Game Over</h1>
+          <p class="solo-totals">Score: <strong id="solo-final-score">0</strong> <span aria-hidden="true">·</span> Flaps: <strong id="solo-final-flaps">0</strong></p>
+          <p class="solo-retry-hint">Click or press Space to retry</p>
+          <div class="game-actions">
+            <button id="btn-solo-retry" class="glossy">Retry</button>
+            <button id="btn-solo-menu" class="glossy alt">Back to Menu</button>
+          </div>
+        </div>
+      </section>
     </div>
     <div id="sidebar" hidden>
       <h2>Players</h2>
