@@ -212,6 +212,15 @@ public class Accounts
         }
     }
 
+    /// <summary>True when `name` belongs to a registered account
+    /// (case-insensitive) — the leaderboard uses this to show users only.</summary>
+    public bool IsRegistered(string? name)
+    {
+        name = CleanName(name);
+        if (name.Length == 0) return false;
+        lock (_lock) return _accounts.ContainsKey(name);
+    }
+
     // ---- admins ----
 
     private static bool IsDefaultAdmin(string name) =>

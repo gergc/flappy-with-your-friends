@@ -258,15 +258,35 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
 
+    // Users-only leaderboard: everyone whose scores should land on the board
+    // signs up first — the session cookie rides the WebSocket handshake for
+    // MP rounds and the request header for score posts. Returns the fresh
+    // cookie string ("name=value") ready for either transport.
+    async Task<string> SignUpCookie(string name)
+    {
+        var cookies = new CookieContainer();
+        using var client = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
+        var up = await client.PostAsync("/api/auth/signup",
+            new StringContent($$"""{"name":"{{name}}","password":"pw12345"}""", Encoding.UTF8, "application/json"));
+        if (!up.IsSuccessStatusCode)
+            throw new InvalidOperationException(
+                $"signup failed: {name} ({(int)up.StatusCode}): {await up.Content.ReadAsStringAsync()}");
+        return cookies.GetCookies(new Uri(url)).Single(c => c.Name == Accounts.CookieName).ToString();
+    }
+    var annCookie = await SignUpCookie("Ann");
+    var bobCookie = await SignUpCookie("Bob");
+
     var a = new WsClient(); var b = new WsClient();
-    await a.Connect(wsUrl); await b.Connect(wsUrl);
+    await a.Connect(wsUrl, annCookie); await b.Connect(wsUrl, bobCookie);
 
     await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Ann" });
     var aId = (await a.RecvType("joined")).GetProperty("playerId").GetInt32();
     await b.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Bob" });
     var bId = (await b.RecvType("joined")).GetProperty("playerId").GetInt32();
     Check(aId != bId, "joined clients get stable distinct IDs");
-    await a.RecvType("lobby");
+    var lobby0 = await a.RecvType("lobby");
+    Check(lobby0.GetProperty("players").EnumerateArray().All(p => p.TryGetProperty("wins", out _)),
+        "lobby rosters carry every player's all-time win count");
 
     await a.Send(new Protocol.ReadyMsg { Ready = true });
     await b.Send(new Protocol.ReadyMsg { Ready = true });
@@ -323,12 +343,24 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         && standings[1].GetProperty("flaps").GetInt32() == 0,
         "standings carry each player's flaps for the round (the death screen's report)");
 
-    // MP scores land on the all-time leaderboard, queryable over HTTP.
+    // MP scores land on the all-time leaderboard, queryable over HTTP. The
+    // board is users-only: Zed's run posts under a real account's session,
+    // and a separate guest post verifies guest scores never reach the board
+    // (guest runs still count for flaps — checked below).
     using (var http = new HttpClient { BaseAddress = new Uri(url) })
     {
-        var post = await http.PostAsync("/api/score",
-            new StringContent("""{"name":"Zed","score":42}""", Encoding.UTF8, "application/json"));
+        var zedCookie = await SignUpCookie("Zed");
+        using var zedReq = new HttpRequestMessage(HttpMethod.Post, "/api/score")
+        {
+            Content = new StringContent("""{"name":"Zed","score":42}""", Encoding.UTF8, "application/json"),
+        };
+        zedReq.Headers.Add("Cookie", zedCookie);
+        var post = await http.SendAsync(zedReq);
         Check(post.IsSuccessStatusCode, "POST /api/score accepted");
+
+        // Guest run with an absurd score: counted for flaps, never on the board.
+        await http.PostAsync("/api/score",
+            new StringContent("""{"name":"Nobody","score":99999}""", Encoding.UTF8, "application/json"));
 
         var lb = await http.GetStringAsync("/api/leaderboard");
         using var lbDoc = JsonDocument.Parse(lb);
@@ -337,6 +369,8 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
             && entries.Any(e => e.GetProperty("name").GetString() == "Zed" && e.GetProperty("score").GetInt32() == 42)
             && entries[0].GetProperty("score").GetInt32() >= entries[^1].GetProperty("score").GetInt32(),
             "leaderboard endpoint returns MP + SP scores, best first");
+        Check(!entries.Any(e => e.GetProperty("name").GetString() == "Nobody"),
+            "guest scores never surface on the users-only board");
         using var soloDoc = JsonDocument.Parse(await http.GetStringAsync("/api/leaderboard?category=single-player"));
         using var raceDoc = JsonDocument.Parse(await http.GetStringAsync("/api/leaderboard?category=multiplayer"));
         var solo = soloDoc.RootElement.GetProperty("entries").EnumerateArray()
@@ -345,6 +379,27 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
             .Select(e => e.GetProperty("name").GetString());
         Check(solo.SequenceEqual(new[] { "Zed" }) && race.SequenceEqual(new[] { "Ann", "Bob" }),
             "single-player submissions and server-confirmed Race scores go to their own boards");
+
+        using var hardRun = new HttpRequestMessage(HttpMethod.Post, "/api/score")
+        {
+            Content = new StringContent("""{"score":58,"difficulty":"hard"}""", Encoding.UTF8, "application/json"),
+        };
+        hardRun.Headers.Add("Cookie", zedCookie);
+        using var hardPost = await http.SendAsync(hardRun);
+        await http.PostAsync("/api/score",
+            new StringContent("""{"name":"Zed","score":9999,"difficulty":"hard"}""", Encoding.UTF8, "application/json"));
+        using var easyDoc = JsonDocument.Parse(await http.GetStringAsync("/api/leaderboard?category=single-player-easy"));
+        using var hardDoc = JsonDocument.Parse(await http.GetStringAsync("/api/leaderboard?category=single-player-hard"));
+        using var zedProfile = JsonDocument.Parse(await http.GetStringAsync("/api/profile?name=Zed"));
+        Check(hardPost.IsSuccessStatusCode
+            && easyDoc.RootElement.GetProperty("entries")[0].GetProperty("score").GetInt32() == 42
+            && hardDoc.RootElement.GetProperty("entries").GetArrayLength() == 1
+            && hardDoc.RootElement.GetProperty("entries")[0].GetProperty("score").GetInt32() == 58
+            && zedProfile.RootElement.GetProperty("bestSolo").GetInt32() == 58,
+            "Easy and Hard keep separate signed-in scores, with the previous solo format landing on Easy");
+        using var unsupported = await http.PostAsync("/api/score",
+            new StringContent("""{"name":"Zed","score":100,"difficulty":"turbo"}""", Encoding.UTF8, "application/json"));
+        Check(unsupported.StatusCode == HttpStatusCode.BadRequest, "an unknown solo difficulty is rejected");
         using var unknown = await http.GetAsync("/api/leaderboard?category=unknown");
         Check(unknown.StatusCode == HttpStatusCode.BadRequest, "unknown leaderboard categories are rejected");
 
@@ -387,8 +442,24 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         Check(spPost.IsSuccessStatusCode, "POST /api/score with flaps accepted");
         using var spDoc = JsonDocument.Parse(await http.GetStringAsync("/api/profile?name=SoloFly"));
         Check(spDoc.RootElement.GetProperty("flaps").GetInt64() >= 12
-            && spDoc.RootElement.GetProperty("bestSolo").GetInt32() == 7,
-            "single-player flaps and best score land on the profile");
+            && spDoc.RootElement.GetProperty("bestSolo").GetInt32() == 0,
+            "a guest's flaps land on the profile while the guest score stays off the board");
+        // Signed in, the run's best score lands on the board — and the profile.
+        var soloCookie = await SignUpCookie("SoloFly");
+        using var soloReq = new HttpRequestMessage(HttpMethod.Post, "/api/score")
+        {
+            Content = new StringContent("""{"name":"SoloFly","score":7}""", Encoding.UTF8, "application/json"),
+        };
+        soloReq.Headers.Add("Cookie", soloCookie);
+        Check((await http.SendAsync(soloReq)).IsSuccessStatusCode, "POST /api/score accepted for a signed-in player");
+        using var spDoc2 = JsonDocument.Parse(await http.GetStringAsync("/api/profile?name=SoloFly"));
+        Check(spDoc2.RootElement.GetProperty("bestSolo").GetInt32() == 7,
+            "a signed-in run's best score lands on the profile");
+        using var freshStats = await http.GetAsync("/api/stats");
+        var newTotals = JsonDocument.Parse(await freshStats.Content.ReadAsStringAsync()).RootElement;
+        Check(newTotals.GetProperty("flaps").GetInt64() == statsDoc.GetProperty("flaps").GetInt64() + 12
+            && freshStats.Headers.CacheControl?.NoStore == true,
+            "single-player flaps increment the uncached global total");
         Check((await http.GetAsync("/api/profile?name=GhostNobody")).StatusCode == HttpStatusCode.NotFound,
             "an unknown name 404s the profile");
 
@@ -453,6 +524,18 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         Check(all.Any(m => m.GetProperty("name").GetString() == "Flappy"
             && m.TryGetProperty("level", out var lv) && lv.GetInt32() == 0),
             "signed-in chat stamps the account level server-side");
+        // Chat shows the CURRENT level, not the one cached at post time:
+        // a level-up after posting must not leave the old stamp behind.
+        // (Score 500 earns 500 + 500²/20 = 13000 XP — far past level 1's 100.)
+        await auth.PostAsync("/api/score",
+            new StringContent("""{"score":500}""", Encoding.UTF8, "application/json"));
+        var chatAfter = await auth.GetStringAsync("/api/chat");
+        using var chatAfterDoc = JsonDocument.Parse(chatAfter);
+        var flappyLevel = chatAfterDoc.RootElement.GetProperty("messages").EnumerateArray()
+            .First(m => m.GetProperty("name").GetString() == "Flappy"
+                     && m.GetProperty("text").GetString() == "really me")
+            .GetProperty("level").GetInt32();
+        Check(flappyLevel > 0, "chat resolves the account's current level, not the post-time stamp");
         Check(!all.Any(m => m.GetProperty("name").GetString() == "Ann"),
             "guest chat never reaches the transcript");
 
@@ -501,22 +584,34 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     //      _roundActive would block every future round forever.
     a.Dispose(); b.Dispose(); c.Dispose();
     var d = new WsClient(); var e = new WsClient();
+    using var departingPeer = new WsClient();
     await d.Connect(wsUrl); await e.Connect(wsUrl);
     await d.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Dana" });
     await d.RecvType("joined");
     await d.Send(new Protocol.ReadyMsg { Ready = true });
+    await departingPeer.Connect(wsUrl);
+    await departingPeer.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Departing" });
+    await departingPeer.RecvType("joined");
+    await departingPeer.Send(new Protocol.ReadyMsg { Ready = true });
     var interrupted = await d.RecvType("roundStart");
     await e.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Eli" });
     await e.RecvType("joined");
-    d.Dispose();                                   // last in-round player leaves
+    d.Dispose();
+    departingPeer.Dispose();
     var canceled = await e.RecvType("roundCanceled");
     Check(canceled.GetProperty("roundId").GetInt32() == interrupted.GetProperty("roundId").GetInt32(),
         "a spectator is notified when the last racer leaves");
     await e.Send(new Protocol.ReadyMsg { Ready = true });
+    using var replacement = new WsClient();
+    await replacement.Connect(wsUrl);
+    await replacement.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Replacement" });
+    await replacement.RecvType("joined");
+    await replacement.Send(new Protocol.ReadyMsg { Ready = true });
     var rd2 = await e.RecvType("roundStart", 15000);
     Check(rd2.TryGetProperty("seed", out _),
         "a new round starts after every in-round player left a late joiner behind");
     e.Dispose();
+    replacement.Dispose();
 
     await app.StopAsync();
     File.Delete(lbPath);
@@ -551,6 +646,11 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Impostor" });
     await a.RecvType("joined");
     await a.Send(new Protocol.ReadyMsg { Ready = true });
+    using var wing = new WsClient();
+    await wing.Connect(wsUrl);
+    await wing.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Wing" });
+    await wing.RecvType("joined");
+    await wing.Send(new Protocol.ReadyMsg { Ready = true });
     var ra = await a.RecvType("roundStart");
     // The client never reports a score — its autopilot only sends flaps, and
     // the server's own sim decides how far MpAce gets.
@@ -560,7 +660,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     flyCts.Cancel();
     try { await flying; } catch { }
     var standings = res.GetProperty("standings").EnumerateArray().ToList();
-    Check(standings.Count == 1 && standings[0].GetProperty("name").GetString() == "MpAce"
+    Check(standings.Count == 2 && standings[0].GetProperty("name").GetString() == "MpAce"
         && standings[0].GetProperty("score").GetInt32() > 0,
         "signed-in WS client joins under the account name, not the claimed one");
 
@@ -569,6 +669,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     Check(standings[0].TryGetProperty("level", out _), "MP standings carry account levels");
 
     a.Dispose();
+    wing.Dispose();
     await app.StopAsync();
     File.Delete(lbPath);
     File.Delete(chatPath);
@@ -605,6 +706,11 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     // the round's seed (frame 0) so their replica course scrolls in sync.
     await spec.Send(new Protocol.ReadyMsg { Ready = false, Spectate = true });
     await pilot.Send(new Protocol.ReadyMsg { Ready = true });
+    using var wing = new WsClient();
+    await wing.Connect(wsUrl);
+    await wing.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Wing" });
+    await wing.RecvType("joined");
+    await wing.Send(new Protocol.ReadyMsg { Ready = true });
     var rs1 = await pilot.RecvType("roundStart", 15000);
     Check(rs1.TryGetProperty("seed", out _), "round starts while a spectator never readies up");
     var rs1s = await spec.RecvType("roundStart", 15000);
@@ -634,7 +740,8 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var res1s = await spec.RecvType("roundResult", 30000);
     var names1 = res1s.GetProperty("standings").EnumerateArray()
         .Select(m => m.GetProperty("name").GetString()).ToList();
-    Check(names1.SequenceEqual(new[] { "Pilot" }), "spectator is absent from the round they only watched");
+    Check(names1.OrderBy(name => name).SequenceEqual(new[] { "Pilot", "Wing" }),
+        "spectator is absent from the round they only watched");
 
     // "Join next game": Spec readies out of the spectator slot; the next
     // round includes them in its standings.
@@ -642,6 +749,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await pilot.RecvType("lobby", predicate: m => m.GetProperty("players").EnumerateArray()
         .Any(p => p.GetProperty("name").GetString() == "Pilot" && p.GetProperty("ready").GetBoolean()));
     await spec.Send(new Protocol.ReadyMsg { Ready = true, Spectate = false });
+    await wing.Send(new Protocol.ReadyMsg { Ready = true });
     var rs2 = await spec.RecvType("roundStart", 20000);
     Check(rs2.TryGetProperty("seed", out _), "join-next puts the spectator in the next round");
     var res2 = await spec.RecvType("roundResult", 30000);
@@ -650,7 +758,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     Check(names2.Contains("Spec") && names2.Contains("Pilot"),
         "join-next player counts in the following round's standings");
 
-    spec.Dispose(); pilot.Dispose(); joiner.Dispose();
+    spec.Dispose(); pilot.Dispose(); joiner.Dispose(); wing.Dispose();
     await app.StopAsync();
     File.Delete(lbPath);
     File.Delete(chatPath);
@@ -719,6 +827,29 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         new StringContent("""{"name":"Ghost"}""", Encoding.UTF8, "application/json"))).IsSuccessStatusCode,
         "promoting a nonexistent account fails");
 
+    // Chat moderation is admins-only over HTTP: guests get 401, signed-in
+    // non-admins 403, and an admin's clear wipes the transcript for everyone.
+    // (Norm was promoted above, so the non-admin check needs a fresh account.)
+    using (var guestChat = new HttpClient { BaseAddress = new Uri(url) })
+        Check((await guestChat.PostAsync("/api/chat/clear", null)).StatusCode == HttpStatusCode.Unauthorized,
+            "clearing the chat rejects guests");
+    using (var randoHttp = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(url) })
+    {
+        await randoHttp.PostAsync("/api/auth/signup",
+            new StringContent("""{"name":"Rando","password":"hunter2"}""", Encoding.UTF8, "application/json"));
+        Check((await randoHttp.PostAsync("/api/chat/clear", null)).StatusCode == HttpStatusCode.Forbidden,
+            "clearing the chat rejects signed-in non-admins");
+    }
+    Check((await http.PostAsync("/api/chat",
+        new StringContent("""{"text":"moderate me"}""", Encoding.UTF8, "application/json"))).IsSuccessStatusCode,
+        "an admin can post to chat for the clear test");
+    Check((await http.GetStringAsync("/api/chat")).Contains("moderate me"),
+        "the posted message lands in the transcript");
+    Check((await http.PostAsync("/api/chat/clear", null)).IsSuccessStatusCode,
+        "an admin can clear the chat history");
+    Check(!(await http.GetStringAsync("/api/chat")).Contains("moderate me"),
+        "clearing the chat wipes the transcript");
+
     // ---- over WebSockets ----
     // Matt (signed in via the handshake cookie) joins alone: an "empty" lobby.
     var admin = new WsClient();
@@ -732,6 +863,10 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await norm.Connect(wsUrl);
     await norm.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Norm" });
     await norm.RecvType("joined");
+    var crownLobby = await norm.RecvType("lobby");
+    Check(crownLobby.GetProperty("players").EnumerateArray().All(p =>
+        p.GetProperty("admin").GetBoolean() == (p.GetProperty("name").GetString() == "Matt")),
+        "only the authenticated admin receives a crown flag, even when a guest claims another admin's name");
 
     // Their adminStart must be ignored. An observer proves
     // the silence: it waits for the lobby broadcast showing Matt ready (the
@@ -760,6 +895,10 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var rsN = await norm.RecvType("roundStart", 5000);
     Check(rsA.GetProperty("roundId").GetInt32() == rsN.GetProperty("roundId").GetInt32(),
         "an admin starts the round even when not everyone is ready");
+    var crownState = await norm.RecvType("roundState");
+    Check(crownState.GetProperty("players").EnumerateArray().All(p =>
+        p.GetProperty("admin").GetBoolean() == (p.GetProperty("name").GetString() == "Matt")),
+        "the authoritative race snapshot carries the same admin bird flags");
     await admin.RecvType("roundResult", 30000);   // nobody flies: both birds drop
 
     // Empty lobby: with Norm gone, the admin alone still starts a solo race.
@@ -809,6 +948,11 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         "pong returns the probe ID and a monotonic server timestamp");
 
     await a.Send(new Protocol.ReadyMsg { Ready = true });
+    using var peer = new WsClient();
+    await peer.Connect(wsUrl);
+    await peer.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Peer" });
+    await peer.RecvType("joined");
+    await peer.Send(new Protocol.ReadyMsg { Ready = true });
     var rs = await a.RecvType("roundStart");
     var id = rs.GetProperty("roundId").GetInt32();
     await a.Send(new Protocol.FlapMsg { RoundId = id - 1, Seq = 1, Frame = 720 });
@@ -817,13 +961,15 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await a.Send(new Protocol.FlapMsg { RoundId = id, Seq = 4, Frame = 720 });
     var res = await a.RecvType("roundResult", 30000);
     var standings = res.GetProperty("standings").EnumerateArray().ToList();
-    Check(standings.Count == 1 && standings[0].GetProperty("name").GetString() == "Pinger"
-        && standings[0].GetProperty("score").GetInt32() == 0,
+    var pinger = standings.Single(p => p.GetProperty("name").GetString() == "Pinger");
+    Check(standings.Count == 2 && pinger.GetProperty("score").GetInt32() == 0 && pinger.GetProperty("flaps").GetInt32() == 0,
         "invalid flap frames do not affect the outcome");
-    Check(res.GetProperty("state").GetProperty("players")[0].GetProperty("inputAck").GetInt32() == 2,
+    Check(res.GetProperty("state").GetProperty("players").EnumerateArray()
+        .Single(p => p.GetProperty("name").GetString() == "Pinger").GetProperty("inputAck").GetInt32() == 2,
         "rejected input is acknowledged, while cross-round and out-of-sequence input are ignored");
 
     a.Dispose();
+    peer.Dispose();
     await app.StopAsync();
     File.Delete(lbPath);
     File.Delete(chatPath);
@@ -847,20 +993,26 @@ await MultiplayerTimingTests.CheckEndurance(Check);
 
 {
     var path = Path.Combine(Path.GetTempPath(), $"flappy-lb-unit-{Guid.NewGuid():N}.json");
-    File.WriteAllText(path, """[{"Name":"Old Bird","Score":18,"WhenUtc":"2026-01-01T00:00:00Z"}]""");
+    File.WriteAllText(path, """
+        [{"Name":"Old Bird","Score":18,"WhenUtc":"2026-01-01T00:00:00Z"},
+         {"Name":"Ann","Score":3,"Mode":1,"WhenUtc":"2026-01-01T00:00:00Z"}]
+        """);
     var lb = new Leaderboard(path);
-    lb.Submit("Ann", 3, Leaderboard.ScoreMode.SinglePlayer);
-    lb.Submit("ann", 7, Leaderboard.ScoreMode.SinglePlayer);
+    Check(lb.Best("Ann", Leaderboard.ScoreMode.SinglePlayerEasy)?.Score == 3,
+        "the previous solo score mode loads as Easy");
+    lb.Submit("ann", 7, Leaderboard.ScoreMode.SinglePlayerEasy);
+    lb.Submit("Ann", 8, Leaderboard.ScoreMode.SinglePlayerHard);
     lb.Submit("Ann", 4, Leaderboard.ScoreMode.Multiplayer);
     lb.Submit("Bob", 10, Leaderboard.ScoreMode.Multiplayer);
     lb.Submit("Bob", 4, Leaderboard.ScoreMode.Multiplayer);
     var top = lb.Top(10);
-    Check(top.Select(e => (e.Name, e.Score)).SequenceEqual(new[] { ("Old Bird", 18), ("Bob", 10), ("ann", 7) }),
+    Check(top.Select(e => (e.Name, e.Score)).SequenceEqual(new[] { ("Old Bird", 18), ("Bob", 10), ("Ann", 8) }),
         "all-time keeps the best per player across the new modes and old unclassified scores");
 
     var reloaded = new Leaderboard(path);
     Check(reloaded.Top(10).SequenceEqual(top)
-        && reloaded.Top(10, Leaderboard.ScoreMode.SinglePlayer).Select(e => e.Score).SequenceEqual(new[] { 7 })
+        && reloaded.Top(10, Leaderboard.ScoreMode.SinglePlayerEasy).Select(e => e.Score).SequenceEqual(new[] { 7 })
+        && reloaded.Top(10, Leaderboard.ScoreMode.SinglePlayerHard).Select(e => e.Score).SequenceEqual(new[] { 8 })
         && reloaded.Top(10, Leaderboard.ScoreMode.Multiplayer).Select(e => e.Score).SequenceEqual(new[] { 10, 4 }),
         "mode-specific scores and legacy scores persist across restarts");
     File.Delete(path);
@@ -894,6 +1046,14 @@ await MultiplayerTimingTests.CheckEndurance(Check);
 
     var reloaded = new Chat(path);
     Check(reloaded.History().Count == Chat.MaxHistory, "chat persists across restarts");
+
+    // Admin moderation: clearing empties the transcript — and the empty state
+    // persists, so a restart can't resurrect the wiped history.
+    chat.Post("Ann", "one more");
+    chat.Clear();
+    Check(chat.History().Count == 0, "clearing the chat empties the transcript");
+    var clearedReload = new Chat(path);
+    Check(clearedReload.History().Count == 0, "a cleared chat stays empty across restarts");
     File.Delete(path);
 
     // The level is part of the stored log: a "restarted" server (fresh Chat
@@ -1022,13 +1182,11 @@ await MultiplayerTimingTests.CheckEndurance(Check);
     using (var stats = new Stats(path))
     {
         Check(stats.Flaps == 0, "a fresh flap counter starts at zero");
-        stats.AddFlaps();
-        stats.AddFlaps(4);
-        Check(stats.Flaps == 5, "flaps accumulate");
         // Per-player counters behind the profile page: flaps, rounds, wins,
         // pipes — keyed case-insensitively, like the leaderboards.
-        stats.AddUserFlaps("Matt", 3);
-        stats.AddUserFlaps("matt", 2);
+        stats.RecordFlaps("Matt", 3);
+        stats.RecordFlaps("matt", 2);
+        Check(stats.Flaps == 5, "flaps accumulate in the global total");
         stats.RecordRound("Matt", 4, won: true);
         Check(stats.GetUser("MATT") is { Flaps: 5, Rounds: 1, Wins: 1, Pipes: 4 },
             "per-player counters accumulate case-insensitively");
@@ -1064,7 +1222,8 @@ await MultiplayerTimingTests.CheckEndurance(Check);
     using var skinsDoc = JsonDocument.Parse(skins);
     var catalog = skinsDoc.RootElement.GetProperty("skins").EnumerateArray().ToList();
     Check(catalog.Any(s => s.GetProperty("id").GetString() == "default" && s.GetProperty("unlockLevel").GetInt32() == 0)
-        && catalog.Any(s => s.GetProperty("id").GetString() == "pigeon" && s.GetProperty("unlockLevel").GetInt32() == 10),
+        && catalog.Any(s => s.GetProperty("id").GetString() == "pigeon" && s.GetProperty("unlockLevel").GetInt32() == 10)
+        && catalog.Any(s => s.GetProperty("id").GetString() == "goose" && s.GetProperty("unlockLevel").GetInt32() == 55),
         "GET /api/skins serves the catalog with unlock levels");
 
     await http.PostAsync("/api/auth/signup",

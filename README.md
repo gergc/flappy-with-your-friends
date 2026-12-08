@@ -10,14 +10,19 @@ lets everyone on the server talk (history is stored server-side). Player
 accounts (username + password) are optional: sign in to fly under your
 account name everywhere, or stay a guest with the remembered cookie name.
 The leaderboard shows all-time personal scores, account levels (with lifetime
-XP breaking ties), Single Player scores, Multiplayer Race scores, and shared
-Endurance scores by crew. Older personal scores without a recorded mode
+XP breaking ties), Single Player Easy and Hard scores, Multiplayer Race
+scores, and shared Endurance scores by crew. Choose Easy for the regular
+speed ramp or Hard to start at the top pipe speed with faster music and
+more room before the first pipe. Existing solo scores
+appear on Easy. Older personal scores without a recorded mode
 remain on All-Time. The side-on 3D course and species-inspired bird models
-use the original controls and collision geometry.
+use the original controls and collision geometry. Admins wear a crown, and
+the Goose unlocks at level 55.
 
 In multiplayer, the lobby host chooses **Race** or **Endurance Co-op** before
-readying up. Endurance starts with at least two players and gives everyone
-one bird and one score. The pilot can select a teammate and pass control
+readying up. Both modes require at least two players, and admins can use
+**Force Start** to override the minimum. Endurance gives everyone one bird
+and one score. The pilot can select a teammate and pass control
 with **P** or the **Pass** button. The course stays at its starting speed,
 gap and spacing for the entire run. Each starting crew has a saved best
 score on the Endurance leaderboard. Older crew bests appear there once the

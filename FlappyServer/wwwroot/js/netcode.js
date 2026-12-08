@@ -180,6 +180,7 @@ export class RoundPrediction {
       sim.birdV = own.v;
       sim.birdAngle = own.angle;
       sim.score = own.score;
+      sim.flapFrame = own.flapFrame ?? null;
       if (own.deathFrame != null) {
         sim.state = PHASE.Dead;
         sim.deathWorldX = own.x;
@@ -215,17 +216,28 @@ export function updateGhosts(ghosts, state) {
     present.add(player.playerId);
     let ghost = ghosts.get(player.playerId);
     if (!ghost) {
-      ghost = { id: player.playerId, name: player.name, skin: player.skin, buf: [] };
+      ghost = { id: player.playerId, name: player.name, buf: [] };
       ghosts.set(player.playerId, ghost);
     }
+    ghost.skin = player.skin;
+    ghost.admin = !!player.admin;
     ghost.dead = player.deathFrame != null;
     ghost.score = player.score;
-    const sample = { frame: state.frame, x: player.x, y: player.y, angle: player.angle, deathFrame: player.deathFrame };
+    const sample = {
+      frame: state.frame, x: player.x, y: player.y, angle: player.angle,
+      deathFrame: player.deathFrame, flapFrame: player.flapFrame,
+    };
     if (ghost.buf.at(-1)?.frame === state.frame) ghost.buf.pop();
     ghost.buf.push(sample);
     if (ghost.buf.length > 16) ghost.buf.shift();
   }
   for (const id of ghosts.keys()) if (!present.has(id)) ghosts.delete(id);
+}
+
+export function ghostFlapFrame(ghost, frame) {
+  // A checkpoint can arrive before the render clock reaches its flap.
+  // Keep the previous stroke visible until the newer one is due.
+  return ghost.buf.findLast(sample => sample.flapFrame != null && sample.flapFrame <= frame)?.flapFrame;
 }
 
 export function ghostPosition(ghost, frame) {

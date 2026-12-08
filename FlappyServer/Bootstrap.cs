@@ -31,6 +31,7 @@ public static class Bootstrap
         accounts ??= new Accounts();
         records ??= new CrewRecords();
         stats ??= new Stats();
+        app.Lifetime.ApplicationStopped.Register(stats.Dispose);
         var hub = new GameHub(log ?? (msg => Console.WriteLine($"[flappy] {msg}")), leaderboard, accounts, records, stats);
 
         // Users online right now: one open chat stream per browser tab (the
@@ -49,7 +50,8 @@ public static class Bootstrap
         // toggle does nothing" reports.
         app.UseStaticFiles(new StaticFileOptions
         {
-            OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-cache",
+            OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl =
+                ctx.File.Name.Equals("index.html", StringComparison.OrdinalIgnoreCase) ? "no-store" : "no-cache",
         });
 
         app.Map("/ws", async ctx =>
@@ -105,11 +107,18 @@ public static class Bootstrap
         });
 
         // The unfiltered route remains the all-time personal score board.
+        // Users-only: entries whose names map to no registered account (guest
+        // scores stored before that policy stopped landing new ones) never
+        // surface. Endurance boards are crew runs, not individual scores, so
+        // they stay unfiltered; guests still count for flaps/rounds/wins/pipes.
+        Func<string, bool> isUser = accounts.IsRegistered;
         app.MapGet("/api/leaderboard", (string? category) => category switch
         {
-            null or "all" => Results.Json(new { entries = leaderboard.Top(10) }),
-            "single-player" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.SinglePlayer) }),
-            "multiplayer" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.Multiplayer) }),
+            null or "all" => Results.Json(new { entries = leaderboard.Top(10, include: isUser) }),
+            "single-player" or "single-player-easy" =>
+                Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.SinglePlayerEasy, isUser) }),
+            "single-player-hard" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.SinglePlayerHard, isUser) }),
+            "multiplayer" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.Multiplayer, isUser) }),
             "level" => Results.Json(new { entries = accounts.TopLevels(10) }),
             "endurance" => Results.Json(new { entries = records.Top(10) }),
             _ => Results.BadRequest(new { error = "Unknown leaderboard category." }),
@@ -118,9 +127,27 @@ public static class Bootstrap
         app.MapPost("/api/score", (Func<HttpContext, Task<IResult>>)(ctx => PostScoreAsync(ctx, leaderboard, accounts, stats)));
 
         // ---- global chat (main menu): history on GET, post on POST ----
-        app.MapGet("/api/chat", () => Results.Json(new { messages = chat.History() }));
+        // The displayed level is always resolved from the account right now —
+        // a message posted before a level-up shows the player's current level,
+        // never the stamp cached at post time.
+        app.MapGet("/api/chat", () => Results.Json(new { messages = chat.History().Select(m => ChatView(m, accounts)) }));
 
         app.MapPost("/api/chat", (Func<HttpContext, Task<IResult>>)(ctx => PostChatAsync(ctx, chat, accounts)));
+
+        // Admins-only moderation: wipe the entire chat transcript. Every
+        // connected client repaints to the empty log for free — the clear bumps
+        // the same version counter a new message does, so the SSE streams and
+        // the polling fallback both pick it up. Chat/Accounts are captured by
+        // closure (not DI parameters) like every other endpoint here — they
+        // are not registered services.
+        app.MapPost("/api/chat/clear", (HttpContext ctx) =>
+        {
+            var name = ResolveAccountName(ctx, accounts);
+            if (name is null) return Results.Unauthorized();
+            if (!accounts.IsAdmin(name)) return Results.Json(new { error = "Admins only." }, statusCode: StatusCodes.Status403Forbidden);
+            chat.Clear();
+            return Results.Ok();
+        });
 
         // Live chat push (server-sent events): a friend's message reaches every
         // open client the moment it lands, instead of waiting for the next
@@ -150,7 +177,8 @@ public static class Bootstrap
                     if (version != sent)
                     {
                         sent = version;
-                        var json = System.Text.Json.JsonSerializer.Serialize(new { messages = chat.History() }, WebJson);
+                        var json = System.Text.Json.JsonSerializer.Serialize(
+                            new { messages = chat.History().Select(m => ChatView(m, accounts)) }, WebJson);
                         await ctx.Response.WriteAsync($"data: {json}\n\n", ct);
                     }
                     else
@@ -171,6 +199,7 @@ public static class Bootstrap
         // the plates tick in near-real time while the menu is up.
         app.MapGet("/api/stats", (HttpContext ctx) =>
         {
+            ctx.Response.Headers.CacheControl = "no-store";
             // The menu polls this every few seconds while its streams are
             // quiet — stamp the caller so a tab whose SSE died still counts
             // as online.
@@ -181,7 +210,7 @@ public static class Bootstrap
         app.MapGet("/api/stats/stream", async (HttpContext ctx, CancellationToken ct) =>
         {
             ctx.Response.ContentType = "text/event-stream";
-            ctx.Response.Headers.CacheControl = "no-cache";
+            ctx.Response.Headers.CacheControl = "no-cache, no-transform";
             ctx.Response.Headers["X-Accel-Buffering"] = "no";   // no proxy buffering
             long sentPlayers = -1, sentFlaps = -1;
             try
@@ -218,9 +247,10 @@ public static class Bootstrap
             if (name.Length == 0 || name.Length > Accounts.MaxNameLength) return Results.BadRequest();
             var profile = accounts.GetProfile(name);
             var user = stats.GetUser(name);
-            var solo = leaderboard.Best(name, Leaderboard.ScoreMode.SinglePlayer);
+            var soloEasy = leaderboard.Best(name, Leaderboard.ScoreMode.SinglePlayerEasy);
+            var soloHard = leaderboard.Best(name, Leaderboard.ScoreMode.SinglePlayerHard);
             var race = leaderboard.Best(name, Leaderboard.ScoreMode.Multiplayer);
-            if (profile is null && user is null && solo is null && race is null)
+            if (profile is null && user is null && soloEasy is null && soloHard is null && race is null)
                 return Results.NotFound();
             return Results.Json(new
             {
@@ -230,11 +260,12 @@ public static class Bootstrap
                 xpIntoLevel = profile?.XpIntoLevel,
                 xpForNextLevel = profile?.XpForNextLevel,
                 skin = profile?.Skin ?? Skins.DefaultId,
+                admin = profile?.Admin == true,
                 flaps = user?.Flaps ?? 0,
                 rounds = user?.Rounds ?? 0,
                 wins = user?.Wins ?? 0,
                 pipes = user?.Pipes ?? 0,
-                bestSolo = solo?.Score ?? 0,
+                bestSolo = Math.Max(soloEasy?.Score ?? 0, soloHard?.Score ?? 0),
                 bestRace = race?.Score ?? 0,
             }, WebJson);
         });
@@ -260,6 +291,7 @@ public static class Bootstrap
             try { post = await ctx.Request.ReadFromJsonAsync<AdminPost>(); }
             catch { return Results.BadRequest(); }
             var (ok, promoted, error) = accounts.AddAdmin(post?.Name);
+            if (ok) hub.RefreshAdmin(promoted);
             return ok
                 ? Results.Json(new { name = promoted })
                 : Results.BadRequest(new { error = error ?? "Could not add that admin." });
@@ -302,15 +334,23 @@ public static class Bootstrap
         catch { return Results.BadRequest(); }
         // Signed-in players score under their account name; the posted name is
         // only trusted for guests.
+        Leaderboard.ScoreMode? mode = post?.Difficulty switch
+        {
+            null or "easy" => Leaderboard.ScoreMode.SinglePlayerEasy,
+            "hard" => Leaderboard.ScoreMode.SinglePlayerHard,
+            _ => null,
+        };
         var account = ResolveAccountName(ctx, accounts);
         var name = account ?? post?.Name;
-        if (post is null || string.IsNullOrWhiteSpace(name) ||
+        if (mode is null || post is null || string.IsNullOrWhiteSpace(name) ||
             post.Score < 0 || post.Score > Leaderboard.MaxScore)
             return Results.BadRequest();
-        leaderboard.Submit(name, post.Score, Leaderboard.ScoreMode.SinglePlayer);
-        // Single-player flaps are client-reported (same trust as the SP score):
-        // they feed the player's profile flap total. Absent from old clients.
-        if (post.Flaps is > 0) stats.AddUserFlaps(name, post.Flaps.Value);
+        // Users-only boards: guest runs count for flaps (and XP when signed
+        // in), but never land on the leaderboard.
+        if (account is not null)
+            leaderboard.Submit(account, post.Score, mode.Value);
+        // Single-player flaps use the existing run report. Older clients omit it.
+        stats.RecordFlaps(name, post.Flaps ?? 0);
         // Runs feed the account's XP/level progression (null for guests).
         var award = accounts.AwardXp(account, post.Score);
         return award is null
@@ -318,6 +358,7 @@ public static class Bootstrap
             : Results.Json(new
             {
                 xpGained = award.XpGained,
+                levelBefore = award.LevelBefore,
                 level = award.LevelAfter,
                 levelUp = award.LevelUp,
                 xp = award.Xp,
@@ -368,7 +409,22 @@ public static class Bootstrap
     private static string? ResolveAccountName(HttpContext ctx, Accounts accounts) =>
         accounts.ResolveSession(ctx.Request.Cookies[Accounts.CookieName]);
 
-    private sealed record ScorePost(string? Name, int Score, int? Flaps);
+    /// <summary>
+    /// One chat message as served to clients. The level shown beside a name is
+    /// the account's CURRENT level, resolved at serve time — a message posted
+    /// before a level-up must not keep showing the old stamp. Falls back to
+    /// the stored stamp only for history from before chat went signed-in-only
+    /// (messages with no matching account).
+    /// </summary>
+    private static object ChatView(Chat.Message m, Accounts accounts) => new
+    {
+        name = m.Name,
+        text = m.Text,
+        whenUtc = m.WhenUtc,
+        level = accounts.GetProfile(m.Name)?.Level ?? m.Level,
+    };
+
+    private sealed record ScorePost(string? Name, int Score, int? Flaps, string? Difficulty);
     private sealed record ChatPost(string? Name, string? Text);
     private sealed record AuthPost(string? Name, string? Password);
     private sealed record SkinPost(string? Skin);

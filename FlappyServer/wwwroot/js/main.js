@@ -1,13 +1,14 @@
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
 import { Sim, PHASE, W, H, BIRD_X, TICK, MAX_VIEW_WIDTH } from './sim.js';
-import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGhosts, ghostPosition } from './netcode.js';
+import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGhosts, ghostPosition, ghostFlapFrame } from './netcode.js';
 import { drawOverlay, ScoreFeedback } from './render.js';
-import { drawBirdSprite } from './birds.js';
+import { drawBirdSprite, wingBeat } from './birds.js';
 import { WorldRenderer } from './world3d.js';
-import { AudioEngine, TITLE_BPM } from './audio.js';
+import { AudioEngine, MUSIC_MAX_LEVEL, TITLE_BPM } from './audio.js';
 
 const $ = id => document.getElementById(id);
 const audio = new AudioEngine();
+const soloResults = $('solo-results');
 
 // ---------- state ----------
 let screen = 'menu';          // menu | game
@@ -41,8 +42,9 @@ function pingTick(now) {
 }
 
 let lastLobbyPlayers = [];        // latest lobby snapshot, for live score merging
-let lobbyMode = 'race';
+let lobbyMode = null;
 let lobbyHost = null;
+let lobbyMinPlayers = 2;
 let rosterDirty = false;          // new ghost scores landed; repaint next frame
 let fps = 0, frames = 0, fpsAt = performance.now();
 let camPan = 0;               // spectate camera pan in world px (MP, after death)
@@ -240,6 +242,7 @@ if (window.matchMedia) {
 function show(name) {
   screen = name;
   $('menu').hidden = name !== 'menu';
+  $('solo').hidden = name !== 'solo';
   $('game').hidden = name !== 'game';
   $('join').hidden = name !== 'join';
   $('leaderboard').hidden = name !== 'leaderboard';
@@ -250,9 +253,19 @@ function show(name) {
 }
 
 // ---------- bird skins (customization page) ----------
-// Catalog comes from the server (GET /api/skins); each card previews the bird
+// Catalog comes from the server; each card previews the bird
 // with the same sprite the game draws. Locked skins show their unlock level;
 // equipping is verified server-side against the account's level.
+let skinCatalog;
+function loadSkinCatalog() {
+  return skinCatalog ??= fetch('/api/skins')
+    .then(async response => {
+      if (!response.ok) throw new Error('Skin catalog unavailable');
+      return (await response.json()).skins;
+    })
+    .catch(error => { skinCatalog = undefined; throw error; });
+}
+
 async function showSkins() {
   show('skins');
   const list = $('skin-list');
@@ -261,11 +274,7 @@ async function showSkins() {
   $('skins-hint').textContent = signedIn
     ? `Level ${account.level} — earn XP by flying, longer runs earn more`
     : 'Log in to unlock and equip bird skins';
-  let skins = [];
-  try {
-    const res = await fetch('/api/skins');
-    skins = (await res.json()).skins || [];
-  } catch { /* fall through: empty list below */ }
+  const skins = await loadSkinCatalog().catch(() => []);
   if (!skins.length) {
     const p = document.createElement('p');
     p.className = 'skin-state';
@@ -285,7 +294,7 @@ async function showSkins() {
     const cctx = cvs.getContext('2d');
     cctx.setTransform(3, 0, 0, 3, 62, 72);       // world units -> backing px, bird centered
     cctx.rotate(-0.12);
-    drawBirdSprite(cctx, s.id);
+    drawBirdSprite(cctx, s.id, myAdmin);
 
     const name = document.createElement('div');
     name.className = 'skin-name';
@@ -397,6 +406,25 @@ async function addAdmin() {
 $('btn-admin').addEventListener('click', showAdmin);
 $('btn-admin-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
 $('admin-form').addEventListener('submit', e => { e.preventDefault(); addAdmin(); });
+
+// Wipe the entire chat history (admins only, server re-checks). Confirmed
+// first — there is no undo. The clear bumps the server's chat version, so
+// every open client's stream/poll repaints to the empty transcript.
+$('btn-admin-clear-chat').addEventListener('click', async () => {
+  if (!confirm('Clear ALL chat history? This cannot be undone.')) return;
+  const btn = $('btn-admin-clear-chat');
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/chat/clear', { method: 'POST' });
+    if (res.ok) showToast('Chat history cleared');
+    else $('admin-err').textContent = res.status === 401
+      ? 'Sign in as an admin to clear the chat.'
+      : 'Could not clear the chat.';
+  } catch {
+    $('admin-err').textContent = 'Could not reach the server.';
+  }
+  btn.disabled = false;
+});
 
 // ---------- leaderboard ----------
 const leaderboardButtons = [...$('lb-categories').querySelectorAll('button')];
@@ -519,7 +547,7 @@ function renderProfile(d) {
   c.clearRect(0, 0, cvs.width, cvs.height);
   c.setTransform(3, 0, 0, 3, 62, 72);
   c.rotate(-0.12);
-  drawBirdSprite(c, d.skin || 'default');
+  drawBirdSprite(c, d.skin || 'default', d.admin);
 
   if (d.level != null) {
     $('profile-level').hidden = false;
@@ -586,7 +614,11 @@ function renderChat(messages) {
     const when = document.createElement('span');
     when.className = 'when';
     const t = new Date(m.whenUtc);
-    when.textContent = isNaN(t) ? '' : t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    // Full date + time ("1/1/2026, 11:03 AM"): chat history spans days, so a
+    // bare time was ambiguous about which day a message landed.
+    when.textContent = isNaN(t) ? ''
+      : t.toLocaleDateString([], { month: 'numeric', day: 'numeric', year: 'numeric' })
+        + ', ' + t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     meta.append(who, when);
     const txt = document.createElement('div');
     txt.className = 'txt';
@@ -672,7 +704,7 @@ function openStatsStream() {
 }
 async function refreshStats() {
   try {
-    const res = await fetch('/api/stats');
+    const res = await fetch('/api/stats', { cache: 'no-store' });
     if (res.ok) paintStats(await res.json());
   } catch { /* server unreachable: keep whatever is on screen */ }
 }
@@ -682,20 +714,23 @@ setInterval(() => {
   if (!$('menu').hidden && Date.now() - lastStatsPush > 10000) refreshStats();
 }, 5000);
 
-function startSP() {
+function startSP(difficulty = 'easy') {
   mp = false;
   roundStarted = false;
   spScoreSent = false;
   ghosts.clear();
-  sim = new Sim(Sim.randomSeed());
+  sim = new Sim(Sim.randomSeed(), { difficulty });
   $('sidebar').hidden = true;
   $('results').hidden = true;
   $('readyup').hidden = true;
+  soloResults.hidden = true;
+  refreshModeLabel();
   show('game');
   fit();
   audio.resume();
-  audio.startRun();                    // fresh run: clear transitions, phase 1 entry
-  audio.setGameplay(musicLevel() ?? sim.level());
+  const level = gameplayMusicLevel();
+  audio.startRun(sim.hardSolo ? level : 0);
+  audio.setGameplay(level);
 }
 
 function startMP() {
@@ -710,8 +745,9 @@ function startMP() {
   mySpectating = false;
   ghosts.clear();
   lastLobbyPlayers = [];
-  lobbyMode = 'race';
+  lobbyMode = null;
   lobbyHost = null;
+  lobbyMinPlayers = 2;
   rosterDirty = false;
   sim = new Sim(0);
   sim.state = PHASE.Ready;
@@ -720,6 +756,8 @@ function startMP() {
   $('sidebar').hidden = false;
   $('results').hidden = true;
   $('readyup').hidden = true;          // appears once the first lobby lands
+  soloResults.hidden = true;
+  refreshModeLabel();
   show('game');
   fit();
   connect();
@@ -764,13 +802,19 @@ function handleMessage(m) {
       lastLobbyPlayers = m.players;
       lobbyMode = m.mode;
       lobbyHost = m.hostId;
+      lobbyMinPlayers = m.minPlayers ?? 2;
       const mine = m.players.find(p => p.playerId === myPlayerId);
+      if (typeof mine?.admin === 'boolean' && myAdmin !== mine.admin) {
+        myAdmin = mine.admin;
+        applyAccountUI();
+      }
       mySpectating = !!mine?.spectator;
       myReady = !!mine?.ready;
       renderPlayerList($('roster'), mergeLiveScores(m.players.filter(p => !p.spectator)));
       refreshReadyup();
       stampResultsReady();
       refreshModeControls();
+      refreshModeLabel();
       refreshCrew();
       break;
     }
@@ -786,6 +830,7 @@ function handleMessage(m) {
       camPan = 0;
       $('results').hidden = true;
       $('readyup').hidden = true;
+      refreshModeLabel();
       refreshCrew();
       audio.resume();
       audio.startRun();
@@ -818,6 +863,7 @@ function handleMessage(m) {
       sim = new Sim(0);
       $('results').hidden = true;
       refreshReadyup();
+      refreshModeLabel();
       refreshCrew();
       break;
     case 'flapSound':
@@ -892,12 +938,13 @@ function renderPlayerList(ul, players) {
       ul.append(li);
     }
     const skin = p.skin || 'default';
-    if (li._skin !== skin) {           // repaint the bird sprite only on change
+    if (li._skin !== skin || li._admin !== p.admin) {
       li._skin = skin;
+      li._admin = p.admin;
       li._bird.width = 60; li._bird.height = 60;   // 2x the 30 px CSS box
       const c = li._bird.getContext('2d');
       c.setTransform(1.6, 0, 0, 1.6, 26, 30);      // world units -> backing px, bird centered
-      drawBirdSprite(c, skin);
+      drawBirdSprite(c, skin, p.admin);
     }
     li.classList.toggle('me', p.playerId === myPlayerId);
     li.classList.toggle('dead', !!p.finished);
@@ -927,7 +974,7 @@ function renderReadyupPlayers(players) {
     cvs.width = 104; cvs.height = 104;            // 2x the 52 px CSS box
     const c = cvs.getContext('2d');
     c.setTransform(2, 0, 0, 2, 44, 52);           // world units -> backing px
-    drawBirdSprite(c, p.skin || 'default');
+    drawBirdSprite(c, p.skin || 'default', p.admin);
     const name = document.createElement('div');
     name.className = 'ru-name';
     name.textContent = p.name;
@@ -936,10 +983,15 @@ function renderReadyupPlayers(players) {
     const lvl = document.createElement('div');
     lvl.className = 'ru-level';
     lvl.textContent = p.level != null ? 'Level ' + p.level : 'Guest';
+    // All-time MP win total, mirrored from the server's stats counters.
+    const wins = document.createElement('div');
+    wins.className = 'ru-level ru-wins';
+    wins.title = 'Multiplayer race wins, all time';
+    wins.textContent = '👑 ' + (p.wins || 0) + (p.wins === 1 ? ' win' : ' wins');
     const st = document.createElement('div');
     st.className = 'ru-status ' + (p.spectator ? 'spect' : (p.ready ? 'ready' : 'wait'));
     st.textContent = p.spectator ? 'SPECTATING' : (p.ready ? 'READY' : 'NOT READY');
-    card.append(cvs, name, lvl, st);
+    card.append(cvs, name, lvl, wins, st);
     wrap.append(card);
   }
 }
@@ -951,6 +1003,14 @@ function readyupShouldShow() {
   if (!$('results').hidden) return false;
   if (!lastLobbyPlayers.length) return false;
   return true;
+}
+
+function eligiblePlayers() {
+  return lastLobbyPlayers.filter(p => !p.spectator);
+}
+
+function waitingForPlayers(count) {
+  return count < lobbyMinPlayers ? `Waiting for players… (${count}/${lobbyMinPlayers})` : '';
 }
 
 function refreshReadyup() {
@@ -970,9 +1030,10 @@ function refreshReadyup() {
   $('btn-force-start-ru').hidden = !myAdmin;
   $('readyup-hint').textContent = mySpectating
     ? 'You’re spectating — hit “Join next game” to fly the next round.'
-    : lobbyMode === ENDURANCE
+    : myReady ? waitingForPlayers(eligiblePlayers().length) || 'Waiting for other players to ready up.'
+    : (lobbyMode === ENDURANCE
       ? 'Two or more players. Share one bird and pass control during the run.'
-      : 'Everyone must ready up before the round starts.';
+      : 'At least two players must join and everyone must ready up.');
   refreshModeControls();
 }
 
@@ -985,6 +1046,18 @@ function refreshModeControls() {
     picker.value = lobbyMode;
     picker.disabled = lobbyHost !== myPlayerId || !!round && !round.finished;
   }
+}
+
+function refreshModeLabel() {
+  const label = $('game-mode');
+  if (!mp) {
+    label.textContent = sim.hardSolo ? 'Single - Hard' : 'Single - Easy';
+    return;
+  }
+  const mode = round ? (round.endurance ? ENDURANCE : 'race') : lobbyMode;
+  const text = mode === ENDURANCE ? 'Multiplayer - Endurance Co-op'
+    : mode === 'race' ? 'Multiplayer - Race' : '';
+  if (label.textContent !== text) label.textContent = text;
 }
 
 function refreshCrew() {
@@ -1038,7 +1111,7 @@ function renderResults(standings) {
     cvs.width = 104; cvs.height = 104;            // 2x the 52 px CSS box
     const c = cvs.getContext('2d');
     c.setTransform(2, 0, 0, 2, 44, 52);           // world units -> backing px
-    drawBirdSprite(c, s.skin || 'default');
+    drawBirdSprite(c, s.skin || 'default', s.admin);
     const rank = document.createElement('div');
     rank.className = 'ru-rank';
     rank.textContent = '#' + (i + 1);
@@ -1057,23 +1130,21 @@ function renderResults(standings) {
     const flaps = document.createElement('div');
     flaps.className = 'ru-flaps';
     flaps.textContent = '🐦 ' + (s.flaps || 0) + (s.flaps === 1 ? ' flap' : ' flaps');
+    // All-time win total, refreshed by the server right before the standings.
+    const wins = document.createElement('div');
+    wins.className = 'ru-level ru-wins';
+    wins.title = 'Multiplayer race wins, all time';
+    wins.textContent = '👑 ' + (s.wins || 0) + (s.wins === 1 ? ' win' : ' wins');
     // Ready stamp under the name — the same chip the ready-up screen shows.
     // The standings message carries no ready state, so it is filled in from
     // the latest lobby snapshot by stampResultsReady().
     const st = document.createElement('div');
     st.className = 'ru-status';
     li._playerId = s.playerId;
-    if (round?.endurance) li.append(cvs, name, lvl, flaps, st);
-    else li.append(cvs, rank, name, lvl, score, flaps, st);
+    if (round?.endurance) li.append(cvs, name, lvl, wins, flaps, st);
+    else li.append(cvs, rank, name, lvl, wins, score, flaps, st);
     ol.append(li);
   });
-  updateReadyButtons();
-  // Spectators get the Ready toggle's slot filled by a same-shaped
-  // "Join next game" button instead.
-  $('btn-ready').hidden = mySpectating;
-  $('btn-join-next-rs').hidden = !mySpectating;
-  // Admins get the red Force Start button on the results screen too.
-  $('btn-force-start-rs').hidden = !myAdmin;
   $('results').hidden = false;
   stampResultsReady();
 }
@@ -1086,11 +1157,16 @@ function renderResults(standings) {
 function stampResultsReady() {
   if ($('results').hidden) return;
   updateReadyButtons();
-  const eligible = lastLobbyPlayers.filter(p => !p.spectator);
+  $('btn-ready').hidden = mySpectating;
+  $('btn-spectate-rs').hidden = mySpectating;
+  $('btn-join-next-rs').hidden = !mySpectating;
+  const eligible = eligiblePlayers();
   const ready = eligible.filter(p => p.ready).length;
+  $('btn-force-start-rs').hidden = !myAdmin;
   $('results-hint').textContent = mySpectating
     ? 'Select “Join next game” to fly the next round.'
-    : ready ? ready + ' of ' + eligible.length + ' ready for the rematch' : 'Ready up to play another round.';
+    : (myReady && waitingForPlayers(eligible.length))
+      || (ready ? ready + ' of ' + eligible.length + ' ready for the rematch' : 'Ready up to play another round.');
   for (const li of $('standings').children) {
     const st = li.querySelector('.ru-status');
     if (!st) continue;
@@ -1101,16 +1177,12 @@ function stampResultsReady() {
   }
 }
 
-// The results screen used to swallow every tap, so touch players could never
-// ready up for the next round and the screen hung forever. Tapping it (or
-// pressing SPACE) toggles ready — and ready is also a real toggle button now
-// (the big green stamp is gone), which mirrors the current state. Both the
-// results screen and the ready-up screen carry such a button.
 function updateReadyButtons() {
-  $('btn-ready').textContent = myReady ? 'Cancel rematch' : 'Run it back';
-  $('btn-readyup').textContent = myReady ? '✔ Ready' : 'Not Ready';
-  $('btn-ready').classList.toggle('on', myReady);
-  $('btn-readyup').classList.toggle('on', myReady);
+  for (const id of ['btn-readyup', 'btn-ready']) {
+    const button = $(id);
+    button.classList.toggle('on', myReady);
+    button.setAttribute('aria-pressed', String(myReady));
+  }
 }
 
 function mergeLiveScores(players) {
@@ -1130,11 +1202,20 @@ async function creditRoundXp() {
   const beforeLevel = account ? account.level : 0;
   await refreshAccount();
   if (beforeXp === null || !account || account.xp <= beforeXp) return;
-  const gained = account.xp - beforeXp;
-  if (account.level > beforeLevel)
-    showToast(`⭐ LEVEL UP! You reached level ${account.level} — check the Skins page`);
-  else
-    showToast(`+${gained} XP  (${account.xpIntoLevel}/${account.xpForNextLevel} to level ${account.level + 1})`);
+  announceXp(beforeLevel, account, account.xp - beforeXp);
+}
+
+async function announceXp(beforeLevel, progress, gained) {
+  if (progress.level > beforeLevel) {
+    const skins = await loadSkinCatalog().catch(() => []);
+    const unlocked = skins.filter(s => s.unlockLevel > beforeLevel && s.unlockLevel <= progress.level);
+    const message = unlocked.length ? ` Unlocked ${unlocked.map(s => s.name).join(', ')}. Check Skins.` : '';
+    showToast(`⭐ Level ${progress.level}!` + message);
+    return;
+  }
+  showToast(progress.xpForNextLevel > 0
+    ? `+${gained} XP (${progress.xpIntoLevel}/${progress.xpForNextLevel} to level ${progress.level + 1})`
+    : `+${gained} XP · Max level`);
 }
 
 function submitSpScore() {
@@ -1142,20 +1223,20 @@ function submitSpScore() {
   // persistent anonymous name (saved in the cookie) on their first run.
   if (!sim) return;
   let name = accountName || rememberedName();
+  const beforeLevel = account?.level ?? 0;
   if (!name) { name = 'Bird' + Math.floor(Math.random() * 900 + 100); setCookie(NAME_COOKIE, name); }
   fetch('/api/score', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    // flaps: this run's flap count (the sim's) — feeds the profile page.
-    body: JSON.stringify({ name, score: sim.score, flaps: sim.flaps }),
+    // The sim reports this run's flaps for the global total and profile.
+    body: JSON.stringify({ name, score: sim.score, flaps: sim.flaps, difficulty: sim.difficulty }),
   })
     .then(r => (r.ok ? r.json() : null))
     .then(d => {
       // Signed-in runs also earn XP; celebrate gains and level-ups.
       if (!d || !d.xpGained) return;
       refreshAccount();
-      if (d.levelUp) showToast(`⭐ LEVEL UP! You reached level ${d.level} — check the Skins page`);
-      else showToast(`+${d.xpGained} XP  (${d.xpIntoLevel}/${d.xpForNextLevel} to level ${d.level + 1})`);
+      announceXp(d.levelBefore ?? (d.levelUp ? beforeLevel : d.level), d, d.xpGained);
     })
     .catch(() => { });
 }
@@ -1180,12 +1261,17 @@ function flapInput() {
 
   if (mp) {
     if (mySpectating) return;
-    if (!round || round.finished || sim.state === PHASE.Dead) {
+    if (!round || round.finished) {
       myReady = !myReady;
       send({ type: 'ready', ready: myReady, spectate: false });
       if (!$('results').hidden || !$('readyup').hidden) updateReadyButtons();
       return;
     }
+    // Dead mid-round (watching the others finish): taps and SPACE do nothing.
+    // They used to flip the ready stamp, so the first player out — still
+    // mashing after a crash — readied up for a rematch without meaning to.
+    // Ready-up is deliberate: the buttons on the ready-up/results screens.
+    if (sim.state === PHASE.Dead) return;
     if (ws?.readyState !== WebSocket.OPEN || ws.bufferedAmount > 16384) return;
     const input = round.flap(performance.now());
     if (input) {
@@ -1195,7 +1281,7 @@ function flapInput() {
     return;
   }
 
-  if (sim.state === PHASE.Dead) { startSP(); return; }
+  if (sim.state === PHASE.Dead) { startSP(sim.difficulty); return; }
   sim.flap();
   audio.quack();
 }
@@ -1216,6 +1302,8 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Escape' && !typing && screen === 'game') leaveToMenu();
 });
 cv.addEventListener('pointerdown', e => { e.preventDefault(); flapInput(); });
+$('btn-solo-retry').addEventListener('click', flapInput);
+$('btn-solo-menu').addEventListener('click', leaveToMenu);
 // Ready-up is a deliberate act: the Ready button (or SPACE) is the ONLY way
 // to toggle ready. Taps on the overlays deliberately do nothing — tap-anywhere
 // used to let a stray click flip a ready player back to NOT READY and stall
@@ -1228,24 +1316,21 @@ $('btn-readyup-menu').addEventListener('click', () => leaveToMenu());
 // "Join next game" leaves it and readies up for the round about to start.
 // Three copies exist — the centered float over a live round and one inside
 // each overlay — and they all run this same handler.
-$('btn-spectate').addEventListener('click', () => {
+function spectateNextRound() {
   send({ type: 'ready', ready: false, spectate: true });
   mySpectating = true;
   myReady = false;
   refreshReadyup();
-});
+  stampResultsReady();
+}
+$('btn-spectate').addEventListener('click', spectateNextRound);
+$('btn-spectate-rs').addEventListener('click', spectateNextRound);
 function joinNextGame() {
   send({ type: 'ready', ready: true, spectate: false });
   mySpectating = false;
   myReady = true;   // we just readied: keep the local stamp in sync
   refreshReadyup();
-  // If the results overlay is up it keeps showing until the next round starts;
-  // swap its spectator buttons back to the player ones so it doesn't sit
-  // there stale (the round will start as soon as everyone is ready).
-  if (!$('results').hidden) {
-    $('btn-ready').hidden = false;
-    stampResultsReady();
-  }
+  stampResultsReady();
 }
 $('btn-join-next').addEventListener('click', joinNextGame);
 $('btn-join-next-ru').addEventListener('click', joinNextGame);
@@ -1267,12 +1352,17 @@ $('btn-force-start-rs').addEventListener('click', forceStart);
 let acc = 0, last = performance.now();
 const scoreFeedback = new ScoreFeedback();
 let lastImpact = null, impactAt = 0;
-const IMPACT_MS = 700;
+let scoreSoundRun = null, lastScore = 0;
+const IMPACT_MS = 390;
+const STILL_IMPACT_MS = 220;
 
 function loop(now) {
   requestAnimationFrame(loop);
   animateMenu(now);
-  if (screen === 'menu') drawMenuWorld(now);
+  if (screen === 'menu') {
+    drawMenuWorld(now);
+    if ($('menu').hidden) $('menu').hidden = false;
+  }
   else lastMenuTick = null;
   let dtMs = now - last; last = now;
   if (!sim || screen !== 'game') return;
@@ -1292,16 +1382,26 @@ function loop(now) {
 
   if (mp) pingTick(now);
 
+  const playGameSounds = !mp || (!!round && !round.spectating && !mySpectating);
+  if (playGameSounds && scoreSoundRun === sim && sim.score > lastScore) audio.scoreDing();
+  scoreSoundRun = sim;
+  lastScore = sim.score;
   if (lastImpact !== sim.impact) {
     lastImpact = sim.impact;
     impactAt = now;
+    if (playGameSounds && lastImpact?.pipeX != null) audio.pipeBonk();
   }
   const impactAge = now - impactAt;
-  const impact = lastImpact && impactAge < IMPACT_MS ? lastImpact : null;
+  const reducedMotion = !!motionPreference?.matches;
+  const impactDuration = reducedMotion ? STILL_IMPACT_MS : IMPACT_MS;
+  const impact = lastImpact && impactAge < impactDuration ? lastImpact : null;
 
   // SP: report the run's score once, for the all-time leaderboard
   if (!mp && sim.state === PHASE.Dead && !spScoreSent) {
     spScoreSent = true;
+    $('solo-final-score').textContent = sim.score;
+    $('solo-final-flaps').textContent = sim.flaps;
+    soloResults.hidden = false;
     submitSpScore();
   }
 
@@ -1309,17 +1409,19 @@ function loop(now) {
   const watching = !!round && !round.endurance && (round.spectating || sim.state === PHASE.Dead);
   const remoteFrame = round?.renderFrame(now);
   const shared = round?.endurance ? ghosts.values().next().value : null;
+  let wing = !reducedMotion && sim.state === PHASE.Playing ? wingBeat(sim.frame, sim.flapFrame) : 0;
   sim.renderX = null;
   if (shared && (!round.controlsBird || sim.state === PHASE.Dead)) {
     const pose = ghostPosition(shared, remoteFrame);
     sim.renderX = pose.x;
     sim.renderY = pose.y;
     sim.renderAngle = pose.angle;
+    wing = !reducedMotion && !pose.dead ? wingBeat(remoteFrame, ghostFlapFrame(shared, remoteFrame)) : 0;
   }
 
   if (sim.state === PHASE.Dead || round?.finished) audio.setTrack('dead');
   else if (mp && !roundStarted) audio.setTrack('lobby');
-  else audio.setGameplay(musicLevel() ?? sim.level());
+  else audio.setGameplay(gameplayMusicLevel());
 
   if (watching) {
     for (const g of ghosts.values()) {
@@ -1347,12 +1449,9 @@ function loop(now) {
     const wantReadyup = readyupShouldShow();
     if (wantReadyup && $('readyup').hidden) { $('readyup').hidden = false; updateReadyButtons(); }
     else $('readyup').hidden = !wantReadyup;
-    if (!wantReadyup) overlay = myReady ? 'Ready! Waiting for others…' : 'Tap or press SPACE to ready up';
+    if (!wantReadyup && !lastLobbyPlayers.length) overlay = 'Connecting to lobby…';
   }
-  else if (mp && watching) {
-    // Deliberately static: this draws through the semi-transparent results
-    // overlay, and swapping it with the ready state read as "the background
-    // text keeps changing". Readiness shows as the green READY stamp + roster.
+  else if (mp && watching && $('results').hidden) {
     const who = leader ? `Spectating ${leader.name}… ` : '';
     overlay = mySpectating
       ? who + 'hit “Join next game” to fly the next round'
@@ -1360,10 +1459,7 @@ function loop(now) {
   }
   else if (round?.endurance && sim.state === PHASE.Dead) overlay = 'Team run ended';
 
-  // The ready-up and results overlays each carry their own "Main Menu"
-  // button, so the top-left Menu corner button is redundant while either is
-  // up — hide it there (Settings stays); it returns for live play.
-  $('btn-menu').hidden = !$('readyup').hidden || !$('results').hidden;
+  $('btn-menu').hidden = !soloResults.hidden || !$('readyup').hidden || !$('results').hidden;
   // The spectator's live-round control: the centered float. It stands in for
   // the ready-up / results overlays' own copies, so it hides whenever either
   // overlay is up (that copy is the visible one). Players never see it.
@@ -1379,7 +1475,8 @@ function loop(now) {
       const pos = ghostPosition(g, remoteFrame);
       ghostList.push({
         Name: g.name, Y: pos.y, Angle: pos.angle, Dead: pos.dead, ScreenX: pos.x - camPan,
-        Leader: g === leader, Skin: g.skin,
+        Leader: g === leader, Skin: g.skin, Admin: g.admin,
+        Wing: !reducedMotion && !pos.dead ? wingBeat(remoteFrame, ghostFlapFrame(g, remoteFrame)) : 0,
       });
     }
   }
@@ -1389,19 +1486,22 @@ function loop(now) {
     if (!$('sidebar').hidden) renderPlayerList($('roster'), merged);
   }
   const showScore = liveScoreEnabled && !sim.hideBird;
-  const score = scoreFeedback.update(sim, now, showScore && !motionPreference?.matches);
+  const score = scoreFeedback.update(sim, now, showScore && !reducedMotion);
   const crash = impact && {
     impact, cameraX: camPan,
-    alpha: motionPreference?.matches ? 1 : Math.min(1, (IMPACT_MS - impactAge) / 180),
+    progress: reducedMotion ? 0.25 : impactAge / impactDuration,
   };
-  world.game(sim, viewW, camPan, shared?.skin ?? mySkin(), ghostList);
+  const appearance = shared ?? ghosts.get(myPlayerId);
+  world.game(sim, viewW, camPan, appearance?.skin ?? mySkin(), ghostList, {
+    admin: appearance?.admin ?? myAdmin, animateSun: !reducedMotion, wing,
+  });
   drawOverlay(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, viewW, showScore ? score : null, crash);
 
   frames++;
   if (now - fpsAt >= 500) { fps = Math.round(frames * 1000 / (now - fpsAt)); frames = 0; fpsAt = now; }
 }
 let menuSeconds = 3, lastMenuTick = null;
-let menuWorldFrame = '', menuBirdFrame = '';
+let menuWorldFrame = '', menuForegroundFrame = '';
 function drawMenuWorld(now) {
   const stationary = !!motionPreference?.matches;
   if (!stationary && lastMenuTick != null) {
@@ -1412,22 +1512,35 @@ function drawMenuWorld(now) {
   const width = H * menuCanvas.width / menuCanvas.height;
 
   // The title scenery is a static 3D backdrop. Avoid repainting it while
-  // the foreground birds follow the display refresh.
+  // the clouds, birds and sun follow the display refresh.
   const backdrop = viewport + '/' + menuWorld.revision;
   if (menuWorldFrame !== backdrop) {
     menuWorldFrame = backdrop;
     menuWorld.drawMenuBackdrop(width, 3);
   }
-  const birds = viewport + '/' + menuBirds.revision;
-  if (!stationary || menuBirdFrame !== birds) {
-    menuBirdFrame = birds;
-    menuBirds.drawMenuBirds(width, menuSeconds);
+  const foreground = viewport + '/' + menuBirds.revision + '/' + stationary;
+  if (!stationary || menuForegroundFrame !== foreground) {
+    menuForegroundFrame = foreground;
+    menuBirds.drawMenuForeground(width, menuSeconds, !stationary);
   }
 }
 requestAnimationFrame(loop);
 
 // ---------- menu wiring ----------
-$('btn-sp').addEventListener('click', () => { audio.init().then(() => { audio.resume(); applyVolumes(); startSP(); }); });
+$('btn-sp').addEventListener('click', () => { show('solo'); $('btn-sp-easy').focus(); });
+for (const difficulty of ['easy', 'hard']) {
+  $('btn-sp-' + difficulty).addEventListener('click', async () => {
+    await audio.init();
+    if (screen !== 'solo') return;
+    applyVolumes();
+    startSP(difficulty);
+  });
+}
+$('btn-sp-back').addEventListener('click', () => {
+  show('menu');
+  $('btn-sp').focus();
+  if (audio.ctx) audio.setTrack('title');
+});
 $('btn-mp').addEventListener('click', () => {
   audio.init().then(() => { audio.resume(); applyVolumes(); });
   if (accountName) {                 // signed in: the account IS the name, no prompt
@@ -1451,21 +1564,47 @@ $('btn-skins-back').addEventListener('click', () => { show('menu'); if (audio.ct
 $('btn-lb').addEventListener('click', showLeaderboard);
 $('btn-lb-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
 
-// ---------- menu: logo pulses to the title track's beat ----------
+// ---------- menu: beat pulse and title loop colors ----------
 // The title.wav is a four-on-the-floor anthem at TITLE_BPM; while the main
 // menu is up, the logo punches on every beat, phase-locked to the audio
 // clock when the music is running (free-running the same tempo before the
 // first user gesture unlocks audio).
 const menuTitle = document.querySelector('#menu .title');
+const titleLetters = [];
+for (const text of [...menuTitle.childNodes]) {
+  if (text.nodeType !== Node.TEXT_NODE) continue;
+  const letters = Array.from(text.textContent, character => {
+    if (!character.trim()) return character;
+    const letter = document.createElement('span');
+    letter.textContent = character;
+    titleLetters.push(letter);
+    return letter;
+  });
+  text.replaceWith(...letters);
+}
+const TITLE_LOOP_COLORS = ['#8aeaff', '#c8abff', '#96f5d0', '#9dbfff'];
 const motionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 let menuTitleTransform = '';
+let titleColorStep = -1;
+function updateTitleColors(step) {
+  if (step === titleColorStep) return;
+  titleColorStep = step;
+  menuTitle.classList.toggle('loop-colors', step >= 0);
+  const colors = TITLE_LOOP_COLORS;
+  titleLetters.forEach((letter, i) => {
+    letter.style.color = step < 0 ? '' : colors[(i + step) % colors.length];
+  });
+}
+
 function animateMenu(nowMs) {
-  if (!menuTitle) return;
   const hidden = $('menu').hidden || motionPreference?.matches;
   if (hidden) {
     if (menuTitleTransform) { menuTitle.style.transform = ''; menuTitleTransform = ''; }
+    updateTitleColors(-1);
     return;
   }
+  const loopAge = audio.titleLoopAge();
+  updateTitleColors(loopAge != null && loopAge < 1 ? Math.floor(loopAge * TITLE_LOOP_COLORS.length) : -1);
   let beats = audio.titleBeats();
   if (beats == null) beats = (nowMs / 1000) * TITLE_BPM / 60;   // pre-gesture free-run
   const punch = Math.pow(1 - (beats % 1), 3);   // sharp hit on the beat, fast decay
@@ -1510,8 +1649,6 @@ function applyVolumes() {
   $('vol-sfx-val').textContent = vols.sfx;
 }
 $('btn-settings').addEventListener('click', () => { applyVolumes(); $('settings').hidden = false; });
-// Settings lives beside Main Menu on the ready-up / results overlays now
-// (the in-game corner gear is gone). Both copies open the same overlay.
 $('btn-settings-ru').addEventListener('click', () => { applyVolumes(); $('settings').hidden = false; });
 $('btn-settings-rs').addEventListener('click', () => { applyVolumes(); $('settings').hidden = false; });
 $('btn-settings-back').addEventListener('click', () => { $('settings').hidden = true; });
@@ -1613,6 +1750,9 @@ const queryParams = new URLSearchParams(location.search);
 function musicLevel() {
   const v = parseInt(queryParams.get('musicLevel'), 10);
   return Number.isFinite(v) ? v : null;
+}
+function gameplayMusicLevel() {
+  return musicLevel() ?? (sim.hardSolo ? MUSIC_MAX_LEVEL : sim.level());
 }
 // Console access for debugging: flappyAudio.debugState()
 window.flappyAudio = audio;

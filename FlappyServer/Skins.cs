@@ -18,6 +18,7 @@ public static class Skins
         new("cardinal", "Cardinal", 30),
         new("raven", "Raven", 40),
         new("falcon", "Falcon", 50),
+        new("goose", "Goose", 55),
         new("hawk", "Hawk", 60),
         new("eagle", "Eagle", 70),
         new("albatross", "Albatross", 80),

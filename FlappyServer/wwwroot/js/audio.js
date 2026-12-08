@@ -34,7 +34,7 @@ export const TITLE_BPM = 128;
 // evenly across that range: with 5 phases the boundaries are levels
 // 0 / 3 / 5 / 8 / 10 (music advances every 12 / 20 / 32 / 40 pipes). Any
 // phase count the audio folder contains maps the same way.
-const MUSIC_MAX_LEVEL = 10;
+export const MUSIC_MAX_LEVEL = 10;
 
 function phaseForLevel(level, phaseCount) {
   if (phaseCount <= 1) return 0;
@@ -56,7 +56,7 @@ export class AudioEngine {
     this.lastQuack = 0;
     this.activeQuacks = 0;
     this.musicGain = null;    // user-adjustable music volume bus
-    this.sfxGain = null;      // user-adjustable flap-sound bus
+    this.sfxGain = null;      // user-adjustable sound effects bus
     this.muted = false;       // master mute (menu button); scales both buses
     this._musicPct = 100;     // remembered user settings, re-applied on mute toggle
     this._sfxPct = 100;
@@ -104,15 +104,24 @@ export class AudioEngine {
 
   resume() { if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); }
 
-  // ---- title beat clock (menu logo pulses to the music) ----
-  // Returns fractional beats elapsed since the title track started, using the
-  // AudioContext clock (sample-accurate); null when the title isn't the
-  // current track or audio hasn't started.
+  // The beat pulse and the loop effect both follow the decoded title track.
+  titleElapsed() {
+    if (this.ctx?.state !== 'running' || this._titleStartAt == null) return null;
+    if (this.mode !== 'track' || this.cur?.name !== 'title') return null;
+    return Math.max(0, this.ctx.currentTime - this._titleStartAt);
+  }
+
   titleBeats() {
-    if (!this.ctx || this._titleStartAt == null) return null;
-    if (this.mode !== 'track' || !this.cur || this.cur.name !== 'title') return null;
-    if (this.ctx.state !== 'running') return null;
-    return Math.max(0, (this.ctx.currentTime - this._titleStartAt) * TITLE_BPM / 60);
+    const elapsed = this.titleElapsed();
+    return elapsed == null ? null : elapsed * TITLE_BPM / 60;
+  }
+
+  // Null on the original pass. Subsequent passes start at the actual loop
+  // boundary, including any difference between the BPM and the sample length.
+  titleLoopAge() {
+    const elapsed = this.titleElapsed();
+    const duration = this.buf.title?.duration;
+    return elapsed != null && duration > 0 && elapsed >= duration ? elapsed % duration : null;
   }
 
   // ---- master mute ----
@@ -156,8 +165,8 @@ export class AudioEngine {
 
   // ---- gameplay: phase chain ----
 
-  // New run: clear any pending transitions and start fresh at phase 1's entry.
-  startRun() {
+  // New run: clear pending transitions and start at the requested tempo.
+  startRun(level = 0) {
     if (!this.ctx || !this.phases.length) return;
     // Coming from the main menu: pause briefly before the first entry so the
     // title cue gets a clean exit (other sources, e.g. the dead track, keep
@@ -165,8 +174,9 @@ export class AudioEngine {
     const fromTitle = this.cur?.kind === 'track' && this.cur.name === 'title';
     this.mode = 'gameplay';
     this._clearQueue();
-    this.pending = 0;
-    this._playClip('entry', 0, fromTitle ? MENU_GAP : 0);
+    const phase = phaseForLevel(level, this.phases.length);
+    this.pending = phase;
+    this._playClip('entry', phase, fromTitle ? MENU_GAP : 0);
   }
 
   // Called every frame with the sim's difficulty level (pipes spawned / 4).
@@ -357,6 +367,33 @@ export class AudioEngine {
       tone.stop(start + 0.13);
       tone.onended = () => { tone.disconnect(); gain.disconnect(); };
     }
+  }
+
+  playSfxTone(type, frequency, endFrequency, duration, peak) {
+    if (this.ctx?.state !== 'running' || this.muted || !this._sfxPct) return;
+    const start = this.ctx.currentTime;
+    const end = start + duration;
+    const tone = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    tone.type = type;
+    tone.frequency.setValueAtTime(frequency, start);
+    tone.frequency.exponentialRampToValueAtTime(endFrequency, end);
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.exponentialRampToValueAtTime(peak, start + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, end);
+    tone.connect(gain).connect(this.sfxGain);
+    tone.onended = () => { tone.disconnect(); gain.disconnect(); };
+    tone.start(start);
+    tone.stop(end);
+  }
+
+  scoreDing() {
+    this.playSfxTone('sine', 1175, 1120, 0.15, 0.1);
+  }
+
+  pipeBonk() {
+    this.playSfxTone('triangle', 228, 96, 0.14, 0.22);
+    this.playSfxTone('sine', 440, 180, 0.08, 0.08);
   }
 
   quack() {

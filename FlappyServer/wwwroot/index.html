@@ -4,12 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Flappy With Your Friends</title>
+<style>html { background: #123; }</style>
 <link rel="icon" type="image/x-icon" href="favicon.ico">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <!-- ============ main menu ============ -->
-  <div id="menu" class="screen">
+  <div id="menu" class="screen" hidden>
     <canvas id="menu-world" aria-hidden="true"></canvas>
     <canvas id="menu-birds" aria-hidden="true"></canvas>
 
@@ -27,7 +28,7 @@
       <div class="stat-plate" title="Flaps registered on this server, all time">🐦 <span id="stat-flap-count">…</span> flaps</div>
     </div>
 
-    <h1 class="title">FLAPPY WITH<br>YOUR FRIENDS</h1>
+    <h1 class="title" aria-label="Flappy With Your Friends">FLAPPY WITH<br>YOUR FRIENDS</h1>
     <p class="byline">a game by matt and greg</p>
     <!-- level + XP plate (signed-in accounts only; level is account-bound) -->
     <div id="level-plate" hidden>
@@ -63,12 +64,25 @@
     </div>
   </div>
 
+  <!-- ============ solo difficulty ============ -->
+  <div id="solo" class="screen" hidden>
+    <h1 class="title small">SINGLE PLAYER</h1>
+    <div class="menu-buttons">
+      <button id="btn-sp-easy" class="glossy" type="button">Easy</button>
+      <button id="btn-sp-hard" class="glossy" type="button">Hard</button>
+      <button id="btn-sp-back" class="glossy alt" type="button">Back</button>
+    </div>
+  </div>
+
   <!-- ============ game screen ============ -->
   <div id="game" class="screen" hidden>
     <div id="field-wrap">
       <canvas id="world-cv" aria-hidden="true"></canvas>
       <canvas id="cv" aria-label="Game field"></canvas>
-      <button id="btn-menu" class="corner" title="Back to menu">Menu</button>
+      <div class="game-corner">
+        <span id="game-mode" aria-live="polite"></span>
+        <button id="btn-menu" title="Back to menu">Menu</button>
+      </div>
       <div id="coop-controls" hidden>
         <span id="coop-status" aria-live="polite"></span>
         <span id="crew-best"></span>
@@ -83,58 +97,61 @@
            copy of it instead (this one hides while an overlay is up). -->
       <button id="btn-join-next" class="glossy alt join-float" hidden>Join next game</button>
 
-      <!-- round results: lives inside the field so it centers on the play area,
-           not the whole window (the sidebar sits outside field-wrap) -->
-      <div id="results" class="screen" hidden>
-        <h1 class="title small">ROUND OVER</h1>
-        <p id="team-result" hidden></p>
-        <ol id="standings"></ol>
-        <!-- ready is a real toggle button now (the big green stamp is gone),
-             with a way home underneath; the button (or SPACE) is the only way to ready.
-             Spectators get the same-shaped "Join next game" toggle on top instead. -->
-        <div class="results-actions">
+      <!-- Round results center over the playfield on larger viewports. -->
+      <div id="results" class="screen round-screen" hidden>
+        <div class="round-panel">
+          <h1 class="title small">ROUND OVER</h1>
+          <p id="team-result" hidden></p>
+          <ol id="standings"></ol>
+          <p class="round-hint" id="results-hint" aria-live="polite"></p>
           <label class="round-mode">Mode <select data-round-mode>
             <option value="race">Race</option>
             <option value="endurance">Endurance Co-op</option>
           </select></label>
-          <!-- admins only (red): start the round now, even before everyone is ready -->
-          <button id="btn-force-start-rs" class="glossy danger" hidden
-            title="Admin: start the round now, regardless of ready state">Force Start</button>
-          <button id="btn-join-next-rs" class="glossy alt" hidden>Join next game</button>
-          <button id="btn-ready" class="glossy">Run it back</button>
-          <div class="results-subrow">
-            <button id="btn-settings-rs" class="results-menu-btn" title="Settings">⚙ Settings</button>
-            <button id="btn-results-menu" class="results-menu-btn">Main Menu</button>
+          <div class="game-actions">
+            <button id="btn-join-next-rs" class="glossy alt" hidden>Join next game</button>
+            <button id="btn-ready" class="glossy alt" aria-pressed="false">Ready</button>
+            <button id="btn-spectate-rs" class="glossy alt">Spectate</button>
+            <button id="btn-settings-rs" class="glossy alt">Settings</button>
+            <button id="btn-results-menu" class="glossy alt">Main Menu</button>
           </div>
         </div>
-        <p class="foot" id="results-hint">Click Ready (or press SPACE) to ready up for the next round</p>
+        <button id="btn-force-start-rs" class="glossy danger round-admin" hidden
+          title="Admin: start the round now, regardless of ready state">Force Start</button>
       </div>
 
-      <!-- ready-up screen: every player's bird, level and ready status. The Ready button (or SPACE) is the only way to ready up. -->
-      <div id="readyup" class="screen" hidden>
-        <h1 class="title small">READY UP</h1>
-        <div id="readyup-body">
+      <div id="readyup" class="screen round-screen" hidden>
+        <div class="round-panel">
+          <h1 class="title small">READY UP</h1>
           <div id="readyup-players" aria-label="Players"></div>
-        </div>
-        <div class="results-actions">
+          <p class="round-hint" id="readyup-hint" aria-live="polite"></p>
           <label class="round-mode">Mode <select data-round-mode>
             <option value="race">Race</option>
             <option value="endurance">Endurance Co-op</option>
           </select></label>
-          <!-- admins only (red): start the round now — empty lobby or
-               not-yet-ready players included -->
-          <button id="btn-force-start-ru" class="glossy danger" hidden
-            title="Admin: start the round now, regardless of ready state">Force Start</button>
-          <button id="btn-join-next-ru" class="glossy alt" hidden>Join next game</button>
-          <button id="btn-readyup" class="glossy alt">Not Ready</button>
-          <button id="btn-spectate" class="glossy">Spectate</button>
-          <div class="results-subrow">
-            <button id="btn-settings-ru" class="results-menu-btn" title="Settings">⚙ Settings</button>
-            <button id="btn-readyup-menu" class="results-menu-btn">Main Menu</button>
+          <div class="game-actions">
+            <button id="btn-join-next-ru" class="glossy alt" hidden>Join next game</button>
+            <button id="btn-readyup" class="glossy alt" aria-pressed="false">Ready</button>
+            <button id="btn-spectate" class="glossy alt">Spectate</button>
+            <button id="btn-settings-ru" class="glossy alt">Settings</button>
+            <button id="btn-readyup-menu" class="glossy alt">Main Menu</button>
           </div>
         </div>
-        <p class="foot" id="readyup-hint">Click Ready (or press SPACE) to ready up</p>
+        <button id="btn-force-start-ru" class="glossy danger round-admin" hidden
+          title="Admin: start the round now, regardless of ready state">Force Start</button>
       </div>
+
+      <section id="solo-results" class="screen" aria-labelledby="solo-results-title" hidden>
+        <div class="solo-summary">
+          <h1 id="solo-results-title">Game Over</h1>
+          <p class="solo-totals">Score: <strong id="solo-final-score">0</strong> <span aria-hidden="true">·</span> Flaps: <strong id="solo-final-flaps">0</strong></p>
+          <p class="solo-retry-hint">Click or press Space to retry</p>
+          <div class="game-actions">
+            <button id="btn-solo-retry" class="glossy">Retry</button>
+            <button id="btn-solo-menu" class="glossy alt">Back to Menu</button>
+          </div>
+        </div>
+      </section>
     </div>
     <div id="sidebar" hidden>
       <h2>Players</h2>
@@ -159,7 +176,8 @@
     <div id="lb-categories" role="group" aria-label="Leaderboard categories">
       <button type="button" data-category="all" aria-pressed="true">All-Time</button>
       <button type="button" data-category="level" aria-pressed="false">Level</button>
-      <button type="button" data-category="single-player" aria-pressed="false">Single Player</button>
+      <button type="button" data-category="single-player-easy" aria-pressed="false">Single Player - Easy</button>
+      <button type="button" data-category="single-player-hard" aria-pressed="false">Single Player - Hard</button>
       <button type="button" data-category="multiplayer" aria-pressed="false">Multiplayer Race</button>
       <button type="button" data-category="endurance" aria-pressed="false">Endurance</button>
     </div>
@@ -191,6 +209,7 @@
     </form>
     <p id="admin-err" class="err" role="alert"></p>
     <div class="menu-buttons">
+      <button id="btn-admin-clear-chat" class="glossy danger" title="Admin: wipe the entire global chat history">Clear Chat</button>
       <button id="btn-admin-back" class="glossy">Back</button>
     </div>
   </div>
@@ -229,7 +248,7 @@
       <input id="vol-music" type="range" min="0" max="100" step="1">
       <span id="vol-music-val">100</span>
 
-      <label for="vol-sfx">Flap sound</label>
+      <label for="vol-sfx">Sound effects</label>
       <input id="vol-sfx" type="range" min="0" max="100" step="1">
       <span id="vol-sfx-val">100</span>
 

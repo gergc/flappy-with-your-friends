@@ -1,4 +1,5 @@
-import { makeMesh, projectMesh, paintMesh } from './mesh.js';
+import { bakeMeshSprite, makeMesh } from './mesh.js';
+import { TICK } from './sim.js';
 
 // Models share the simulation origin. These proportions never feed into
 // collision detection. Four values give the body, wing, head and bill colors.
@@ -9,6 +10,7 @@ const palettes = {
   cardinal: ['#f03743', '#b51a34', '#ff4451', '#ff9142'],
   raven: ['#36435c', '#243045', '#475370', '#252b3a'],
   falcon: ['#ccaa83', '#657b98', '#62698c', '#dbb24d'],
+  goose: ['#f3eee0', '#c8c5bb', '#fff6df', '#f28d38'],
   hawk: ['#d3a375', '#925634', '#b8803b', '#da9d37'],
   eagle: ['#87502e', '#542f24', '#faf6dc', '#ffc035'],
   albatross: ['#f1f2ea', '#333f59', '#fff7e1', '#e9ba66'],
@@ -18,6 +20,21 @@ const palettes = {
 };
 
 const models = new Map(), portrait = new Map();
+const WING_POSES_PER_RADIAN = 8;
+const crownSeats = {
+  default: [6, -13], cardinal: [9, -17], goose: [9, -21],
+  cassowary: [10, -22], ostrich: [8, -22], quetzalcoatlus: [10, -13],
+};
+
+function crown(m, x, y) {
+  m.box(x - 5.5, y - 2, -3, 11, 2.5, 6, '#f5b82d');
+  for (const offset of [-4, 0, 4]) {
+    const point = x + offset;
+    m.wedge([point - 2, y - 2, 2.8], [point + 2, y - 2, 2.8], [point, y - 2, -2.8],
+      [point, y - (offset === 0 ? 8 : 6), 0.7], '#ffda60');
+  }
+  m.oval(x, y - 1.1, 3, 1.35, 0.9, 0.7, '#c84354', 0, 3, 7);
+}
 
 function bill(m, x, y, length, width, color, hook = 0) {
   m.wedge([x, y - 3, -width], [x, y - 3, width], [x - 1, y + 2, 0], [x + length, y + hook, 0], color);
@@ -34,13 +51,57 @@ function eye(m, x, y, z, pale = false) {
   m.oval(x + 1.05, y - 0.55, z + 1.85, 0.5, 0.55, 0.3, '#ffffff', 0, 3, 6);
 }
 
-function buildBird(id) {
+export function wingBeat(frame, flapFrame) {
+  if (flapFrame == null || frame <= flapFrame) return 0;
+  const age = (frame - flapFrame) * 1000 / TICK;
+  if (age < 70) return -1.12 * Math.sin(age / 70 * Math.PI / 2);
+  // Hold the bottom of the stroke briefly so sparse render frames still show it.
+  if (age < 120) return -1.12;
+  if (age < 205) return -0.23 - 0.89 * Math.cos((age - 120) / 85 * Math.PI);
+  if (age < 305) return 0.33 * (1 + Math.cos((age - 205) / 100 * Math.PI));
+  return 0;
+}
+
+function buildBird(id, admin) {
   const [body, wing, head, beak] = palettes[id];
-  return makeMesh(m => {
+  const hinges = [];
+  const mesh = makeMesh(m => {
+    const hingedWing = (x, y, z, draw, mirror = true) => {
+      const start = m.vertices.length;
+      draw();
+      const end = m.vertices.length;
+      hinges.push({ start, end, x, y, z });
+      if (!mirror) return;
+      const v = m.vertices;
+      for (let i = start; i < end; i += 6)
+        v.push(v[i], v[i + 1], -v[i + 2], v[i + 3] * 0.84, v[i + 4] * 0.84, v[i + 5] * 0.84);
+      hinges.push({ start: end, end: v.length, x, y, z: -z });
+    };
+
+    if (admin) crown(m, ...(crownSeats[id] ?? [7, -14]));
+    if (id === 'goose') {
+      feather(m, -11, 2, 0, 9, 4, wing);
+      m.oval(-4, 4, 0, 14, 8.5, 8, body, -0.08, 10, 24);
+      hingedWing(0, 1, 2.5, () => {
+        m.oval(-7, 3, 6, 10, 4, 3, wing, 0.16);
+        feather(m, -5, 4, 8, 11, 2.6, '#a6a59e');
+      });
+      m.oval(6, -5, 0, 4, 10, 3.5, body, 0.22);
+      m.oval(8, -12, 0, 3.3, 7.5, 3.3, head, -0.12);
+      m.oval(10, -17, 0, 5.5, 4.7, 4.3, head, 0, 9, 20);
+      bill(m, 14, -15, 7.5, 2.6, beak, 1);
+      eye(m, 11, -18, 3.6, true);
+      for (const z of [-2, 3]) {
+        m.oval(-2, 11, z, 1.2, 3, 1.1, beak, -0.25, 4, 7);
+        m.wedge([-3, 14, z - 1.7], [-3, 14, z + 1.7], [-2, 12, z],
+          [3, 14, z], beak);
+      }
+      return;
+    }
     if (id === 'ostrich' || id === 'cassowary') {
       const ostrich = id === 'ostrich';
       m.oval(-4, 3, 0, 13, 10, 8, body);
-      m.oval(-7, 4, 6, 10, 5, 3, wing, -0.12);
+      hingedWing(0, 2, 2.5, () => m.oval(-7, 4, 6, 10, 5, 3, wing, -0.12));
       feather(m, -9, 2, 1, 11, 5, wing);
       m.oval(6, -7, 0, 3.5, ostrich ? 14 : 10, 3, head, 0.18);
       m.oval(8, ostrich ? -18 : -15, 0, 5, 5, 4, head);
@@ -64,8 +125,8 @@ function buildBird(id) {
       m.oval(9, -10, 0, 5, 4, 3, head);
       m.wedge([4, -11, -2], [7, -11, 2], [12, -9, 0], [1, -23, 0], '#d88d43');
       bill(m, 12, -8, 18, 2, beak, -1);
-      m.wedge([4, 0, 3], [-11, 3, 8], [-17, 13, 5], [-14, -8, 15], wing);
-      m.wedge([4, -1, -2], [-9, 3, -8], [-17, 4, -13], [-11, -7, -15], '#52516d');
+      hingedWing(4, 0, 3, () => m.wedge([4, 0, 3], [-11, 3, 8], [-17, 13, 5], [-14, -8, 15], wing), false);
+      hingedWing(4, -1, -2, () => m.wedge([4, -1, -2], [-9, 3, -8], [-17, 4, -13], [-11, -7, -15], '#52516d'), false);
       eye(m, 10, -11, 2.5);
       return;
     }
@@ -75,26 +136,28 @@ function buildBird(id) {
     const raptor = ['falcon', 'hawk', 'eagle'].includes(id);
     const tail = classic ? 8 : id === 'raven' ? 16 : 12;
     feather(m, -8, 2, 1, tail, raptor ? 5 : 4, wing);
-    m.oval(-2, 2, 0, seabird ? 15 : 13, classic ? 13 : 10, 9, body, -0.12, 7, 14);
+    m.oval(-2, 2, 0, seabird ? 15 : 13, classic ? 13 : 10, 9, body, -0.12, 10, 24);
     if (id === 'robin') m.oval(5, 5, 2, 8, 8, 7, '#ed8750', -0.28);
     if (id === 'falcon' || id === 'hawk') {
       m.oval(4, 7, 4, 8, 6, 6, '#edd8b4');
       for (const y of [6, 9, 12]) m.oval(5, y, 8, 4, 0.8, 1.25, '#a3765d', -0.08, 3, 7);
     }
-    if (seabird) {
-      feather(m, 2, 1, 5, 22, 5, wing);
-      m.oval(-5, 0, 8, 12, 4, 3, '#f9efe1', 0.15);
-    } else {
-      m.oval(-6, 4, 8, raptor ? 11 : 9, raptor ? 4 : 5, 3.5, wing, 0.24, 5, 10);
-      feather(m, -5, 4, 9, raptor ? 12 : 8, 3, wing);
-    }
-    if (id === 'pigeon') {
-      m.oval(-5, 3, 11, 1.15, 4, 1.1, '#34475d', -0.62, 4, 8);
-      m.oval(-9, 3, 11, 1.15, 3.5, 1.1, '#34475d', -0.62, 4, 8);
-      m.oval(5, -1, 4, 6, 7, 6, '#66969c', -0.2);
-    }
+    hingedWing(0, seabird ? -1 : 1, 3.5, () => {
+      if (seabird) {
+        feather(m, 2, 1, 5, 22, 5, wing);
+        m.oval(-5, 0, 8, 12, 4, 3, '#f9efe1', 0.15);
+      } else {
+        m.oval(-6, 4, 8, raptor ? 11 : 9, raptor ? 4 : 5, 3.5, wing, 0.24);
+        feather(m, -5, 4, 9, raptor ? 12 : 8, 3, wing);
+      }
+      if (id === 'pigeon') {
+        m.oval(-5, 3, 11, 1.15, 4, 1.1, '#34475d', -0.62, 4, 8);
+        m.oval(-9, 3, 11, 1.15, 3.5, 1.1, '#34475d', -0.62, 4, 8);
+      }
+    });
+    if (id === 'pigeon') m.oval(5, -1, 4, 6, 7, 6, '#66969c', -0.2);
     const hx = classic ? 6 : 7, hy = classic ? -5 : -8;
-    m.oval(hx, hy, 0, classic ? 9 : 7.5, classic ? 9 : 7, classic ? 8 : 6.5, head, 0, 6, 12);
+    m.oval(hx, hy, 0, classic ? 9 : 7.5, classic ? 9 : 7, classic ? 8 : 6.5, head, 0, 9, 20);
     if (id === 'cardinal') {
       m.wedge([1, -11, -3], [8, -12, 4], [10, -9, 0], [0, -23, 0], '#ed3244');
       m.oval(11, -5, 3, 5, 4.4, 4, '#3c2434');
@@ -104,16 +167,49 @@ function buildBird(id) {
     bill(m, hx + 5, hy + 3, seabird ? 12 : id === 'raven' ? 10 : raptor ? 7 : 8, classic ? 5 : 4, beak, raptor ? 4 : 0);
     eye(m, hx + 2, hy - 1, classic ? 7.5 : 6.2, classic || seabird);
   });
+  return { mesh, hinges, poses: new Map([[0, mesh]]) };
 }
 
-export function birdModel(skin) {
+export function birdModel(skin, admin = false, wingAngle = 0) {
   const id = Object.hasOwn(palettes, skin) ? skin : 'default';
-  if (!models.has(id)) models.set(id, buildBird(id));
-  return models.get(id);
+  const key = admin ? id + ':admin' : id;
+  if (!models.has(key)) models.set(key, buildBird(id, admin));
+  const { mesh, hinges, poses } = models.get(key);
+  // Reuse a small set of poses so WebGL buffers and Canvas sprites can be reused.
+  const step = Math.round(Math.max(-1.125, Math.min(0.675, wingAngle)) * WING_POSES_PER_RADIAN);
+  if (!poses.has(step)) {
+    const posed = new Float32Array(mesh);
+    const angle = step / WING_POSES_PER_RADIAN;
+    // Extend the wing from its shoulder during the sweep. A shallow rotation
+    // stays inside the body's silhouette on compact birds like the pigeon.
+    const sweep = angle * (angle < 0 ? 1.25 : 1.8);
+    const sweepCos = Math.cos(sweep), sweepSin = Math.sin(sweep);
+    const extension = 1 + Math.abs(sweepSin) * 0.4;
+    const tiltCos = Math.cos(angle * 0.22), tiltSin = Math.sin(angle * 0.22);
+    const spread = Math.abs(sweepSin) * 0.58;
+    for (const { start, end, x, y, z } of hinges) {
+      const tilt = tiltSin * Math.sign(z);
+      for (let i = start; i < end; i += 6) {
+        const localX = (mesh[i] - x) * extension;
+        const localY = mesh[i + 1] - y, localZ = mesh[i + 2] - z;
+        const foldedY = localY * tiltCos - localZ * tilt;
+        posed[i] = x + localX * sweepCos - foldedY * sweepSin;
+        posed[i + 1] = y + localX * sweepSin + foldedY * sweepCos;
+        posed[i + 2] = z + localY * tilt + localZ * (tiltCos + spread);
+      }
+    }
+    poses.set(step, posed);
+  }
+  return poses.get(step);
 }
 
-export function drawBirdSprite(ctx, skin) {
-  const mesh = birdModel(skin);
-  if (!portrait.has(mesh)) portrait.set(mesh, projectMesh(mesh, -0.06));
-  paintMesh(ctx, portrait.get(mesh), 0, 0, 0, 0.84, 0.84, 0.84);
+export function drawBirdSprite(ctx, skin, admin = false) {
+  const mesh = birdModel(skin, admin);
+  if (!portrait.has(mesh)) portrait.set(mesh, bakeMeshSprite(ctx.canvas.ownerDocument, mesh));
+  const { sprite, left, top, width, height } = portrait.get(mesh);
+  const scale = admin && (crownSeats[skin]?.[1] ?? 0) <= -17 ? 0.6 : 0.84;
+  ctx.save();
+  ctx.rotate(-0.06);
+  ctx.drawImage(sprite, left * scale, top * scale, width * scale, height * scale);
+  ctx.restore();
 }

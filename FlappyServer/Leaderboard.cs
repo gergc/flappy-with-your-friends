@@ -6,13 +6,17 @@ namespace FlappyServer;
 /// All-time best-score leaderboard, persisted as a small JSON file so it
 /// survives restarts (mount a volume in Docker to keep it across containers).
 /// One best per player and mode. Untagged scores still count toward all-time.
-/// Never throws: a scoreboard problem must not take the game down.
+/// The boards are users-only: callers pass an include filter (registered
+/// account names) so guest scores stored before that policy stopped landing
+/// new ones never surface. Never throws: a scoreboard problem must not take
+/// the game down.
 /// </summary>
 public class Leaderboard
 {
     public const int MaxScore = 999_999;
 
-    public enum ScoreMode { Legacy, SinglePlayer, Multiplayer }
+    // Numeric values are stored in the leaderboard file.
+    public enum ScoreMode { Legacy = 0, SinglePlayerEasy = 1, Multiplayer = 2, SinglePlayerHard = 3 }
     public sealed record Entry(string Name, int Score, DateTime WhenUtc);
     private sealed record StoredEntry(string Name, int Score, DateTime WhenUtc, ScoreMode Mode = ScoreMode.Legacy);
 
@@ -53,13 +57,14 @@ public class Leaderboard
         lock (_lock) return _best[mode].GetValueOrDefault(name);
     }
 
-    public List<Entry> Top(int n, ScoreMode? mode = null)
+    public List<Entry> Top(int n, ScoreMode? mode = null, Func<string, bool>? include = null)
     {
         lock (_lock)
         {
             IEnumerable<Entry> entries = mode is { } category
                 ? _best[category].Values
                 : _best.Values.SelectMany(board => board.Values);
+            if (include is not null) entries = entries.Where(e => include(e.Name));
             return entries
                 .OrderByDescending(e => e.Score)
                 .ThenBy(e => e.WhenUtc)

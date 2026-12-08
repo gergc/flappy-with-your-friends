@@ -1,5 +1,5 @@
 // Port of FlappyClient GameRenderer.cs to canvas 2D.
-import { H, GROUND, BIRD_R, PIPE_W, PHASE, COUNTDOWN, GO_SHOW, TICK } from './sim.js';
+import { H, GROUND, PIPE_W, PHASE, COUNTDOWN, GO_SHOW, TICK } from './sim.js';
 
 const SCORE_PALETTES = [
   { top: '#fff4c2', bottom: '#ff9d22', spark: '#fff283' },
@@ -8,6 +8,7 @@ const SCORE_PALETTES = [
   { top: '#f0ffd2', bottom: '#abf52d', spark: '#dafe85' },
 ];
 const SCORE_PULSE_MS = 480;
+const IMPACT_RAY_LENGTHS = [15, 23, 13, 28, 17, 24, 14];
 
 export class ScoreFeedback {
   update(sim, now, animated) {
@@ -28,51 +29,44 @@ export class ScoreFeedback {
 export function drawOverlay(ctx, sim, overlay, ghosts, fps, width, scoreFeedback, crash) {
   ctx.clearRect(0, 0, width, H);
   for (const ghost of ghosts) drawGhostLabel(ctx, ghost);
-  if (crash) drawImpact(ctx, crash, width);
+  if (crash) drawImpact(ctx, crash);
   drawHud(ctx, sim, overlay, fps, width, scoreFeedback);
 }
 
-function drawImpact(ctx, { impact, cameraX, alpha }, width) {
-  const x = impact.x - cameraX;
-  const edge = impact.edgeY;
-  const floor = H - GROUND;
-  ctx.save();
-  ctx.globalAlpha = alpha;
-  ctx.lineWidth = 3;
-  ctx.strokeStyle = '#ff6b54';
-
+function drawImpact(ctx, { impact, cameraX, progress }) {
+  const birdX = impact.x - cameraX;
+  let x = birdX, y = impact.edgeY;
+  let direction = impact.surface === 'ground' || impact.surface === 'lowerPipe' ? -Math.PI / 2 : Math.PI / 2;
   if (impact.pipeX != null) {
     const left = impact.pipeX - cameraX;
-    const top = impact.surface === 'upperPipe' ? 0 : edge;
-    const bottom = impact.surface === 'upperPipe' ? edge : floor;
-    ctx.fillStyle = 'rgba(255, 80, 61, 0.20)';
-    ctx.fillRect(left, top, PIPE_W, bottom - top);
-    ctx.strokeRect(left, top, PIPE_W, bottom - top);
-  } else {
-    const y = Math.max(2, edge);
-    ctx.beginPath();
-    ctx.moveTo(x - 46, y);
-    ctx.lineTo(x + 46, y);
-    ctx.stroke();
+    const right = left + PIPE_W;
+    if (birdX < left || birdX > right) {
+      const upper = impact.surface === 'upperPipe';
+      x = Math.max(left, Math.min(right, birdX));
+      y = Math.max(upper ? 0 : impact.edgeY, Math.min(upper ? impact.edgeY : H - GROUND, impact.y));
+      direction = Math.atan2(impact.y - y, birdX - x);
+    }
   }
 
-  // Pipe collisions compare the bird's horizontal and vertical extents.
-  const left = x - BIRD_R, top = impact.y - BIRD_R, size = 2 * BIRD_R;
-  ctx.strokeStyle = '#321c2a';
-  ctx.lineWidth = 5;
-  ctx.strokeRect(left, top, size, size);
-  ctx.strokeStyle = '#fff0a6';
-  ctx.lineWidth = 2.5;
-  ctx.strokeRect(left, top, size, size);
-
-  const label = { upperPipe: 'Upper pipe', lowerPipe: 'Lower pipe', ground: 'Ground', ceiling: 'Ceiling' }[impact.surface];
-  if (label) {
-    const labelX = Math.max(67, Math.min(width - 67, x));
-    const labelY = Math.max(29, Math.min(floor - 30, impact.y - 27));
-    ctx.fillStyle = '#301f34';
-    ctx.fillRect(labelX - 61, labelY - 18, 122, 25);
-    text(ctx, label, labelX, labelY, 15, '#fff0d2');
+  const spread = 1 - (1 - progress) ** 2;
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, (1 - progress) * 2);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  for (const [index, length] of IMPACT_RAY_LENGTHS.entries()) {
+    const angle = direction + (index - 3) * 0.42;
+    const start = 4 + spread * (index % 2 ? 17 : 24);
+    const end = start + length * (0.85 + 0.77 * spread - 0.95 * progress);
+    const dx = Math.cos(angle), dy = Math.sin(angle);
+    ctx.moveTo(x + dx * start, y + dy * start);
+    ctx.lineTo(x + dx * end, y + dy * end);
   }
+  ctx.strokeStyle = '#8a461f';
+  ctx.lineWidth = 5 - progress * 2;
+  ctx.stroke();
+  ctx.strokeStyle = '#ffdf60';
+  ctx.lineWidth = 2.8 - progress * 1.25;
+  ctx.stroke();
   ctx.restore();
 }
 
@@ -159,7 +153,7 @@ function drawHud(ctx, sim, overlay, fps, vw, scoreFeedback) {
   // mpWaiting: the MP waiting room draws its own ready-up screen over the
   // field, so the canvas's generic "tap to flap" hint would show through it.
   if (sim.state === PHASE.Ready && !sim.mpWaiting) {
-    text(ctx, 'Tap or press Space to flap', cx, 120, 20, '#fff');
+    text(ctx, 'Tap or press Space to flap and start the game', cx, 120, 16, '#fff');
   }
   if (sim.roundFrame != null && sim.roundFrame < COUNTDOWN) {
     const n = Math.ceil((COUNTDOWN - sim.roundFrame) / TICK);
@@ -170,12 +164,6 @@ function drawHud(ctx, sim, overlay, fps, vw, scoreFeedback) {
   }
   if (scoreFeedback && (sim.state === PHASE.Playing || sim.state === PHASE.Countdown)) {
     drawScore(ctx, cx, sim.score, scoreFeedback);
-  }
-  if (sim.state === PHASE.Dead && overlay == null) {
-    text(ctx, 'Game Over', cx, 180, 28, '#fff');
-    text(ctx, 'Score: ' + sim.score, cx, 225, 18, '#fff');
-    text(ctx, 'Flaps: ' + sim.flaps, cx, 250, 16, '#fff');
-    text(ctx, 'Click or press Space to retry', cx, 275, 14, '#fff');
   }
   if (overlay) text(ctx, overlay, cx, H - 40, 15, '#fff');
 

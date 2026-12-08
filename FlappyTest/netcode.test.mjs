@@ -8,13 +8,18 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { PHASE, Sim, COUNTDOWN, TICK, BIRD_X, BIRD_R, PIPE_W, W, MAX_VIEW_WIDTH } from '../FlappyServer/wwwroot/js/sim.js';
-import { MULTIPLAYER_VERSION, ServerClock, RoundPrediction, ghostPosition, updateGhosts } from '../FlappyServer/wwwroot/js/netcode.js';
-import { ScoreFeedback } from '../FlappyServer/wwwroot/js/render.js';
-import { birdModel } from '../FlappyServer/wwwroot/js/birds.js';
+import { PHASE, Sim, COUNTDOWN, TICK, BIRD_X, BIRD_R, PIPE_W, PIPE_SPEED, PIPE_SPACING, W, H, GROUND, MAX_VIEW_WIDTH } from '../FlappyServer/wwwroot/js/sim.js';
+import { MULTIPLAYER_VERSION, ServerClock, RoundPrediction, ghostPosition, ghostFlapFrame, updateGhosts } from '../FlappyServer/wwwroot/js/netcode.js';
+import { drawOverlay, ScoreFeedback } from '../FlappyServer/wwwroot/js/render.js';
+import { birdModel, wingBeat } from '../FlappyServer/wwwroot/js/birds.js';
+import { DEPTH_Y, bakeMeshSprite, makeMesh } from '../FlappyServer/wwwroot/js/mesh.js';
+import { WorldRenderer } from '../FlappyServer/wwwroot/js/world3d.js';
+import { AudioEngine, MUSIC_MAX_LEVEL } from '../FlappyServer/wwwroot/js/audio.js';
 
 const start = { roundId: 10, seed: 1234, startAtMs: 5000, startYOffset: 0, spectating: false };
 const at = frame => frame * 1000 / TICK + 0.01;
+const birdSkins = ['default', 'pigeon', 'robin', 'cardinal', 'raven', 'falcon', 'goose', 'hawk', 'eagle',
+  'albatross', 'cassowary', 'ostrich', 'quetzalcoatlus'];
 
 function makeRound() {
   const clock = new ServerClock();
@@ -31,7 +36,7 @@ function capture(sim, bird = {}) {
       pipes: sim.pipes.map(p => ({ x: p.X, gapY: p.GapY, gap: p.Gap })),
     },
     players: [{ playerId: 1, name: 'Pilot', skin: 'default', x: sim.worldX(),
-      y: sim.birdY, v: sim.birdV, angle: sim.birdAngle, score: 0, inputAck: 0, ...bird }],
+      y: sim.birdY, v: sim.birdV, angle: sim.birdAngle, score: 0, inputAck: 0, flapFrame: sim.flapFrame, ...bird }],
   };
 }
 
@@ -55,6 +60,7 @@ test('an alive checkpoint replays pending inputs, and an ack removes rejected pr
   assert.equal(flap.seq, 1);
   assert.equal(round.sim.birdV, -340, 'the player feels immediate feedback');
   assert.equal(round.sim.birdAngle, -0.5);
+  assert.equal(round.sim.flapFrame, flap.frame, 'the visual stroke starts with the immediately predicted flap');
 
   while (server.frame < 820) server.step();
   server.birdY = 260;
@@ -73,6 +79,7 @@ test('an alive checkpoint replays pending inputs, and an ack removes rejected pr
   assert.equal(round.sim.birdY, withReplay.birdY);
   assert.equal(round.sim.birdV, withReplay.birdV);
   assert.equal(round.sim.birdAngle, withReplay.birdAngle);
+  assert.equal(round.sim.flapFrame, withReplay.flapFrame, 'replayed inputs keep the correct animation tick');
 
   while (server.frame < target + 1) server.step();
   const rejected = capture(server, { inputAck: flap.seq, score: 2 });
@@ -82,6 +89,7 @@ test('an alive checkpoint replays pending inputs, and an ack removes rejected pr
   assert.equal(round.sim.birdY, server.birdY);
   assert.equal(round.sim.birdAngle, server.birdAngle);
   assert.equal(round.sim.score, 2);
+  assert.equal(round.sim.flapFrame, null, 'an acknowledged but rejected flap does not keep animating');
   assert.equal(round.reconcile(live, at(server.frame)), false, 'ignore an older checkpoint');
   assert.equal(round.reconcile({ ...rejected, roundId: 9 }, at(server.frame)), false);
 });
@@ -117,19 +125,23 @@ test('a suspended client resumes from the new course and only confirmed death en
 test('coalesced checkpoints keep distinct players and interpolate by tick', () => {
   const ghosts = new Map();
   const players = [
-    { playerId: 1, name: 'Bird', x: 100, y: 40, angle: -0.5 },
+    { playerId: 1, name: 'Bird', x: 100, y: 40, angle: -0.5, flapFrame: 7 },
     { playerId: 2, name: 'Bird', x: 100, y: 80, angle: -0.25 },
   ];
   updateGhosts(ghosts, { frame: 10, players });
   updateGhosts(ghosts, { frame: 50,
     players: [
-      { ...players[0], x: 140, y: 80, angle: 0.5 },
+      { ...players[0], x: 140, y: 80, angle: 0.5, flapFrame: 38 },
       { ...players[1], x: 120, y: 120, angle: 0.75, deathFrame: 30 },
     ] });
   assert.deepEqual(ghostPosition(ghosts.get(1), 30), { x: 120, y: 60, angle: 0, dead: false });
   assert.deepEqual(ghostPosition(ghosts.get(2), 20), { x: 110, y: 90, angle: 0, dead: false });
   assert.deepEqual(ghostPosition(ghosts.get(2), 40), { x: 120, y: 110, angle: 0.5, dead: true });
   assert.deepEqual(ghostPosition(ghosts.get(2), 70), { x: 120, y: 120, angle: 0.75, dead: true });
+  assert.equal(ghostFlapFrame(ghosts.get(1), 6), undefined);
+  assert.equal(ghostFlapFrame(ghosts.get(1), 30), 7);
+  assert.equal(ghostFlapFrame(ghosts.get(1), 38), 38);
+  assert.equal(ghostFlapFrame(ghosts.get(2), 40), undefined);
   updateGhosts(ghosts, { frame: 60, players: [players[0]] });
   assert.equal(ghosts.has(2), false);
 
@@ -203,20 +215,238 @@ test('the solo crash marker identifies the pipe edge that hit the original bird 
   assert.equal(sim.impact, impact);
 });
 
+test('impact rays spread from the contact point into open space and fade', () => {
+  function burst(impact, progress) {
+    const rays = [];
+    let start;
+    const ctx = {
+      clearRect() {}, save() {}, restore() {}, beginPath() {}, stroke() {},
+      moveTo(x, y) { start = { x, y }; },
+      lineTo(x, y) { rays.push({ start, end: { x, y } }); },
+    };
+    drawOverlay(ctx, { state: PHASE.Playing }, null, [], null, W, null, { impact, cameraX: 100, progress });
+    return { rays, alpha: ctx.globalAlpha };
+  }
+
+  const floor = H - GROUND;
+  const ground = { surface: 'ground', x: 170, y: floor - BIRD_R, edgeY: floor };
+  const early = burst(ground, 0);
+  const late = burst(ground, 0.85);
+  assert.equal(early.rays.length, 7);
+  assert.ok(early.rays.every(ray => ray.end.y < ray.start.y && ray.start.y < floor));
+  assert.ok(late.rays[3].start.y < early.rays[3].start.y);
+  assert.ok(late.alpha < early.alpha);
+
+  const pipe = { surface: 'upperPipe', x: 194, y: 250, edgeY: 280, pipeX: 200 };
+  assert.ok(burst(pipe, 0).rays.every(ray => ray.end.x < ray.start.x && ray.start.x < 100));
+  assert.ok(burst({ ...pipe, x: 212, y: 285 }, 0).rays.every(ray => ray.end.y > ray.start.y && ray.start.y > 280));
+});
+
 test('each equipped species has a distinct finite 3D mesh', () => {
-  const ids = ['default', 'pigeon', 'robin', 'cardinal', 'raven', 'falcon', 'hawk', 'eagle',
-    'albatross', 'cassowary', 'ostrich', 'quetzalcoatlus'];
   const shapes = new Set();
-  for (const id of ids) {
+  for (const id of birdSkins) {
     const mesh = birdModel(id);
     assert.equal(mesh.length % 18, 0);
     assert.ok(mesh.length > 0 && mesh.every(Number.isFinite));
     const positions = mesh.filter((_, i) => i % 6 < 3);
     assert.ok(positions.some((n, i) => i % 3 === 2 && n > 0));
+    const crowned = birdModel(id, true);
+    const stroke = birdModel(id, false, -1);
+    assert.ok(crowned.length > mesh.length && crowned.every(Number.isFinite));
+    assert.deepEqual(crowned.slice(-mesh.length), mesh, `${id} retains its body geometry when crowned`);
+    assert.equal(stroke.length, mesh.length);
+    assert.ok(stroke.some((value, i) => value !== mesh[i]), `${id} has a wing that moves`);
+    assert.ok(stroke.every((value, i) => i % 6 < 3 || value === mesh[i]));
+    const crownedStroke = birdModel(id, true, -1);
+    const crownLength = crowned.length - mesh.length;
+    assert.deepEqual(crownedStroke.slice(0, crownLength), crowned.slice(0, crownLength));
+    assert.deepEqual(crownedStroke.slice(crownLength), stroke);
     shapes.add(positions.join(','));
   }
-  assert.equal(shapes.size, ids.length);
+  assert.equal(shapes.size, birdSkins.length);
   assert.equal(birdModel('unknown-species'), birdModel('default'));
+});
+
+test('each bird exposes its wings beyond the body silhouette during both parts of a flap', () => {
+  function silhouette(mesh) {
+    let image;
+    const canvas = { getContext: () => ({
+      createImageData: (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
+      putImageData: pixels => { image = pixels; },
+    }) };
+    const { left, top, width, height } = bakeMeshSprite({ createElement: () => canvas }, mesh);
+    const visible = new Set();
+    for (let y = 0; y < height; y++) {
+      const row = Math.floor((y + 0.5) * image.height / height);
+      for (let x = 0; x < width; x++) {
+        const column = Math.floor((x + 0.5) * image.width / width);
+        if (image.data[(row * image.width + column) * 4 + 3]) visible.add(`${left + x},${top + y}`);
+      }
+    }
+    return visible;
+  }
+
+  for (const skin of birdSkins) {
+    for (const admin of [false, true]) {
+      const resting = silhouette(birdModel(skin, admin));
+      for (const seconds of [0.07, 0.205]) {
+        const stroke = silhouette(birdModel(skin, admin, wingBeat(TICK * seconds, 0)));
+        const outsideRest = [...stroke].filter(pixel => !resting.has(pixel)).length;
+        assert.ok(outsideRest >= resting.size * 0.08, `${skin} has a visible stroke at ${seconds}s`);
+      }
+    }
+  }
+});
+
+test('a flap drives one downstroke and recovery, then returns to the resting wings', () => {
+  const solo = new Sim(42);
+  assert.equal(solo.flapFrame, null);
+  solo.flap();
+  const flap = solo.flapFrame;
+  assert.equal(flap, 0);
+  assert.equal(wingBeat(flap, flap), 0);
+  assert.ok(wingBeat(flap + TICK * 0.07, flap) < -1);
+  assert.ok(wingBeat(flap + TICK * 0.11, flap) < -1);
+  assert.ok(wingBeat(flap + TICK * 0.205, flap) > 0.6);
+  assert.equal(wingBeat(flap + TICK * 0.31, flap), 0);
+  solo.reset();
+  assert.equal(solo.flapFrame, null);
+});
+
+test('the title picks five to ten clouds with varied heights and drift in both directions', t => {
+  let random = () => 0.01;
+  t.mock.method(Math, 'random', () => random());
+  const canvas = { getContext: () => null };
+  const sparse = new WorldRenderer(canvas, { transparent: true });
+  random = () => 0.95;
+  const dense = new WorldRenderer(canvas, { transparent: true });
+  assert.equal(sparse.titleClouds.length, 5);
+  assert.equal(dense.titleClouds.length, 10);
+  for (const scene of [sparse, dense]) {
+    assert.ok(scene.titleClouds.some(c => c.speed < 0));
+    assert.ok(scene.titleClouds.some(c => c.speed > 0));
+  }
+  let sample = 0;
+  random = () => (++sample * 37 % 101) / 101;
+  const scattered = new WorldRenderer(canvas, { transparent: true });
+  assert.ok(new Set(scattered.titleClouds.map(c => c.y)).size > 1);
+
+  const width = 320;
+  function visibleClouds(time) {
+    sparse.drawMenuForeground(width, time);
+    return sparse.objects.slice(2, -6).filter(c => c.x >= 0 && c.x < width);
+  }
+  const clouds = visibleClouds(0);
+  const moved = visibleClouds(0.75);
+  assert.equal(moved.length, 5);
+  for (const [i, cloud] of moved.entries()) {
+    assert.equal(cloud.y, clouds[i].y);
+    assert.equal(Math.sign(cloud.x - clouds[i].x), Math.sign(sparse.titleClouds[i].speed));
+  }
+  const first = sparse.titleClouds[0];
+  const seam = width * (1 - first.position) / first.speed;
+  for (const time of [seam - 0.1, seam + 0.1]) {
+    assert.equal(visibleClouds(time).length, 5);
+    assert.equal(Math.abs(sparse.objects[2].x - sparse.objects[3].x), width,
+      'a cloud crossing the edge also draws its clipped portion on the opposite edge');
+  }
+});
+
+test('the title birds lift during slower flaps, glide down, and repeat sooner', () => {
+  const scene = new WorldRenderer({ getContext: () => null }, { transparent: true });
+  function pose(time, animate = true) {
+    scene.drawMenuForeground(320, time, animate);
+    return scene.objects.at(-6);
+  }
+  const resting = birdModel('cardinal');
+  const start = pose(0);
+  const lifting = pose(0.2);
+  const crest = pose(0.42);
+  const gliding = pose(0.75);
+  assert.equal(start.mesh, resting);
+  assert.notEqual(lifting.mesh, resting);
+  assert.ok(crest.y < lifting.y && lifting.y < start.y);
+  assert.ok(lifting.angle < 0 && gliding.angle > 0);
+  assert.ok(gliding.y > crest.y && gliding.y < start.y);
+  assert.equal(gliding.mesh, resting);
+  const nextBeat = pose(1.2);
+  assert.notEqual(nextBeat.mesh, resting, 'the next stroke starts sooner than on the prior title build');
+  assert.equal(pose(1.2, false).mesh, resting);
+});
+
+test('landscape pines are rooted at the ground and hill slopes, with smaller trees at a distance', () => {
+  const world = new WorldRenderer({ getContext: () => null });
+  world.landscape(1000, 125, 3);
+  const pine = world.objects.find(item => item.z === -9).mesh;
+  const trunkBase = Math.max(...pine.filter((_, i) => i % 6 === 1));
+  const sizes = { far: [], near: [], ground: [] };
+  let ridge, radiusZ;
+  for (const item of world.objects) {
+    if (item.z === -410 || item.z === -220) {
+      ridge = item;
+      radiusZ = item.sz * Math.max(...item.mesh.filter((_, i) => i % 6 === 2));
+    }
+    if (item.mesh !== pine) continue;
+    const rootY = item.y + trunkBase * item.sy;
+    let surfaceY = H - GROUND, layer = 'ground';
+    if (item.z < -100) {
+      const dx = (item.x - ridge.x) / ridge.sx, dz = (item.z - ridge.z) / radiusZ;
+      surfaceY = ridge.y - ridge.sy * Math.sqrt(1 - dx ** 2 - dz ** 2);
+      layer = ridge.z === -410 ? 'far' : 'near';
+    }
+    assert.ok(rootY >= surfaceY && rootY < surfaceY + 3, `${layer} roots meet their surface`);
+    sizes[layer].push(item.sy);
+  }
+  assert.ok(Object.values(sizes).every(layer => layer.length > 0));
+  assert.ok(Math.max(...sizes.far) < Math.min(...sizes.near));
+  assert.ok(Math.max(...sizes.near) < Math.min(...sizes.ground));
+});
+
+test('rounded meshes share lighting at their seams and retain hard edges at pipe caps', () => {
+  const oval = makeMesh(m => m.oval(0, 0, 0, 8, 4, 2, '#ffbb55', 0.3));
+  const colors = new Map();
+  for (let i = 0; i < oval.length; i += 6) {
+    const point = oval.slice(i, i + 3).join(',');
+    const color = oval.slice(i + 3, i + 6).join(',');
+    if (colors.has(point)) assert.equal(color, colors.get(point));
+    colors.set(point, color);
+  }
+  assert.ok(new Set(colors.values()).size > 8);
+  assert.ok(Array.from({ length: oval.length / 18 }, (_, face) => {
+    const i = face * 18;
+    return oval[i + 3] !== oval[i + 9] && oval[i + 9] !== oval[i + 15];
+  }).some(Boolean));
+
+  const pipe = makeMesh(m => m.cylinder(30, 18, '#47ac83'));
+  assert.deepEqual(pipe.slice(0, 3), pipe.slice(42, 45), 'the top cap and side share the same rim');
+  assert.notDeepEqual(pipe.slice(3, 6), pipe.slice(45, 48), 'the cap and wall have different surface normals');
+});
+
+test('fallback sprites blend vertex colors and hide farther surfaces', () => {
+  let image;
+  const canvas = { getContext: () => ({
+    createImageData: (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
+    putImageData: pixels => { image = pixels; },
+  }) };
+  const vertices = new Float32Array([
+    0, -5 * DEPTH_Y, 5, 1, 0, 0,
+    12, -5 * DEPTH_Y, 5, 0, 1, 0,
+    0, 12 - 5 * DEPTH_Y, 5, 1, 0, 0,
+    0, 0, 0, 0, 0, 1,
+    12, 0, 0, 0, 0, 1,
+    0, 12, 0, 0, 0, 1,
+  ]);
+  const bounds = bakeMeshSprite({ createElement: () => canvas }, vertices);
+  function sample(x, y) {
+    const column = Math.floor((x - bounds.left) * image.width / bounds.width);
+    const row = Math.floor((y - bounds.top) * image.height / bounds.height);
+    const index = (row * image.width + column) * 4;
+    return image.data.slice(index, index + 4);
+  }
+  const [r1, g1, b1, alpha1] = sample(2, 2);
+  const [r2, g2, b2, alpha2] = sample(8, 2);
+  assert.ok(r1 > r2 && g1 < g2);
+  assert.deepEqual([b1, b2, alpha1, alpha2], [0, 0, 255, 255]);
 });
 
 test('single-player pipe history survives widening the view', () => {
@@ -231,6 +461,134 @@ test('single-player pipe history survives widening the view', () => {
   assert.ok(behindBird.X + MAX_VIEW_WIDTH - W + PIPE_W > 0, 'the pipe is visible after widening');
   assert.deepEqual(sim.pipes, [behindBird, upcoming]);
   assert.equal(sim.score, 0, 'keeping a passed pipe does not score it again');
+});
+
+test('Hard solo gets a longer approach at the speed cap while Easy and multiplayer retain the regular start', () => {
+  const easy = new Sim(42);
+  const hard = new Sim(42, { difficulty: 'hard' });
+  easy.flap();
+  hard.flap();
+  easy.step();
+  hard.step();
+  assert.equal(easy.speed(), PIPE_SPEED);
+  assert.equal(hard.speed(), PIPE_SPEED * 1.8);
+  assert.ok(hard.distance > easy.distance);
+  assert.equal(hard.pipes[0].Gap, easy.pipes[0].Gap);
+  assert.equal(hard.pipes[0].GapY, easy.pipes[0].GapY);
+  assert.equal(hard.birdY, easy.birdY);
+  assert.equal(easy.birdX, BIRD_X);
+  assert.ok(Math.abs(easy.pipes[0].X + easy.distance - (W + 40)) < 0.001);
+  assert.ok(hard.birdX < easy.birdX);
+  assert.equal(hard.worldX(), hard.distance + hard.birdX);
+  assert.ok((hard.pipes[0].X - hard.birdX - BIRD_R) / hard.speed() > 1);
+  hard.reset();
+  assert.equal(hard.speed(), PIPE_SPEED * 1.8);
+  hard.multiplayer = true;
+  assert.equal(hard.speed(), PIPE_SPEED);
+  assert.equal(hard.birdX, BIRD_X);
+});
+
+test('Hard solo can clear first pipes near both extremes of the gap range', () => {
+  const openings = [
+    { seed: 307, flaps: [60, 96], checkGap: y => y < 61 },
+    { seed: 43, flaps: [276], checkGap: y => y > 299 },
+  ];
+  for (const { seed, flaps, checkGap } of openings) {
+    const hard = new Sim(seed, { difficulty: 'hard' });
+    hard.flap();
+    hard.step();
+    assert.ok(checkGap(hard.pipes[0].GapY));
+    while (hard.frame < TICK * 2 && hard.state === PHASE.Playing && hard.score === 0) {
+      if (flaps.includes(hard.frame)) hard.flap();
+      hard.step();
+    }
+    assert.equal(hard.score, 1, 'first pipe cleared for seed ' + seed);
+  }
+});
+
+test('Pipe spacing follows scroll speed from the beginning of a Hard run', () => {
+  const easy = new Sim(43);
+  const hard = new Sim(43, { difficulty: 'hard' });
+  for (let level = 0; level <= 12; level++) {
+    easy.spawned = hard.spawned = level * 4;
+    assert.equal(easy.speed(), PIPE_SPEED * (1 + Math.min(0.8, level * 0.08)));
+    assert.equal(easy.spacing(), Math.max(330, PIPE_SPACING - level * 10));
+    assert.equal(hard.speed(), PIPE_SPEED * 1.8);
+    assert.equal(hard.spacing(), 330);
+  }
+  hard.reset();
+  hard.flap();
+  while (hard.pipes.length < 2 && hard.frame < TICK * 2 && hard.state === PHASE.Playing) {
+    if (hard.frame === 276) hard.flap();
+    hard.step();
+  }
+  assert.equal(hard.pipes.length, 2);
+  assert.ok(Math.abs(hard.pipes[1].X - hard.pipes[0].X - 330) < 0.001);
+});
+
+test('Only Hard solo caps vertical changes between pipe opening centers', () => {
+  const gapCenter = pipe => pipe.GapY + pipe.Gap / 2;
+  for (const seed of [42, 43, 307]) {
+    const easy = new Sim(seed);
+    const hard = new Sim(seed, { difficulty: 'hard' });
+    const multiplayer = new Sim(seed, { difficulty: 'hard' });
+    multiplayer.multiplayer = true;
+    let largestEasyShift = 0;
+    for (let i = 0; i < 64; i++) {
+      for (const sim of [easy, hard, multiplayer]) sim.addPipe(W);
+      const pipe = hard.pipes[i];
+      assert.equal(pipe.Gap, easy.pipes[i].Gap);
+      assert.deepEqual(multiplayer.pipes[i], easy.pipes[i]);
+      if (i === 0) {
+        assert.deepEqual(pipe, easy.pipes[i]);
+        continue;
+      }
+      assert.ok(pipe.GapY >= 60 && pipe.GapY + pipe.Gap <= H - GROUND - 60);
+      assert.ok(Math.abs(gapCenter(pipe) - gapCenter(hard.pipes[i - 1])) <= 90);
+      largestEasyShift = Math.max(largestEasyShift, Math.abs(gapCenter(easy.pipes[i]) - gapCenter(easy.pipes[i - 1])));
+    }
+    assert.ok(largestEasyShift > 90);
+    hard.reset();
+    hard.addPipe(W);
+    assert.deepEqual(hard.pipes[0], easy.pipes[0]);
+  }
+});
+
+test('A run can start directly at the fastest recorded music phase', () => {
+  const audio = new AudioEngine();
+  const clips = [];
+  audio.ctx = {};
+  audio.phases = Array.from({ length: 5 }, (_, i) => ({ number: i + 1 }));
+  audio._playClip = (...args) => clips.push(args);
+  audio.startRun(MUSIC_MAX_LEVEL);
+  assert.equal(audio.pending, 4);
+  audio.startRun();
+  assert.equal(audio.pending, 0);
+  assert.deepEqual(clips, [['entry', 4, 0], ['entry', 0, 0]]);
+});
+
+test('Title loop timing starts on the first repeat of the decoded audio', () => {
+  const audio = new AudioEngine();
+  const duration = 11.375;
+  audio.buf.title = { duration };
+  audio.mode = 'track';
+  audio.cur = { name: 'title' };
+  audio._titleStartAt = 2;
+  audio.ctx = { state: 'running', currentTime: 1.75 };
+  assert.equal(audio.titleLoopAge(), null);
+  audio.ctx.currentTime = 2 + duration - 0.01;
+  assert.equal(audio.titleLoopAge(), null);
+  audio.ctx.currentTime = 2 + duration;
+  assert.equal(audio.titleLoopAge(), 0);
+  audio.ctx.currentTime = 2 + duration + 0.25;
+  assert.equal(audio.titleLoopAge(), 0.25);
+  audio.ctx.currentTime = 2 + 2 * duration + 0.5;
+  assert.equal(audio.titleLoopAge(), 0.5);
+  audio.ctx.state = 'suspended';
+  assert.equal(audio.titleLoopAge(), null);
+  audio.ctx.state = 'running';
+  audio.cur.name = 'lobby';
+  assert.equal(audio.titleLoopAge(), null);
 });
 
 function orderedDelay(pattern) {
