@@ -7,7 +7,7 @@ namespace FlappyCore;
 public static class Protocol
 {
     public const int MaxPlayers = 8;
-    public const int MultiplayerVersion = 2;
+    public const int MultiplayerVersion = 3;
 
     public static readonly JsonSerializerOptions Json = new()
     {
@@ -106,7 +106,7 @@ public static class Protocol
     public sealed record CourseState(double Distance, int Spawned, int RngState, PipeState[] Pipes);
     public sealed record PipeState(double X, double GapY, double Gap);
     public sealed record BirdState(int PlayerId, string Name, string Skin, double X, double Y,
-        double V, int Score, int? DeathFrame, int InputAck);
+        double V, double Angle, int Score, int? DeathFrame, int InputAck);
 
     public class FlapSoundMsg : Message
     {

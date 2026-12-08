@@ -9,9 +9,10 @@ internal sealed class GameOutbox(WebSocket socket) : IDisposable
 {
     private const int MaxControls = 32;
     private const int MaxSounds = 8;
+    private const int SoundLifetimeMs = 250;
     private readonly object _gate = new();
     private readonly Queue<string> _controls = new();
-    private readonly Queue<string> _sounds = new();
+    private readonly Queue<(string Json, long ExpiresAt)> _sounds = new();
     private string? _snapshot;
     private string? _lobby;
     private readonly CancellationTokenSource _lifetime = new();
@@ -54,7 +55,7 @@ internal sealed class GameOutbox(WebSocket socket) : IDisposable
         lock (_gate)
         {
             if (_sounds.Count == MaxSounds) _sounds.Dequeue();
-            _sounds.Enqueue(json);
+            _sounds.Enqueue((json, Environment.TickCount64 + SoundLifetimeMs));
         }
         _wake.Writer.TryWrite(0);
     }
@@ -88,7 +89,10 @@ internal sealed class GameOutbox(WebSocket socket) : IDisposable
             if (_controls.TryDequeue(out var control)) return control;
             if (_lobby is { } lobby) { _lobby = null; return lobby; }
             if (_snapshot is { } snapshot) { _snapshot = null; return snapshot; }
-            return _sounds.TryDequeue(out var sound) ? sound : null;
+            long now = Environment.TickCount64;
+            while (_sounds.TryDequeue(out var sound))
+                if (now < sound.ExpiresAt) return sound.Json;
+            return null;
         }
     }
 

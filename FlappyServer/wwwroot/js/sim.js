@@ -11,6 +11,10 @@ export const COUNTDOWN = 240 * 3, GO_SHOW = 144;
 export const PHASE = { Ready: 0, Countdown: 1, Playing: 2, Dead: 3 };
 const MULTIPLAYER_PIPE_HISTORY = 1600;
 
+export function clampBirdAngle(angle) {
+  return Math.max(-0.5, Math.min(1.2, angle));
+}
+
 export class Sim {
   constructor(seed) {
     this.seed = BigInt.asUintN(32, BigInt(seed));
@@ -24,13 +28,13 @@ export class Sim {
     this.state = PHASE.Ready;
     this.birdY = this.baseY();
     this.birdV = 0;
+    this.birdAngle = 0;
     this.score = 0;
     this.frame = 0;
     this.spawned = 0;
     this.distance = 0;
     this.deathWorldX = null;
     this.pipes = [];
-    this.landed = false;         // death-drop: bird has hit the ground
   }
 
   baseY() { return H / 2 - 40 + this.startYOffset; }
@@ -52,7 +56,17 @@ export class Sim {
   flap() {
     if (this.state === PHASE.Dead || this.state === PHASE.Countdown) return;
     if (this.state === PHASE.Ready) this.state = PHASE.Playing;
-    this.birdV = FLAP;
+    this.setBirdVelocity(FLAP);
+  }
+
+  setBirdVelocity(velocity) {
+    this.birdV = velocity;
+    this.birdAngle = clampBirdAngle(velocity / 400);
+  }
+
+  advanceBird() {
+    this.setBirdVelocity(Math.min(TERM, this.birdV + GRAV * DT));
+    this.birdY += this.birdV * DT;
   }
 
   restoreCourse(frame, course) {
@@ -64,11 +78,12 @@ export class Sim {
   }
 
   fallAfterDeath() {
-    if (this.landed) return;
-    this.birdV = Math.min(TERM, this.birdV + GRAV * DT);
-    this.birdY += this.birdV * DT;
+    this.advanceBird();
     const floor = H - GROUND - BIRD_R;
-    if (this.birdY >= floor) { this.birdY = floor; this.birdV = 0; this.landed = true; }
+    if (this.birdY >= floor) {
+      this.birdY = floor;
+      this.setBirdVelocity(0);
+    }
   }
 
   step() {
@@ -90,10 +105,7 @@ export class Sim {
       if (!this.multiplayer) return;
     }
 
-    if (this.state === PHASE.Playing) {
-      this.birdV = Math.min(TERM, this.birdV + GRAV * DT);
-      this.birdY += this.birdV * DT;
-    }
+    if (this.state === PHASE.Playing) this.advanceBird();
 
     const last = this.pipes.length ? this.pipes[this.pipes.length - 1] : null;
     if (!last || last.X < W - this.spacing()) this.addPipe(last ? last.X + this.spacing() : W + 40);

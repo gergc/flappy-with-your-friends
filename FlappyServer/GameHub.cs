@@ -10,6 +10,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private const int CountdownLeadMs = 600;
     private const int ReadyGraceMs = 250;
     private const int SnapshotIntervalMs = 50;
+    private const int ResultsDelayFrames = GameSim.TickRate * 3 / 4;
     private const int MaxFlapsPerSecond = 20;
     private const int MaxAheadFrames = 96;
     private const int MaxLateFrames = 60;
@@ -47,6 +48,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         public long Seed { get; } = seed;
         public long StartAtMs { get; } = startAtMs;
         public int Frame;
+        public int? ResultsFrame;
         public long LastSnapshotMs = startAtMs - CountdownLeadMs;
         public readonly Dictionary<int, Racer> Racers = new();
     }
@@ -69,7 +71,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         public int InputAck => Pending.TryPeek(out var next) ? next.Seq - 1 : LastReceived;
 
         public Protocol.BirdState Snapshot() => new(Client.Id, Client.Name, Client.Skin,
-            Sim.DeathWorldX ?? Sim.WorldX, Sim.BirdY, Sim.BirdV, Sim.Score, DeathFrame, InputAck);
+            Sim.DeathWorldX ?? Sim.WorldX, Sim.BirdY, Sim.BirdV, Sim.BirdAngle, Sim.Score, DeathFrame, InputAck);
     }
 
     public int PlayerCount() { lock (_gate) return _clients.Count; }
@@ -281,10 +283,12 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 while (round.Frame < target)
                 {
                     Step(round);
-                    if (round.Racers.Values.All(r => r.DeathFrame is not null)) break;
+                    if (round.ResultsFrame is null && round.Racers.Values.All(r => r.DeathFrame is not null))
+                        round.ResultsFrame = round.Frame + ResultsDelayFrames;
+                    if (round.Frame >= round.ResultsFrame) break;
                 }
 
-                if (round.Racers.Values.All(r => r.DeathFrame is not null))
+                if (round.Frame >= round.ResultsFrame)
                 {
                     scoreWrites = round.Racers.Values.Select(r => r.ScoreWrite).ToArray();
                     Publish(round);
@@ -298,8 +302,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             }
         }
 
-        // Leave time for the confirmed death animation before opening results.
-        await Task.WhenAll(Task.WhenAll(scoreWrites), Task.Delay(750));
+        await Task.WhenAll(scoreWrites);
         lock (_gate)
         {
             if (_round != round) return;

@@ -1,7 +1,7 @@
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
 import { Sim, PHASE, W, BIRD_X, TICK } from './sim.js';
 import { MULTIPLAYER_VERSION, ServerClock, RoundPrediction, updateGhosts, ghostPosition } from './netcode.js';
-import { draw, drawBirdSprite, birdScreenX, skinColors } from './render.js';
+import { draw, drawBirdSprite, birdScreenX, skinColors, ScoreFeedback } from './render.js';
 import { AudioEngine, TITLE_BPM } from './audio.js';
 
 const $ = id => document.getElementById(id);
@@ -489,6 +489,7 @@ function startMP() {
 
 // ---------- multiplayer ----------
 function connect() {
+  ws?.close();
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
   const socket = ws = new WebSocket(proto + location.host + '/ws');
   socket.onopen = () => {
@@ -501,8 +502,8 @@ function connect() {
   };
   socket.onclose = () => {
     if (ws === socket && screen === 'game' && mp) {
-      flashJoin('Connection lost — back to menu.');
       leaveToMenu();
+      flashJoin('Connection lost. Rejoin the lobby to play again.');
     }
   };
 }
@@ -917,6 +918,7 @@ $('btn-join-next-rs').addEventListener('click', joinNextGame);
 // below is only the fixed physics tick that keeps every MP client's
 // simulation bit-identical; it is not a frame-rate target.
 let acc = 0, last = performance.now();
+const scoreFeedback = new ScoreFeedback();
 
 function loop(now) {
   requestAnimationFrame(loop);
@@ -930,7 +932,7 @@ function loop(now) {
     round.advance(now);
     sim.roundFrame = round.timeline(now);
     sim.renderY = sim.birdY + round.yOffset;
-    sim.renderV = sim.birdV + round.vOffset;
+    sim.renderAngle = sim.birdAngle + round.angleOffset;
   } else {
     acc += Math.min(dtMs, 60000);
     const stepMs = 1000 / TICK;
@@ -1005,7 +1007,7 @@ function loop(now) {
       if (g.id === myPlayerId) continue;
       const pos = ghostPosition(g, remoteFrame);
       ghostList.push({
-        Name: g.name, Y: pos.y, Dead: pos.dead, ScreenX: pos.x - camPan,
+        Name: g.name, Y: pos.y, Angle: pos.angle, Dead: pos.dead, ScreenX: pos.x - camPan,
         Leader: g === leader, Skin: g.skin,
       });
     }
@@ -1015,8 +1017,10 @@ function loop(now) {
     const merged = mergeLiveScores(lastLobbyPlayers.filter(p => !p.spectator));
     if (!$('sidebar').hidden) renderPlayerList($('roster'), merged);
   }
+  const showScore = liveScoreEnabled && !sim.hideBird;
+  const score = scoreFeedback.update(sim, now, showScore && !motionPreference?.matches);
   draw(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, camPan, mySkin(), viewW,
-       liveScoreEnabled && !sim.hideBird);
+       showScore ? score : null);
 
   frames++;
   if (now - fpsAt >= 500) { fps = Math.round(frames * 1000 / (now - fpsAt)); frames = 0; fpsAt = now; }
@@ -1054,12 +1058,11 @@ $('btn-lb-back').addEventListener('click', () => { show('menu'); if (audio.ctx) 
 // clock when the music is running (free-running the same tempo before the
 // first user gesture unlocks audio).
 const menuTitle = document.querySelector('#menu .title');
-const reduceMotion = window.matchMedia
-  ? window.matchMedia('(prefers-reduced-motion: reduce)').matches : false;
+const motionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 let menuTitleTransform = '';
 function animateMenu(nowMs) {
   if (!menuTitle) return;
-  const hidden = $('menu').hidden || reduceMotion;
+  const hidden = $('menu').hidden || motionPreference?.matches;
   if (hidden) {
     if (menuTitleTransform) { menuTitle.style.transform = ''; menuTitleTransform = ''; }
     return;

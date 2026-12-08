@@ -58,6 +58,8 @@ internal static class MultiplayerTimingTests
                 && Math.Abs(bird.GetProperty("y").GetDouble() - reference.BirdY) < 1e-8
                 && Math.Abs(bird.GetProperty("v").GetDouble() - reference.BirdV) < 1e-8,
                 "the server applied the flap at its requested tick while another socket's roundStart was blocked");
+            check(Math.Abs(bird.GetProperty("angle").GetDouble() - reference.BirdAngle) < 1e-8,
+                "snapshots report the authoritative pitch at the same tick as position and velocity");
 
             // An otherwise valid input that misses its target is played at the next
             // unstepped server frame. The ack covers the physics that actually ran.
@@ -80,6 +82,8 @@ internal static class MultiplayerTimingTests
                 && latest.GetProperty("players").EnumerateArray()
                     .Select(p => p.GetProperty("playerId").GetInt32()).ToHashSet().SetEquals(new[] { pilotId, slowId }),
                 "a blocked peer resumes with a complete recent checkpoint covering every player");
+            await Task.Delay(80, timeout.Token);
+            check(slow.SoundsSent == 0, "a recovered socket does not replay expired flap sounds");
         }
         finally
         {
@@ -106,6 +110,8 @@ internal static class MultiplayerTimingTests
         private readonly Channel<string> _incoming = Channel.CreateUnbounded<string>();
         private readonly Channel<string> _outgoing = Channel.CreateUnbounded<string>();
         private readonly Dictionary<string, SendBlock> _blocks = new();
+        private int _soundsSent;
+        public int SoundsSent => Volatile.Read(ref _soundsSent);
 
         public SendBlock BlockNext(string type)
         {
@@ -140,6 +146,7 @@ internal static class MultiplayerTimingTests
             string text = Encoding.UTF8.GetString(buffer);
             using var json = JsonDocument.Parse(text);
             string name = json.RootElement.GetProperty("type").GetString()!;
+            if (name == "flapSound") Interlocked.Increment(ref _soundsSent);
             if (_blocks.Remove(name, out var block))
             {
                 block.Entered.TrySetResult();

@@ -147,9 +147,29 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     for (int i = 0; i < 240 * 3 && s.State != GameSim.Phase.Dead; i++) s.Step();
     Check(s.State == GameSim.Phase.Dead, "bird dies without flapping");
     s.Spectate = true;
-    double y0 = s.BirdY, d0 = s.Distance;
+    double? deathX = s.DeathWorldX;
+    double d0 = s.Distance;
     for (int i = 0; i < 240; i++) s.Step();
-    Check(s.Distance > d0 && Math.Abs(s.BirdY - y0) < 1e-9, "spectate: world scrolls, dead bird frozen");
+    Check(s.Distance > d0 && s.DeathWorldX == deathX && s.BirdAngle == 0,
+        "spectate: course scrolls while the landed bird stays at its death X");
+
+    var ceiling = new GameSim(77) { Spectate = true };
+    for (int i = 0; i < 600 && ceiling.State != GameSim.Phase.Dead; i++)
+    {
+        if (i % 8 == 0) ceiling.Flap();
+        ceiling.Step();
+    }
+    Check(ceiling.State == GameSim.Phase.Dead && ceiling.BirdAngle == -0.5,
+        "the server records nose-up angle on ceiling collision");
+    double impactY = ceiling.BirdY;
+    double? impactX = ceiling.DeathWorldX;
+    for (int i = 0; i < 30; i++) ceiling.Step();
+    Check(ceiling.BirdY < impactY && ceiling.DeathWorldX == impactX,
+        "the authoritative death pose moves vertically while its horizontal position stays fixed");
+    for (int i = 0; i < 600; i++) ceiling.Step();
+    Check(ceiling.BirdY == GameSim.WorldHeight - GameSim.GroundHeight - GameSim.BirdRadius
+        && ceiling.BirdV == 0 && ceiling.BirdAngle == 0 && ceiling.DeathWorldX == impactX,
+        "the authoritative dead bird lands with a level pose");
 }
 
 // ============ 1b. MP seed integrity: the seed crosses the wire as a JSON number ============

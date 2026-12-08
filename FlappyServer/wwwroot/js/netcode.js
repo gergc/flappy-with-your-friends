@@ -1,6 +1,6 @@
 import { Sim, PHASE, TICK, COUNTDOWN } from './sim.js';
 
-export const MULTIPLAYER_VERSION = 2;
+export const MULTIPLAYER_VERSION = 3;
 const TICKS_PER_MS = TICK / 1000;
 const SNAPSHOT_MS = 50;
 const MAX_PREDICTION_TICKS = TICK;
@@ -59,7 +59,7 @@ export class RoundPrediction {
     this.remoteTime = null;
     this.finished = false;
     this.yOffset = 0;
-    this.vOffset = 0;
+    this.angleOffset = 0;
     this.visualTime = null;
   }
 
@@ -92,7 +92,7 @@ export class RoundPrediction {
       if (now <= this.visualTime) return;
       const factor = Math.exp(-(now - this.visualTime) / 65);
       this.yOffset *= factor;
-      this.vOffset *= factor;
+      this.angleOffset *= factor;
     }
     this.visualTime = now;
   }
@@ -143,7 +143,7 @@ export class RoundPrediction {
     const previousFrame = sim.frame;
     const wasFlying = sim.state === PHASE.Playing;
     const visibleY = sim.birdY + this.yOffset;
-    const visibleV = sim.birdV + this.vOffset;
+    const visibleAngle = sim.birdAngle + this.angleOffset;
 
     this.clock.observe(state.serverTimeMs, now);
     this.checkpointFrame = state.frame;
@@ -153,20 +153,17 @@ export class RoundPrediction {
     if (own) {
       sim.birdY = own.y;
       sim.birdV = own.v;
+      sim.birdAngle = own.angle;
       sim.score = own.score;
       if (own.deathFrame != null) {
         sim.state = PHASE.Dead;
         sim.deathWorldX = own.x;
-        sim.landed = false;
-        for (let tick = own.deathFrame; tick < state.frame && !sim.landed; tick++) sim.fallAfterDeath();
       }
     }
     this.pending = !own || own.deathFrame != null || final
       ? [] : this.pending.filter(input => input.seq > own.inputAck);
     this.applied = 0;
     if (final) {
-      // Finish the cosmetic drop if the last snapshot froze on the death tick.
-      if (sim.state === PHASE.Dead) while (!sim.landed) sim.fallAfterDeath();
       this.finished = true;
     } else {
       this.advanceTo(Math.max(previousFrame, this.targetFrame(now)));
@@ -175,10 +172,10 @@ export class RoundPrediction {
     if (wasFlying && sim.state === PHASE.Playing && !this.spectating
       && Math.abs(previousFrame - sim.frame) <= Math.ceil(2 * SNAPSHOT_MS * TICKS_PER_MS)) {
       this.yOffset = Math.max(-60, Math.min(60, visibleY - sim.birdY));
-      this.vOffset = Math.max(-200, Math.min(200, visibleV - sim.birdV));
+      this.angleOffset = Math.max(-0.45, Math.min(0.45, visibleAngle - sim.birdAngle));
     } else {
       this.yOffset = 0;
-      this.vOffset = 0;
+      this.angleOffset = 0;
     }
     return true;
   }
@@ -197,7 +194,7 @@ export function updateGhosts(ghosts, state) {
     }
     ghost.dead = player.deathFrame != null;
     ghost.score = player.score;
-    const sample = { frame: state.frame, x: player.x, y: player.y, deathFrame: player.deathFrame };
+    const sample = { frame: state.frame, x: player.x, y: player.y, angle: player.angle, deathFrame: player.deathFrame };
     if (ghost.buf.at(-1)?.frame === state.frame) ghost.buf.pop();
     ghost.buf.push(sample);
     if (ghost.buf.length > 16) ghost.buf.shift();
@@ -207,18 +204,25 @@ export function updateGhosts(ghosts, state) {
 
 export function ghostPosition(ghost, frame) {
   const buf = ghost.buf;
+  const oldest = buf[0];
   const newest = buf.at(-1);
-  if (frame <= buf[0].frame || buf.length === 1)
-    return { x: buf[0].x, y: buf[0].y, dead: buf[0].deathFrame != null };
+  if (frame <= oldest.frame || buf.length === 1)
+    return { x: oldest.x, y: oldest.y, angle: oldest.angle, dead: oldest.deathFrame != null };
   if (frame >= newest.frame && newest.deathFrame != null)
-    return { x: newest.x, y: newest.y, dead: true };
+    return { x: newest.x, y: newest.y, angle: newest.angle, dead: true };
 
   let i = buf.length - 1;
   while (i > 1 && buf[i - 1].frame > frame) i--;
   const a = buf[i - 1], b = buf[i];
-  if (a.deathFrame != null) return { x: a.x, y: a.y, dead: true };
-  const end = b.deathFrame ?? b.frame;
-  const target = Math.min(frame, end + (b.deathFrame == null ? SNAPSHOT_MS * TICKS_PER_MS : 0));
-  const f = (target - a.frame) / Math.max(1, end - a.frame);
-  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, dead: b.deathFrame != null && frame >= end };
+  const target = Math.min(frame, b.frame + SNAPSHOT_MS * TICKS_PER_MS);
+  const f = (target - a.frame) / (b.frame - a.frame);
+  const death = b.deathFrame;
+  const xProgress = death == null ? f
+    : death <= a.frame ? 1 : Math.min(1, (target - a.frame) / (death - a.frame));
+  return {
+    x: a.x + (b.x - a.x) * xProgress,
+    y: a.y + (b.y - a.y) * f,
+    angle: a.angle + (b.angle - a.angle) * Math.min(1, f),
+    dead: death != null && frame >= death,
+  };
 }

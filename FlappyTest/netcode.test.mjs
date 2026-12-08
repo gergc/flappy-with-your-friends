@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { PHASE, Sim, COUNTDOWN, TICK, BIRD_X, BIRD_R, PIPE_W } from '../FlappyServer/wwwroot/js/sim.js';
 import { MULTIPLAYER_VERSION, ServerClock, RoundPrediction, ghostPosition, updateGhosts } from '../FlappyServer/wwwroot/js/netcode.js';
+import { ScoreFeedback } from '../FlappyServer/wwwroot/js/render.js';
 
 const start = { roundId: 10, seed: 1234, startAtMs: 5000, startYOffset: 0, spectating: false };
 const at = frame => frame * 1000 / TICK + 0.01;
@@ -29,7 +30,7 @@ function capture(sim, bird = {}) {
       pipes: sim.pipes.map(p => ({ x: p.X, gapY: p.GapY, gap: p.Gap })),
     },
     players: [{ playerId: 1, name: 'Pilot', skin: 'default', x: sim.worldX(),
-      y: sim.birdY, v: sim.birdV, score: 0, inputAck: 0, ...bird }],
+      y: sim.birdY, v: sim.birdV, angle: sim.birdAngle, score: 0, inputAck: 0, ...bird }],
   };
 }
 
@@ -45,30 +46,32 @@ test('an alive checkpoint replays pending inputs, and an ack removes rejected pr
   const round = makeRound();
   const server = worldAt(800);
   server.birdY = 505;
-  server.birdV = 450;
+  server.setBirdVelocity(450);
   assert.ok(round.reconcile(capture(server), at(800)));
   assert.ok(round.sim.birdY > 506, 'the prediction crosses a collision boundary');
   assert.equal(round.sim.state, PHASE.Playing, 'a predicted collision never locks input');
   const flap = round.flap(at(801));
   assert.equal(flap.seq, 1);
   assert.equal(round.sim.birdV, -340, 'the player feels immediate feedback');
+  assert.equal(round.sim.birdAngle, -0.5);
 
   while (server.frame < 820) server.step();
   server.birdY = 260;
-  server.birdV = 35;
+  server.setBirdVelocity(35);
   const live = capture(server);
   assert.ok(round.reconcile(live, at(830)));
   assert.deepEqual(round.pending, [flap]);
   const target = round.sim.frame;
   const withReplay = worldAt(820);
   withReplay.birdY = server.birdY;
-  withReplay.birdV = server.birdV;
+  withReplay.setBirdVelocity(server.birdV);
   while (withReplay.frame < target) {
     if (withReplay.frame === Math.max(flap.frame, live.frame)) withReplay.flap();
     withReplay.step();
   }
   assert.equal(round.sim.birdY, withReplay.birdY);
   assert.equal(round.sim.birdV, withReplay.birdV);
+  assert.equal(round.sim.birdAngle, withReplay.birdAngle);
 
   while (server.frame < target + 1) server.step();
   const rejected = capture(server, { inputAck: flap.seq, score: 2 });
@@ -76,6 +79,7 @@ test('an alive checkpoint replays pending inputs, and an ack removes rejected pr
   assert.deepEqual(round.pending, []);
   while (server.frame < round.sim.frame) server.step();
   assert.equal(round.sim.birdY, server.birdY);
+  assert.equal(round.sim.birdAngle, server.birdAngle);
   assert.equal(round.sim.score, 2);
   assert.equal(round.reconcile(live, at(server.frame)), false, 'ignore an older checkpoint');
   assert.equal(round.reconcile({ ...rejected, roundId: 9 }, at(server.frame)), false);
@@ -92,15 +96,17 @@ test('a suspended client resumes from the new course and only confirmed death en
 
   const server = worldAt(36000);
   server.birdY = 250;
-  server.birdV = 0;
+  server.setBirdVelocity(0);
   assert.ok(round.reconcile(capture(server), at(server.frame)));
   while (server.frame < round.sim.frame) server.step();
   assert.deepEqual(capture(round.sim).course, capture(server).course);
   assert.ok(round.flap(at(server.frame)));
-  const death = capture(server, { deathFrame: server.frame, y: 65, score: 4 });
+  const death = capture(server, { deathFrame: server.frame - 4, y: 65, angle: 0.25, score: 4 });
   assert.ok(round.reconcile(death, at(server.frame), true));
   assert.equal(round.sim.state, PHASE.Dead);
   assert.equal(round.sim.deathWorldX, death.players[0].x);
+  assert.equal(round.sim.birdY, 65);
+  assert.equal(round.sim.birdAngle, 0.25, 'the final pose comes from the server');
   assert.equal(round.sim.score, 4);
   assert.equal(round.flap(at(server.frame + 1)), null);
 });
@@ -108,15 +114,19 @@ test('a suspended client resumes from the new course and only confirmed death en
 test('coalesced checkpoints keep distinct players and interpolate by tick', () => {
   const ghosts = new Map();
   const players = [
-    { playerId: 1, name: 'Bird', x: 100, y: 40 },
-    { playerId: 2, name: 'Bird', x: 100, y: 80 },
+    { playerId: 1, name: 'Bird', x: 100, y: 40, angle: -0.5 },
+    { playerId: 2, name: 'Bird', x: 100, y: 80, angle: -0.25 },
   ];
   updateGhosts(ghosts, { frame: 10, players });
   updateGhosts(ghosts, { frame: 50,
-    players: [{ ...players[0], x: 140, y: 80 }, { ...players[1], x: 120, y: 90, deathFrame: 30 }] });
-  assert.deepEqual(ghostPosition(ghosts.get(1), 30), { x: 120, y: 60, dead: false });
-  assert.deepEqual(ghostPosition(ghosts.get(2), 70), { x: 120, y: 90, dead: true });
-  assert.deepEqual(ghostPosition(ghosts.get(2), 20), { x: 110, y: 85, dead: false });
+    players: [
+      { ...players[0], x: 140, y: 80, angle: 0.5 },
+      { ...players[1], x: 120, y: 120, angle: 0.75, deathFrame: 30 },
+    ] });
+  assert.deepEqual(ghostPosition(ghosts.get(1), 30), { x: 120, y: 60, angle: 0, dead: false });
+  assert.deepEqual(ghostPosition(ghosts.get(2), 20), { x: 110, y: 90, angle: 0, dead: false });
+  assert.deepEqual(ghostPosition(ghosts.get(2), 40), { x: 120, y: 110, angle: 0.5, dead: true });
+  assert.deepEqual(ghostPosition(ghosts.get(2), 70), { x: 120, y: 120, angle: 0.75, dead: true });
   updateGhosts(ghosts, { frame: 60, players: [players[0]] });
   assert.equal(ghosts.has(2), false);
 
@@ -127,6 +137,20 @@ test('coalesced checkpoints keep distinct players and interpolate by tick', () =
   const previous = round.renderFrame(1200);
   round.clock.leadMs = 40;
   assert.ok(round.renderFrame(1216) - previous <= 5, 'buffer changes do not teleport remote birds');
+});
+
+test('score feedback pulses on an increase, resets between runs, and respects reduced motion', () => {
+  const feedback = new ScoreFeedback();
+  const sim = { score: 0 };
+  assert.equal(feedback.update(sim, 0, true).progress, 1);
+  sim.score = 2;
+  assert.deepEqual(feedback.update(sim, 100, true), { delta: 2, progress: 0 });
+  assert.deepEqual(feedback.update(sim, 340, true), { delta: 2, progress: 0.5 });
+  assert.equal(feedback.update(sim, 580, true).progress, 1);
+  sim.score++;
+  assert.equal(feedback.update(sim, 600, false).progress, 1);
+  assert.equal(feedback.update(sim, 601, true).progress, 1);
+  assert.deepEqual(feedback.update({ score: 0 }, 602, true), { delta: 0, progress: 1 });
 });
 
 function orderedDelay(pattern) {
@@ -188,6 +212,12 @@ test('browser predictor matches a live C# server through asymmetric latency and 
     sockets.push(socket, peer);
     await Promise.all(sockets.map(ws => once(ws, 'open')));
     socket.onmessage = event => down.push(JSON.parse(event.data), performance.now());
+    const peerCheckpoints = new Map();
+    const checkpointKey = m => m.roundId + '/' + m.frame + '/' + m.serverTimeMs;
+    peer.onmessage = event => {
+      const m = JSON.parse(event.data);
+      if (m.type === 'roundState') peerCheckpoints.set(checkpointKey(m), m.players);
+    };
     socket.send(JSON.stringify({ type: 'join', name: 'Pilot', version: MULTIPLAYER_VERSION }));
     peer.send(JSON.stringify({ type: 'join', name: 'Wing', version: MULTIPLAYER_VERSION }));
     await once(peer, 'message');
@@ -195,7 +225,8 @@ test('browser predictor matches a live C# server through asymmetric latency and 
     const probes = new Map();
     const sentInputs = new Map();
     let playerId, prediction, reference, state, result;
-    let tickMeasured = 0, maxPosError = 0, maxVelocityError = 0, maxCourseError = 0;
+    let tickMeasured = 0, sharedCheckpoints = 0;
+    let maxPosError = 0, maxVelocityError = 0, maxCourseError = 0, maxAngleError = 0;
     let nextPing = 0, pingSeq = 0, readyAt = null, ready = false, passAt = null;
     const deadline = performance.now() + 18500;
 
@@ -227,6 +258,11 @@ test('browser predictor matches a live C# server through asymmetric latency and 
             break;
           case 'roundState': {
             state = m;
+            const peerBirds = peerCheckpoints.get(checkpointKey(m));
+            if (peerBirds) {
+              assert.deepEqual(m.players, peerBirds);
+              sharedCheckpoints++;
+            }
             prediction.reconcile(m, now);
             const own = m.players.find(p => p.playerId === playerId);
             if (!own || own.deathFrame != null) break;
@@ -237,6 +273,7 @@ test('browser predictor matches a live C# server through asymmetric latency and 
             maxPosError = Math.max(maxPosError, Math.abs(reference.birdY - own.y));
             maxVelocityError = Math.max(maxVelocityError, Math.abs(reference.birdV - own.v));
             maxCourseError = Math.max(maxCourseError, Math.abs(reference.distance - m.course.distance));
+            maxAngleError = Math.max(maxAngleError, Math.abs(reference.birdAngle - own.angle));
             if (m.frame > COUNTDOWN && own.inputAck > 0) tickMeasured++;
             if (own.score > 0) passAt ??= now;
             break;
@@ -274,9 +311,13 @@ test('browser predictor matches a live C# server through asymmetric latency and 
     assert.ok(result && state, 'the real round completed');
     assert.ok(result.standings[0].score > 0 && result.standings[0].playerId === playerId);
     assert.ok(tickMeasured > 20, 'compare several seconds of authoritative snapshots');
-    assert.ok(maxPosError < 1e-8 && maxVelocityError < 1e-8 && maxCourseError < 1e-8,
+    assert.ok(sharedCheckpoints > 20, 'both clients get the same authoritative bird poses at each shared tick');
+    assert.ok(Math.max(maxPosError, maxVelocityError, maxCourseError, maxAngleError) < 1e-8,
       'intended inputs and authoritative course match across runtimes: ' +
-      JSON.stringify({ maxPosError, maxVelocityError, maxCourseError }));
+      JSON.stringify({ maxPosError, maxVelocityError, maxCourseError, maxAngleError }));
+    const final = result.state.players.find(p => p.playerId === playerId);
+    assert.ok(result.state.frame - final.deathFrame >= TICK * 3 / 4);
     assert.deepEqual(prediction.pending, []);
     assert.equal(prediction.sim.state, PHASE.Dead);
+    assert.equal(prediction.sim.birdAngle, final.angle);
   });
