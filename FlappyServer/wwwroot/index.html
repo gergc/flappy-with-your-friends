@@ -10,24 +10,8 @@
 <body>
   <!-- ============ main menu ============ -->
   <div id="menu" class="screen">
-    <div class="sky-deco">
-      <span class="cloud c1"></span><span class="cloud c2"></span><span class="cloud c3"></span>
-      <!-- ambient birds: same look as the in-game bird, drifting across the sky.
-           Each bird's colors are randomized from the server's skin catalog on
-           load (see randomizeMenuBirds in main.js); CSS vars supply the palette. -->
-      <span class="mb-flight f1"><span class="menu-bird"><span class="mb-wing"></span><span class="mb-eye"></span><span class="mb-beak"></span></span></span>
-      <span class="mb-flight f2"><span class="menu-bird"><span class="mb-wing"></span><span class="mb-eye"></span><span class="mb-beak"></span></span></span>
-      <span class="mb-flight f3"><span class="menu-bird small"><span class="mb-wing"></span><span class="mb-eye"></span><span class="mb-beak"></span></span></span>
-      <span class="mb-flight f4"><span class="menu-bird"><span class="mb-wing"></span><span class="mb-eye"></span><span class="mb-beak"></span></span></span>
-      <span class="mb-flight f5"><span class="menu-bird"><span class="mb-wing"></span><span class="mb-eye"></span><span class="mb-beak"></span></span></span>
-      <span class="mb-flight f6"><span class="menu-bird small"><span class="mb-wing"></span><span class="mb-eye"></span><span class="mb-beak"></span></span></span>
-      <span class="mb-flight f7"><span class="menu-bird"><span class="mb-wing"></span><span class="mb-eye"></span><span class="mb-beak"></span></span></span>
-      <span class="mb-flight f8"><span class="menu-bird"><span class="mb-wing"></span><span class="mb-eye"></span><span class="mb-beak"></span></span></span>
-      <span class="mb-flight f9"><span class="menu-bird small"><span class="mb-wing"></span><span class="mb-eye"></span><span class="mb-beak"></span></span></span>
-      <span class="mb-flight f10"><span class="menu-bird"><span class="mb-wing"></span><span class="mb-eye"></span><span class="mb-beak"></span></span></span>
-      <span class="mb-flight f11"><span class="menu-bird small"><span class="mb-wing"></span><span class="mb-eye"></span><span class="mb-beak"></span></span></span>
-      <span class="mb-flight f12"><span class="menu-bird"><span class="mb-wing"></span><span class="mb-eye"></span><span class="mb-beak"></span></span></span>
-    </div>
+    <canvas id="menu-world" aria-hidden="true"></canvas>
+    <canvas id="menu-birds" aria-hidden="true"></canvas>
 
     <!-- account widget, top right -->
     <div id="account">
@@ -73,8 +57,16 @@
   <!-- ============ game screen ============ -->
   <div id="game" class="screen" hidden>
     <div id="field-wrap">
-      <canvas id="cv"></canvas>
+      <canvas id="world-cv" aria-hidden="true"></canvas>
+      <canvas id="cv" aria-label="Game field"></canvas>
       <button id="btn-menu" class="corner" title="Back to menu">Menu</button>
+      <div id="coop-controls" hidden>
+        <span id="coop-status" aria-live="polite"></span>
+        <div id="coop-pass" hidden>
+          <select id="coop-target" aria-label="Teammate to receive control"></select>
+          <button id="btn-pass-control" class="glossy alt">Pass control</button>
+        </div>
+      </div>
       <!-- spectator slot control: visible only while spectating a LIVE round,
            centered on the field and styled like the Ready button. Between
            rounds the ready-up / results overlays carry their own in-flow
@@ -85,11 +77,16 @@
            not the whole window (the sidebar sits outside field-wrap) -->
       <div id="results" class="screen" hidden>
         <h1 class="title small">ROUND OVER</h1>
+        <p id="team-result" hidden></p>
         <ol id="standings"></ol>
         <!-- ready is a real toggle button now (the big green stamp is gone),
              with a way home underneath; the button (or SPACE) is the only way to ready.
              Spectators get the same-shaped "Join next game" toggle on top instead. -->
         <div class="results-actions">
+          <label class="round-mode">Mode <select data-round-mode>
+            <option value="race">Race</option>
+            <option value="endurance">Endurance Co-op</option>
+          </select></label>
           <button id="btn-join-next-rs" class="glossy alt" hidden>Join next game</button>
           <button id="btn-ready" class="glossy alt">Not Ready</button>
           <div class="results-subrow">
@@ -107,6 +104,10 @@
           <div id="readyup-players" aria-label="Players"></div>
         </div>
         <div class="results-actions">
+          <label class="round-mode">Mode <select data-round-mode>
+            <option value="race">Race</option>
+            <option value="endurance">Endurance Co-op</option>
+          </select></label>
           <button id="btn-join-next-ru" class="glossy alt" hidden>Join next game</button>
           <button id="btn-readyup" class="glossy alt">Not Ready</button>
           <button id="btn-spectate" class="glossy">Spectate</button>

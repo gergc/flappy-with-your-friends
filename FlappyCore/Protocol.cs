@@ -7,7 +7,9 @@ namespace FlappyCore;
 public static class Protocol
 {
     public const int MaxPlayers = 8;
-    public const int MultiplayerVersion = 3;
+    public const int MultiplayerVersion = 4;
+    public const string Race = "race";
+    public const string Endurance = "endurance";
 
     public static readonly JsonSerializerOptions Json = new()
     {
@@ -27,6 +29,8 @@ public static class Protocol
             {
                 "join" => JsonSerializer.Deserialize<JoinMsg>(line, Json),
                 "flap" => JsonSerializer.Deserialize<FlapMsg>(line, Json),
+                "setMode" => JsonSerializer.Deserialize<SetModeMsg>(line, Json),
+                "passControl" => JsonSerializer.Deserialize<PassControlMsg>(line, Json),
                 "score" => JsonSerializer.Deserialize<ScoreMsg>(line, Json),
                 "startRound" => new StartRoundMsg(),
                 "ready" => JsonSerializer.Deserialize<ReadyMsg>(line, Json),
@@ -69,8 +73,21 @@ public static class Protocol
         public override string Type => "flap";
         public int RoundId { get; set; }
         public int Seq { get; set; }
+        public int ControlEpoch { get; set; }
         /// <summary>Apply before advancing the simulation from this round frame.</summary>
         public int Frame { get; set; }
+    }
+    public class SetModeMsg : Message
+    {
+        public override string Type => "setMode";
+        public string Mode { get; set; } = Race;
+    }
+    public class PassControlMsg : Message
+    {
+        public override string Type => "passControl";
+        public int RoundId { get; set; }
+        public int ControlEpoch { get; set; }
+        public int PlayerId { get; set; }
     }
     public class ScoreMsg : Message
     {
@@ -101,12 +118,14 @@ public static class Protocol
         public long ServerTimeMs { get; set; }
         public required CourseState Course { get; set; }
         public required BirdState[] Players { get; set; }
+        public TeamState? Team { get; set; }
     }
 
     public sealed record CourseState(double Distance, int Spawned, int RngState, PipeState[] Pipes);
     public sealed record PipeState(double X, double GapY, double Gap);
     public sealed record BirdState(int PlayerId, string Name, string Skin, double X, double Y,
         double V, double Angle, int Score, int? DeathFrame, int InputAck);
+    public sealed record TeamState(int PilotId, int ControlEpoch, int[] PlayerIds);
 
     public class FlapSoundMsg : Message
     {
@@ -125,6 +144,7 @@ public static class Protocol
     {
         public override string Type => "roundStart";
         public int RoundId { get; set; }
+        public string Mode { get; set; } = Race;
         /// <summary>
         /// Shared round seed. MUST stay within 32 bits (>= 0): the browser
         /// parses JSON numbers as float64, which only represents integers up
@@ -149,6 +169,8 @@ public static class Protocol
     public class LobbyMsg : Message
     {
         public override string Type => "lobby";
+        public string Mode { get; set; } = Race;
+        public int? HostId { get; set; }
         public List<PlayerInfo> Players { get; set; } = new();
     }
     public class RoundCanceledMsg : Message

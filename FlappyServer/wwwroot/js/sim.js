@@ -3,6 +3,7 @@
 // identical course.
 
 export const W = 360, H = 600, GROUND = 80;
+export const MAX_VIEW_WIDTH = 1280;
 export const TICK = 240, DT = 1 / TICK;
 export const GRAV = 792, FLAP = -340, TERM = 450;
 export const PIPE_W = 60, PIPE_GAP = 160, PIPE_SPACING = 420, PIPE_SPEED = 210;
@@ -20,10 +21,7 @@ export class Sim {
     this.seed = BigInt.asUintN(32, BigInt(seed));
     this.startYOffset = 0;
     this.multiplayer = false;
-    // Visible world width in world px. Widescreen views (main.js fit()) are
-    // wider than W, so SP pipe culling must keep pipes until they leave the
-    // wider view instead of the 360-wide play column.
-    this.viewW = W;
+    this.fixedDifficulty = false;
     this.reset();
   }
 
@@ -43,7 +41,7 @@ export class Sim {
 
   baseY() { return H / 2 - 40 + this.startYOffset; }
 
-  level() { return Math.floor(this.spawned / 4); }
+  level() { return this.fixedDifficulty ? 0 : Math.floor(this.spawned / 4); }
   speed() { return PIPE_SPEED * (1 + Math.min(0.8, this.level() * 0.08)); }
   gapSize() { return Math.max(110, PIPE_GAP - this.level() * 8); }
   spacing() { return Math.max(330, PIPE_SPACING - this.level() * 10); }
@@ -122,13 +120,9 @@ export class Sim {
         this.score++;
       }
     }
-    // SP: a pipe stays in the list until it is fully off the LEFT edge of the
-    // view. Widescreen renders the world shifted right by (viewW - W)
-    // (render.js drawPipes: x = p.X + (viewW - W)), so the left edge in sim
-    // coordinates is W - viewW, not 0. Culling at a fixed -10 deleted pipes
-    // while they were still visible on wide screens; MP keeps a long history
-    // instead because the spectate camera can pan back over flown course.
-    const cullAt = this.multiplayer ? -MULTIPLAYER_PIPE_HISTORY : (W - this.viewW) - 10;
+    // Widescreen reveals course behind the bird. Keep enough history for the
+    // widest viewport so a resize can still reveal pipes already passed.
+    const cullAt = this.multiplayer ? -MULTIPLAYER_PIPE_HISTORY : W - MAX_VIEW_WIDTH - 10;
     this.pipes = this.pipes.filter(p => p.X + PIPE_W >= cullAt);
 
     // Multiplayer only predicts motion. The server decides collisions and score.

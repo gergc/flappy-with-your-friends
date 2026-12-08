@@ -8,9 +8,10 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { PHASE, Sim, COUNTDOWN, TICK, BIRD_X, BIRD_R, PIPE_W } from '../FlappyServer/wwwroot/js/sim.js';
+import { PHASE, Sim, COUNTDOWN, TICK, BIRD_X, BIRD_R, PIPE_W, W, MAX_VIEW_WIDTH } from '../FlappyServer/wwwroot/js/sim.js';
 import { MULTIPLAYER_VERSION, ServerClock, RoundPrediction, ghostPosition, updateGhosts } from '../FlappyServer/wwwroot/js/netcode.js';
 import { ScoreFeedback } from '../FlappyServer/wwwroot/js/render.js';
+import { birdModel } from '../FlappyServer/wwwroot/js/birds.js';
 
 const start = { roundId: 10, seed: 1234, startAtMs: 5000, startYOffset: 0, spectating: false };
 const at = frame => frame * 1000 / TICK + 0.01;
@@ -151,6 +152,67 @@ test('score feedback pulses on an increase, resets between runs, and respects re
   assert.equal(feedback.update(sim, 600, false).progress, 1);
   assert.equal(feedback.update(sim, 601, true).progress, 1);
   assert.deepEqual(feedback.update({ score: 0 }, 602, true), { delta: 0, progress: 1 });
+});
+
+test('Endurance prediction uses a single score and discards commands when pilot control changes', () => {
+  const clock = new ServerClock();
+  clock.observe(5000, 0);
+  const a = new RoundPrediction({ ...start, mode: 'endurance' }, 1, clock);
+  const b = new RoundPrediction({ ...start, mode: 'endurance' }, 2, clock);
+  const observer = new RoundPrediction({ ...start, mode: 'endurance', spectating: true }, 3, clock);
+  const course = worldAt(820);
+  course.fixedDifficulty = true;
+  course.birdY = 230;
+  course.setBirdVelocity(0);
+  const state = { ...capture(course, { score: 7 }), team: { pilotId: 1, controlEpoch: 1, playerIds: [1, 2] } };
+  for (const client of [a, b, observer]) {
+    assert.ok(client.reconcile(state, at(820)));
+    assert.equal(client.sim.score, 7);
+    assert.equal(client.sim.fixedDifficulty, true);
+  }
+  assert.equal(b.flap(at(820)), null);
+  assert.equal(observer.flap(at(820)), null);
+  assert.equal(a.flap(at(820)).controlEpoch, 1);
+  assert.deepEqual(a.passTo(2), { type: 'passControl', roundId: start.roundId, controlEpoch: 1, playerId: 2 });
+  assert.equal(a.passTo(3), null);
+  const handoff = { ...state, team: { ...state.team, pilotId: 2, controlEpoch: 2 } };
+  assert.ok(a.reconcile(handoff, at(820)));
+  assert.ok(b.reconcile(handoff, at(820)));
+  assert.deepEqual(a.pending, []);
+  assert.equal(a.flap(at(820)), null);
+  assert.equal(a.reconcile(state, at(821)), false);
+  assert.deepEqual(b.flap(at(821)), { type: 'flap', roundId: start.roundId, seq: 1, frame: b.sim.frame, controlEpoch: 2 });
+  assert.equal(b.sim.score, 7);
+});
+
+test('each equipped species has a distinct finite 3D mesh', () => {
+  const ids = ['default', 'pigeon', 'robin', 'cardinal', 'raven', 'falcon', 'hawk', 'eagle',
+    'albatross', 'cassowary', 'ostrich', 'quetzalcoatlus'];
+  const shapes = new Set();
+  for (const id of ids) {
+    const mesh = birdModel(id);
+    assert.equal(mesh.length % 18, 0);
+    assert.ok(mesh.length > 0 && mesh.every(Number.isFinite));
+    const positions = mesh.filter((_, i) => i % 6 < 3);
+    assert.ok(positions.some((n, i) => i % 3 === 2 && n > 0));
+    shapes.add(positions.join(','));
+  }
+  assert.equal(shapes.size, ids.length);
+  assert.equal(birdModel('unknown-species'), birdModel('default'));
+});
+
+test('single-player pipe history survives widening the view', () => {
+  const sim = new Sim(42);
+  sim.state = PHASE.Playing;
+  const offWideScreen = { X: W - MAX_VIEW_WIDTH - PIPE_W - 12, GapY: 130, Gap: 160, passed: true };
+  const behindBird = { X: -240, GapY: 130, Gap: 160, passed: true };
+  const upcoming = { X: W + 40, GapY: 130, Gap: 160, passed: false };
+  sim.pipes = [offWideScreen, behindBird, upcoming];
+  sim.step();
+  assert.ok(behindBird.X + PIPE_W < 0, 'the pipe is off screen at ordinary width');
+  assert.ok(behindBird.X + MAX_VIEW_WIDTH - W + PIPE_W > 0, 'the pipe is visible after widening');
+  assert.deepEqual(sim.pipes, [behindBird, upcoming]);
+  assert.equal(sim.score, 0, 'keeping a passed pipe does not score it again');
 });
 
 function orderedDelay(pattern) {

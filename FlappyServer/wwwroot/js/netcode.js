@@ -1,6 +1,7 @@
 import { Sim, PHASE, TICK, COUNTDOWN } from './sim.js';
 
-export const MULTIPLAYER_VERSION = 3;
+export const MULTIPLAYER_VERSION = 4;
+export const ENDURANCE = 'endurance';
 const TICKS_PER_MS = TICK / 1000;
 const SNAPSHOT_MS = 50;
 const MAX_PREDICTION_TICKS = TICK;
@@ -41,9 +42,12 @@ export class RoundPrediction {
     this.startAtMs = start.startAtMs;
     this.playerId = playerId;
     this.spectating = start.spectating;
+    this.endurance = start.mode === ENDURANCE;
+    this.team = null;
     this.clock = clock;
     this.sim = new Sim(start.seed);
     this.sim.multiplayer = true;
+    this.sim.fixedDifficulty = this.endurance;
     this.sim.startYOffset = start.startYOffset;
     this.sim.reset();
     this.sim.state = PHASE.Countdown;
@@ -61,6 +65,16 @@ export class RoundPrediction {
     this.yOffset = 0;
     this.angleOffset = 0;
     this.visualTime = null;
+  }
+
+  get controlsBird() {
+    return !this.spectating && (!this.endurance || this.team?.pilotId === this.playerId);
+  }
+
+  passTo(playerId) {
+    if (!this.endurance || !this.controlsBird || this.finished || this.sim.state === PHASE.Dead
+      || playerId === this.playerId || !this.team.playerIds.includes(playerId)) return null;
+    return { type: 'passControl', roundId: this.id, controlEpoch: this.team.controlEpoch, playerId };
   }
 
   timeline(now) {
@@ -83,7 +97,7 @@ export class RoundPrediction {
 
   targetFrame(now) {
     const frame = this.timeline(now);
-    const lead = frame < COUNTDOWN ? 0 : Math.ceil(this.clock.leadMs * TICKS_PER_MS);
+    const lead = frame < COUNTDOWN || !this.controlsBird ? 0 : Math.ceil(this.clock.leadMs * TICKS_PER_MS);
     return Math.min(frame + lead, Math.max(0, this.checkpointFrame) + MAX_PREDICTION_TICKS);
   }
 
@@ -119,7 +133,7 @@ export class RoundPrediction {
 
   flap(now) {
     this.advance(now);
-    if (this.finished || this.spectating || this.sim.state !== PHASE.Playing
+    if (this.finished || !this.controlsBird || this.sim.state !== PHASE.Playing
       || this.clockFrame < COUNTDOWN || this.pending.length >= MAX_PENDING_INPUTS
       || this.clockFrame - this.checkpointFrame >= MAX_PREDICTION_TICKS) return null;
 
@@ -127,16 +141,21 @@ export class RoundPrediction {
     if (this.recentFlaps.length >= 18) return null;
     this.recentFlaps.push(now);
     const input = { type: 'flap', roundId: this.id, seq: this.nextSeq++, frame: this.sim.frame };
+    if (this.endurance) input.controlEpoch = this.team.controlEpoch;
     this.pending.push(input);
     this.applyInputs();
     return input;
   }
 
   reconcile(state, now, final = false) {
+    const epoch = state.team?.controlEpoch ?? 0;
+    const previousEpoch = this.team?.controlEpoch ?? 0;
     if (this.finished || state.roundId !== this.id || state.frame < this.checkpointFrame
-      || (!final && state.frame === this.checkpointFrame && state.serverTimeMs <= this.checkpointTime)) return false;
-    const own = state.players.find(p => p.playerId === this.playerId);
-    if (!this.spectating && !own) return false;
+      || epoch < previousEpoch || (this.endurance && !state.team)
+      || (!final && epoch === previousEpoch && state.frame === this.checkpointFrame
+        && state.serverTimeMs <= this.checkpointTime)) return false;
+    const own = this.endurance ? state.players[0] : state.players.find(p => p.playerId === this.playerId);
+    if ((!this.spectating || this.endurance) && !own) return false;
 
     const sim = this.sim;
     this.advance(now);
@@ -148,6 +167,12 @@ export class RoundPrediction {
     this.clock.observe(state.serverTimeMs, now);
     this.checkpointFrame = state.frame;
     this.checkpointTime = state.serverTimeMs;
+    if (epoch !== previousEpoch) {
+      this.pending = [];
+      this.recentFlaps = [];
+      this.nextSeq = 1;
+    }
+    this.team = state.team ?? null;
     sim.restoreCourse(state.frame, state.course);
     sim.state = state.frame < COUNTDOWN ? PHASE.Countdown : PHASE.Playing;
     if (own) {
