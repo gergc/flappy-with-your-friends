@@ -20,7 +20,7 @@ public static class Bootstrap
 
     public static WebApplication Create(Action<string>? log = null, string? url = null,
         Leaderboard? leaderboard = null, Chat? chat = null, Accounts? accounts = null, CrewRecords? records = null,
-        Stats? stats = null, Settings? settings = null, GameplaySettings? gameplay = null)
+        Stats? stats = null, Settings? settings = null, GameplaySettings? gameplay = null, Ratings? ratings = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -35,15 +35,20 @@ public static class Bootstrap
         stats ??= new Stats();
         settings ??= new Settings();
         gameplay ??= new GameplaySettings();
+        ratings ??= new Ratings();
         app.Lifetime.ApplicationStopped.Register(stats.Dispose);
-        var hub = new GameHub(log ?? (msg => ServerLog.Info($"[flappy] {msg}")), leaderboard, accounts, records, stats, ResolveVersion(), gameplay);
+        var logLine = log ?? (msg => ServerLog.Info($"[flappy] {msg}"));
+        var hub = new GameHub(logLine, leaderboard, accounts, records, stats, ResolveVersion(), gameplay);
+        // The Competitive track is a second lobby over the same code: Race
+        // mode only, signed-in accounts only, Glicko-2 ratings at stake.
+        var rankedHub = new GameHub(logLine, leaderboard, accounts, records, stats, ResolveVersion(), gameplay, ratings);
 
         // Users online right now: one open chat stream per browser tab (the
         // stream rides along with the page through menu and game), with the
         // live WebSocket roster and the menu's /api/stats poll as fallbacks
         // for networks where the stream never opened. The max avoids
         // double-counting the same tab across signals.
-        int OnlinePlayers() => Math.Max(stats.Viewers, Math.Max(hub.PlayerCount(), stats.Pollers()));
+        int OnlinePlayers() => Math.Max(stats.Viewers, Math.Max(Math.Max(hub.PlayerCount(), rankedHub.PlayerCount()), stats.Pollers()));
 
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
 
@@ -95,10 +100,13 @@ public static class Bootstrap
             }
             // A signed-in browser's session cookie rides along on the WebSocket
             // handshake, so the lobby can trust the account name over whatever
-            // the client claims in the join message.
+            // the client claims in the join message. ?track=ranked routes to
+            // the Competitive lobby; anything else flies the Unranked one.
             var accountName = ResolveAccountName(ctx, accounts);
+            var lobby = string.Equals(ctx.Request.Query["track"], "ranked", StringComparison.OrdinalIgnoreCase)
+                ? rankedHub : hub;
             using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
-            await hub.HandleAsync(ws, accountName);
+            await lobby.HandleAsync(ws, accountName);
         });
 
         // ---- accounts: sign up / log in / log out / who am I ----
@@ -107,8 +115,21 @@ public static class Bootstrap
             var name = ResolveAccountName(ctx, accounts);
             if (name is null) return Results.Unauthorized();
             var p = accounts.GetProfile(name)!;
-            return Results.Json(p);
+            var rating = ratings.Get(name);
+            return Results.Json(new
+            {
+                name = p.Name, level = p.Level, xp = p.Xp, xpIntoLevel = p.XpIntoLevel,
+                xpForNextLevel = p.XpForNextLevel, skin = p.Skin, admin = p.Admin,
+                accessories = p.Accessories,
+                rating = Math.Round(rating.Rating, 1), rank = BirdRanks.For(rating.Rating).Name,
+                ratedGames = ratings.Games(name),
+            });
         });
+
+        // The competitive bird-rank ladder (public): id, display name, and the
+        // minimum rating each tier starts at.
+        app.MapGet("/api/ranks", () =>
+            Results.Json(new { ranks = BirdRanks.All }));
 
         // Bird-skin catalog (public): id + display name + unlock level.
         app.MapGet("/api/skins", () =>
@@ -152,6 +173,7 @@ public static class Bootstrap
                 Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.SinglePlayerEasy, isUser) }),
             "single-player-hard" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.SinglePlayerHard, isUser) }),
             "multiplayer" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.Multiplayer, isUser) }),
+            "competitive" => Results.Json(new { entries = ratings.Top(10) }),
             "level" => Results.Json(new { entries = accounts.TopLevels(10) }),
             "endurance" => Results.Json(new { entries = records.Top(10) }),
             _ => Results.BadRequest(new { error = "Unknown leaderboard category." }),
@@ -324,7 +346,9 @@ public static class Bootstrap
             var soloEasy = leaderboard.Best(name, Leaderboard.ScoreMode.SinglePlayerEasy);
             var soloHard = leaderboard.Best(name, Leaderboard.ScoreMode.SinglePlayerHard);
             var race = leaderboard.Best(name, Leaderboard.ScoreMode.Multiplayer);
-            if (profile is null && user is null && soloEasy is null && soloHard is null && race is null)
+            var ratingName = profile?.Name ?? name;
+            var rating = ratings.Get(ratingName);
+            if (profile is null && user is null && soloEasy is null && soloHard is null && race is null && ratings.Games(ratingName) == 0)
                 return Results.NotFound();
             return Results.Json(new
             {
@@ -342,6 +366,9 @@ public static class Bootstrap
                 pipes = user?.Pipes ?? 0,
                 bestSolo = Math.Max(soloEasy?.Score ?? 0, soloHard?.Score ?? 0),
                 bestRace = race?.Score ?? 0,
+                rating = Math.Round(rating.Rating, 1),
+                rank = BirdRanks.For(rating.Rating).Name,
+                ratedGames = ratings.Games(ratingName),
             }, WebJson);
         });
 
@@ -428,7 +455,7 @@ public static class Bootstrap
             return Results.Json(tuning);
         });
 
-        app.MapGet("/health", () => Results.Json(new { ok = true, players = hub.PlayerCount() }));
+        app.MapGet("/health", () => Results.Json(new { ok = true, players = Math.Max(hub.PlayerCount(), rankedHub.PlayerCount()) }));
 
         // Gameplay music phase manifest: derived by scanning wwwroot/audio for
         // recorded Phase_N_Entry/Loop pairs (any count), with the configurable

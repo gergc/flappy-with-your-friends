@@ -1,6 +1,6 @@
 import { Sim, PHASE, TICK, COUNTDOWN } from './sim.js';
 
-export const MULTIPLAYER_VERSION = 5;
+export const MULTIPLAYER_VERSION = 6;
 export const ENDURANCE = 'endurance';
 const TICKS_PER_MS = TICK / 1000;
 const SNAPSHOT_MS = 50;

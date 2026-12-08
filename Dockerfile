@@ -20,6 +20,8 @@ ENV LEADERBOARD_FILE=/app/data/leaderboard.json
 ENV CHAT_FILE=/app/data/chat.json
 # Player accounts (hashed passwords + session tokens) in the same volume.
 ENV ACCOUNTS_FILE=/app/data/accounts.json
+# Competitive (Glicko-2) bird ratings in the same volume.
+ENV RATINGS_FILE=/app/data/ratings.json
 # All-time flap counter (main-menu plate) in the same volume.
 ENV FLAPS_FILE=/app/data/flaps.json
 ENV GAMEPLAY_FILE=/app/data/gameplay.json

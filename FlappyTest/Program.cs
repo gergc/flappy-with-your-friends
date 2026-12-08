@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Net.Http.Json;
 using System.Net.WebSockets;
 using System.Reflection;
@@ -60,8 +60,8 @@ async Task AutoFlyAsync(WsClient client, JsonElement start, int flyMs, Cancellat
 
 // Fly two sims with the same flap script; return whether they stayed
 // bit-identical (course, score, state) for the whole run. This is exactly
-// what MP relies on: the client's local sim — seeded from the seed that
-// crossed the wire — must match the server's authoritative sim frame for
+// what MP relies on: the client's local sim â€” seeded from the seed that
+// crossed the wire â€” must match the server's authoritative sim frame for
 // frame, or the client dies on pipes it never saw.
 static bool CoursesIdentical(long seedA, long seedB, int ticks)
 {
@@ -92,7 +92,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 // ============ 1. sim: determinism, ramp, countdown, spectate ============
 
 // Gentle autopilot: flap when sinking below a target height so the bird
-// survives a few seconds (may still die on a pipe — identical inputs make
+// survives a few seconds (may still die on a pipe â€” identical inputs make
 // identical deaths, which the comparisons below account for).
 {
     var a = new GameSim(999);
@@ -177,7 +177,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 // Browsers parse JSON numbers as float64, so any seed above 2^53 loses its
 // low bits in JSON.parse. The mulberry32 stream is seeded from the seed's
 // low 32 bits, so a corrupted seed makes every client generate a DIFFERENT
-// pipe course than the server's authoritative sim — the "I threaded the gap
+// pipe course than the server's authoritative sim â€” the "I threaded the gap
 // perfectly but still died in MP" defect. A 32-bit seed survives the round
 // trip exactly and, since the sim only ever consumes 32 bits, loses nothing.
 {
@@ -187,9 +187,9 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     Check(!CoursesIdentical(big, viaJson, 240 * 5),
         "a corrupted seed flies a different course than the server's");
 
-    long low32 = unchecked((long)(uint)big);         // the low 32 bits — what the server must send
+    long low32 = unchecked((long)(uint)big);         // the low 32 bits â€” what the server must send
     Check(CoursesIdentical(big, low32, 240 * 5),
-        "masking a seed to 32 bits loses nothing — identical course");
+        "masking a seed to 32 bits loses nothing â€” identical course");
 }
 
 // ============ 2. soundtrack assets ============
@@ -260,7 +260,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
 
     // Users-only leaderboard: everyone whose scores should land on the board
-    // signs up first — the session cookie rides the WebSocket handshake for
+    // signs up first â€” the session cookie rides the WebSocket handshake for
     // MP rounds and the request header for score posts. Returns the fresh
     // cookie string ("name=value") ready for either transport.
     async Task<string> SignUpCookie(string name)
@@ -298,7 +298,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         "roundStart carries the server-chosen start offset");
 
     // Regression: "dies in MP despite perfect flying". The wire seed must
-    // survive the browser's JSON.parse bit-for-bit — JS numbers are float64,
+    // survive the browser's JSON.parse bit-for-bit â€” JS numbers are float64,
     // exact only up to 2^53. A corrupted seed makes the client's sim diverge
     // from the server's authoritative sim, so a perfectly flown round ends
     // dead on a pipe the client never saw.
@@ -308,7 +308,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     Check(CoursesIdentical(wireSeed, (long)(double)wireSeed, 240 * 8),
         "the client's post-JSON-parse seed flies the identical course");
 
-    // A late joiner mid-round must NOT block the round from ending — this
+    // A late joiner mid-round must NOT block the round from ending â€” this
     // used to hang everyone on the "round over" screen forever.
     var c = new WsClient();
     await c.Connect(wsUrl);
@@ -347,7 +347,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     // MP scores land on the all-time leaderboard, queryable over HTTP. The
     // board is users-only: Zed's run posts under a real account's session,
     // and a separate guest post verifies guest scores never reach the board
-    // (guest runs still count for flaps — checked below).
+    // (guest runs still count for flaps â€” checked below).
     using (var http = new HttpClient { BaseAddress = new Uri(url) })
     {
         var zedCookie = await SignUpCookie("Zed");
@@ -445,7 +445,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         Check(spDoc.RootElement.GetProperty("flaps").GetInt64() >= 12
             && spDoc.RootElement.GetProperty("bestSolo").GetInt32() == 0,
             "a guest's flaps land on the profile while the guest score stays off the board");
-        // Signed in, the run's best score lands on the board — and the profile.
+        // Signed in, the run's best score lands on the board â€” and the profile.
         var soloCookie = await SignUpCookie("SoloFly");
         using var soloReq = new HttpRequestMessage(HttpMethod.Post, "/api/score")
         {
@@ -527,7 +527,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
             "signed-in chat stamps the account level server-side");
         // Chat shows the CURRENT level, not the one cached at post time:
         // a level-up after posting must not leave the old stamp behind.
-        // (Score 500 earns 500 + 500²/20 = 13000 XP — far past level 1's 100.)
+        // (Score 500 earns 500 + 500Â²/20 = 13000 XP â€” far past level 1's 100.)
         await auth.PostAsync("/api/score",
             new StringContent("""{"score":500}""", Encoding.UTF8, "application/json"));
         var chatAfter = await auth.GetStringAsync("/api/chat");
@@ -541,7 +541,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
             "guest chat never reaches the transcript");
 
         // The live chat stream must push the same camelCase shape as GET
-        // /api/chat — a PascalCase frame makes the client read undefined
+        // /api/chat â€” a PascalCase frame makes the client read undefined
         // fields and repaint the whole transcript as empty rows. Posting to
         // chat is signed-in only, so the stream test posts through this
         // client's session.
@@ -581,7 +581,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     }
 
     // ---- round teardown edge: every in-round player leaves and only a
-    //      mid-round joiner remains. The round must still close — a stuck
+    //      mid-round joiner remains. The round must still close â€” a stuck
     //      _roundActive would block every future round forever.
     a.Dispose(); b.Dispose(); c.Dispose();
     var d = new WsClient(); var e = new WsClient();
@@ -653,7 +653,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await wing.RecvType("joined");
     await wing.Send(new Protocol.ReadyMsg { Ready = true });
     var ra = await a.RecvType("roundStart");
-    // The client never reports a score — its autopilot only sends flaps, and
+    // The client never reports a score â€” its autopilot only sends flaps, and
     // the server's own sim decides how far MpAce gets.
     using var flyCts = new CancellationTokenSource();
     var flying = AutoFlyAsync(a, ra, 6000, flyCts.Token);
@@ -709,7 +709,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await pilot.RecvType("joined");
 
     // Spec opts into the spectator slot (the waiting room's "Spectate"
-    // button: ready:false + spectate:true). Pilot then readies — the round
+    // button: ready:false + spectate:true). Pilot then readies â€” the round
     // must start even though Spec never readies up, and Spec must receive
     // the round's seed (frame 0) so their replica course scrolls in sync.
     await spec.Send(new Protocol.ReadyMsg { Ready = false, Spectate = true });
@@ -743,7 +743,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         && catchUp.GetProperty("frame").GetInt32() > 0, "mid-round joiner gets a live course checkpoint");
 
     // Round 1 ends (nobody flies: the birds drop). Spec gets the results but
-    // is NOT in the standings — they never took part.
+    // is NOT in the standings â€” they never took part.
     await pilot.RecvType("roundResult", 30000);
     var res1s = await spec.RecvType("roundResult", 30000);
     var names1 = res1s.GetProperty("standings").EnumerateArray()
@@ -775,7 +775,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 
 // ============ 3c2. admin override: force-start rounds + the admin menu ============
 // Matt and Greg are admins by default. An admin can start a round at any
-// time — an empty lobby or before everyone is ready — via the red Force
+// time â€” an empty lobby or before everyone is ready â€” via the red Force
 // Start button. The server re-checks adminship from the session account, so
 // a non-admin's adminStart is a no-op (the button is presentation, not the
 // gate). The Admin menu endpoints are admins-only too.
@@ -862,8 +862,8 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     Check((await http.GetStringAsync("/api/chat")).Contains("moderate me"),
         "the posted message lands in the transcript");
 
-    // Deleting one message (the red ✕): the served id is the handle, and a
-    // delete removes exactly that message — the rest of the transcript stays.
+    // Deleting one message (the red âœ•): the served id is the handle, and a
+    // delete removes exactly that message â€” the rest of the transcript stays.
     Check((await http.PostAsync("/api/chat",
         new StringContent("""{"text":"delete me too"}""", Encoding.UTF8, "application/json"))).IsSuccessStatusCode,
         "posted a second message for the delete test");
@@ -907,10 +907,10 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 
     // Their adminStart must be ignored. An observer proves
     // the silence: it waits for the lobby broadcast showing Matt ready (the
-    // sync point — everything sent before it, including Norm's adminStart,
+    // sync point â€” everything sent before it, including Norm's adminStart,
     // has been processed by then), then confirms no roundStart follows. The
     // timed-out receive aborts the observer's socket (a ClientWebSocket
-    // quirk), so the observer is disposable by design — the real clients
+    // quirk), so the observer is disposable by design â€” the real clients
     // never see a timeout.
     var obs = new WsClient();
     await obs.Connect(wsUrl);
@@ -1089,7 +1089,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     // The served index.html stamps the current release onto the client's asset
     // URLs, so a version bump changes every URL and browsers/proxies pull the
     // fresh bundle on the next page open. (Skipped when the test host has no
-    // wwwroot — the production container always does.)
+    // wwwroot â€” the production container always does.)
     if (File.Exists(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "index.html")))
     {
         using var http = new HttpClient { BaseAddress = new Uri(url) };
@@ -1139,6 +1139,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 
 await MultiplayerTimingTests.CheckSlowPeer(Check);
 await MultiplayerTimingTests.CheckEndurance(Check);
+await MultiplayerTimingTests.CheckRanked(Check);
 
 {
     var fixedCourse = new GameSim(19) { FixedDifficulty = true, Spectate = true };
@@ -1245,7 +1246,7 @@ await MultiplayerTimingTests.CheckEndurance(Check);
     }
     File.Delete(legacyPath);
 
-    // Admin moderation: clearing empties the transcript — and the empty state
+    // Admin moderation: clearing empties the transcript â€” and the empty state
     // persists, so a restart can't resurrect the wiped history.
     chat.Post("Ann", "one more");
     chat.Clear();
@@ -1257,7 +1258,7 @@ await MultiplayerTimingTests.CheckEndurance(Check);
     // The level is part of the stored log: a "restarted" server (fresh Chat
     // over the same file) must serve it back. Load() used to drop it, so the
     // client showed levels only on messages posted during the current uptime
-    // — the "user levels aren't loading until I type" bug.
+    // â€” the "user levels aren't loading until I type" bug.
     var lvlPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-lvl-{Guid.NewGuid():N}.json");
     var chatL = new Chat(lvlPath);
     chatL.Post("Zed", "leveled", 7);
@@ -1381,7 +1382,7 @@ await MultiplayerTimingTests.CheckEndurance(Check);
     {
         Check(stats.Flaps == 0, "a fresh flap counter starts at zero");
         // Per-player counters behind the profile page: flaps, rounds, wins,
-        // pipes — keyed case-insensitively, like the leaderboards.
+        // pipes â€” keyed case-insensitively, like the leaderboards.
         stats.RecordFlaps("Matt", 3);
         stats.RecordFlaps("matt", 2);
         Check(stats.Flaps == 5, "flaps accumulate in the global total");
@@ -1552,6 +1553,102 @@ await MultiplayerTimingTests.CheckEndurance(Check);
     await app.StopAsync();
     File.Delete(settingsPath);
     File.Delete(accountsPath);
+}
+
+// ============ 9. competitive: Glicko-2 math, bird ranks, ratings store ============
+{
+    var fresh = Glicko2State.Fresh;
+    Check(fresh.Rating == 1500 && fresh.Rd == 350 && fresh.Vol == 0.06,
+        "a new competitive player starts at 1500 / 350 / 0.06");
+
+    // A round with no opponents (solo admin force-start) moves nothing.
+    Check(fresh.Update([]).Rating == fresh.Rating, "a solo round moves no rating");
+
+    // Two identical players: the winner climbs, the loser falls â€” by the same
+    // amount, and both become more certain about their strength.
+    var opp = fresh;
+    var win = fresh.Update([(opp, 1.0)]);
+    var loss = fresh.Update([(opp, 0.0)]);
+    Check(win.Rating > fresh.Rating && loss.Rating < fresh.Rating
+        && Math.Abs((win.Rating - fresh.Rating) - (fresh.Rating - loss.Rating)) < 1e-9
+        && win.Rd < fresh.Rd && loss.Rd < fresh.Rd,
+        "symmetric players exchange rating symmetrically and both firm up");
+
+    // Beating a much stronger player is worth more than beating an equal one.
+    var strong = new Glicko2State(1800, 100, 0.06);
+    Check(fresh.Update([(strong, 1.0)]).Rating - fresh.Rating > win.Rating - fresh.Rating,
+        "an upset against a higher-rated player moves the rating more");
+
+    // An all-draw round among equals holds the rating exactly.
+    Check(Math.Abs(fresh.Update([(fresh, 0.5), (fresh, 0.5)]).Rating - fresh.Rating) < 1e-9,
+        "a drawn round among equals holds the rating");
+
+    // The bird ladder: ten tiers at their rating thresholds.
+    Check(BirdRanks.All.Count == 10
+        && BirdRanks.For(0).Id == "sparrow" && BirdRanks.For(1099).Id == "sparrow"
+        && BirdRanks.For(1100).Id == "wren" && BirdRanks.For(1500).Id == "toucan"
+        && BirdRanks.For(1899).Id == "peacock" && BirdRanks.For(1900).Id == "albatross"
+        && BirdRanks.For(5000).Id == "albatross",
+        "the bird ladder has ten tiers at their rating thresholds");
+
+    // The ratings store: persistence, case-insensitive names, leaderboard.
+    var dir = Directory.CreateTempSubdirectory("flappy-ratings-");
+    try
+    {
+        var path = Path.Combine(dir.FullName, "ratings.json");
+        var ratings = new Ratings(path);
+        var update = ratings.ApplyRound("Alice", [(new Glicko2State(1400, 150, 0.06), 1.0)]);
+        Check(update.Delta > 0 && update.After.Rating > update.Before.Rating
+            && update.RankBefore.Id == "toucan",
+            "ApplyRound moves and reports one player's rating");
+        ratings.ApplyRound("bob", [(new Glicko2State(1500, 350, 0.06), 0.5)]);
+
+        var reloaded = new Ratings(path);
+        Check(reloaded.Games("Alice") == 1 && reloaded.Games("BOB") == 1
+            && Math.Abs(reloaded.Get("Alice").Rating - Math.Round(update.After.Rating, 1)) < 1e-9,
+            "ratings survive a restart and keys are case-insensitive");
+        var top = reloaded.Top(10);
+        Check(top.Count == 2 && top[0].Name == "Alice" && top[1].Name == "bob"
+            && top[0].Rating > top[1].Rating,
+            "the competitive leaderboard sorts by rating");
+    }
+    finally { dir.Delete(recursive: true); }
+}
+
+// The HTTP surface: the rank ladder, the auth snapshot's rating fields, and
+// the competitive leaderboard category.
+{
+    var dir = Directory.CreateTempSubdirectory("flappy-competitive-api-");
+    try
+    {
+        var app = Bootstrap.Create(url: "http://127.0.0.1:0",
+            leaderboard: new Leaderboard(Path.Combine(dir.FullName, "scores.json")),
+            chat: new Chat(Path.Combine(dir.FullName, "chat.json")),
+            accounts: new Accounts(Path.Combine(dir.FullName, "accounts.json")),
+            stats: new Stats(Path.Combine(dir.FullName, "flaps.json")),
+            ratings: new Ratings(Path.Combine(dir.FullName, "ratings.json")));
+        await app.StartAsync();
+        var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+        using var http = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() })
+            { BaseAddress = new Uri(url) };
+        await http.PostAsync("/api/auth/signup",
+            new StringContent("""{"name":"Racer","password":"pw12345"}""", Encoding.UTF8, "application/json"));
+
+        var ranks = JsonDocument.Parse(await http.GetStringAsync("/api/ranks")).RootElement;
+        Check(ranks.GetProperty("ranks").GetArrayLength() == 10, "GET /api/ranks serves the ten-bird ladder");
+
+        var me = JsonDocument.Parse(await http.GetStringAsync("/api/auth/me")).RootElement;
+        Check(me.GetProperty("rating").GetDouble() == Glicko2State.DefaultRating
+            && me.GetProperty("rank").GetString() == "Toucan"
+            && me.GetProperty("ratedGames").GetInt32() == 0,
+            "the auth snapshot carries the competitive rating");
+
+        var board = JsonDocument.Parse(await http.GetStringAsync("/api/leaderboard?category=competitive")).RootElement;
+        Check(board.GetProperty("entries").GetArrayLength() == 0, "the competitive board starts empty");
+
+        await app.StopAsync();
+    }
+    finally { dir.Delete(recursive: true); }
 }
 
 Console.WriteLine(failures == 0 ? "ALL TESTS PASSED" : $"{failures} TEST(S) FAILED");

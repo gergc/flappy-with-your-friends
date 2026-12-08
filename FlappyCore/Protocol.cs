@@ -8,7 +8,7 @@ public static class Protocol
 {
     public const int MaxPlayers = 8;
     public const int MinPlayers = 2;
-    public const int MultiplayerVersion = 5;
+    public const int MultiplayerVersion = 6;
     public const string Race = "race";
     public const string Endurance = "endurance";
 
@@ -253,5 +253,15 @@ public static class Protocol
         /// Race rounds only, accounts only (guests keep no all-time board).
         /// Additive: older clients simply ignore it.</summary>
         public bool NewBest { get; set; }
+        /// <summary>Competitive (Glicko-2) rating. Only set in ranked lobbies
+        /// for signed-in accounts; null everywhere else. Additive.</summary>
+        public double? Rating { get; set; }
+        /// <summary>Bird-rank name for the rating above ("Toucan", ...).
+        /// Null when the rating is null. Additive.</summary>
+        public string? Rank { get; set; }
+        /// <summary>Rating movement from the round that just ended
+        /// (competitive race rounds only; 0 when the round moved nothing).
+        /// Null outside ranked lobbies. Additive.</summary>
+        public double? RatingDelta { get; set; }
     }
 }

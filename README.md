@@ -29,6 +29,17 @@ score on the Endurance leaderboard. Older crew bests appear there once the
 same crew finishes another run. Use **Run it back** in the
 results to ready up for a rematch.
 
+Multiplayer has two tracks. **Unranked** is the classic lobby above — any
+guest or signed-in player can fly, and nothing is at stake. **Competitive**
+is the rated track: signed-in accounts only, Race mode only, and every
+finished round moves each player's Glicko-2 rating (pairwise against the
+round's other participants). Ratings climb a ten-bird ladder — Sparrow,
+Wren, Finch, Starling, Puffin, Toucan, Macaw, Cockatoo, Peacock, Albatross —
+starting everyone at Toucan (1500). New players carry a wide rating
+deviation, so early rounds settle your rank quickly; the results screen
+shows the round's movement and the Competitive leaderboard ranks the best
+ratings. Ratings persist server-side (`ratings.json`).
+
 One Docker container is the whole game: an ASP.NET Core app serving the web
 client (WebGL + WebAudio) and the WebSocket lobby server on a single port.
 The soundtrack is procedurally synthesized by the same C# synth the original
@@ -71,6 +82,9 @@ WebSocket upgrade support — ready-made Caddy/nginx configs are in
   + `/api/chat` (set `CHAT_FILE` to relocate the chat history file)
   + `/api/auth/*` accounts (set `ACCOUNTS_FILE` to relocate the accounts
   file; passwords stored as PBKDF2 hashes).
+  + `/api/ranks` + `/api/leaderboard?category=competitive` — the rated
+  Competitive track's Glicko-2 ratings and bird-rank ladder (set
+  `RATINGS_FILE` to relocate the ratings file).
   + `/api/stats` (set `FLAPS_FILE` to relocate the all-time flap counter;
   it persists through restarts and streams live to the main menu). The same
   file also carries the per-player counters behind `/api/profile` — flaps

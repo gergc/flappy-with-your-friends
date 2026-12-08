@@ -4,9 +4,12 @@ using FlappyCore;
 
 namespace FlappyServer;
 
-/// <summary>Runs the authoritative simulation for the multiplayer lobby.</summary>
+/// <summary>Runs the authoritative simulation for the multiplayer lobby.
+/// One hub = one lobby. Passing a <see cref="Ratings"/> store turns the hub
+/// into the COMPETITIVE track: signed-in accounts only, Race mode only, and
+/// every finished round moves each player's Glicko-2 rating.</summary>
 public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Accounts accounts, CrewRecords? records = null,
-    Stats? stats = null, string? serverVersion = null, GameplaySettings? gameplay = null)
+    Stats? stats = null, string? serverVersion = null, GameplaySettings? gameplay = null, Ratings? ratings = null)
 {
     private const int CountdownLeadMs = 600;
     private const int ReadyGraceMs = 250;
@@ -20,6 +23,9 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private readonly List<Client> _clients = new();
     private readonly CrewRecords _records = records ?? new();
     private readonly Stats? _stats = stats;
+    private readonly Ratings? _ratings = ratings;
+    /// <summary>True on the Competitive hub: accounts only, Race only, ratings at stake.</summary>
+    private readonly bool _ranked = ratings is not null;
     private int _nextPlayerId;
     private int _nextRoundId;
     private Round? _round;
@@ -56,12 +62,22 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         /// <summary>Stamped server-side from the session account at join —
         /// never trusted from the client (gates the force-start button).</summary>
         public bool IsAdmin;
+        /// <summary>True on the Competitive track for a signed-in account:
+        /// the card carries rating/rank and the round moves the rating.</summary>
+        public bool Competitive;
+        /// <summary>Current Glicko-2 rating (competitive track only).</summary>
+        public double CompRating;
+        /// <summary>Rating movement from the round that just ended.</summary>
+        public double CompDelta;
 
         public Protocol.PlayerInfo Info() => new()
         {
             PlayerId = Id, Name = Name, Level = Level, Skin = Skin,
             Spectator = Spectator, Ready = Ready, Score = Score, Finished = Finished,
             Flaps = Flaps, Wins = Wins, Admin = IsAdmin, NewBest = NewBest, Accessories = Accessories,
+            Rating = Competitive ? Math.Round(CompRating, 1) : null,
+            Rank = Competitive ? BirdRanks.For(CompRating).Name : null,
+            RatingDelta = Competitive ? Math.Round(CompDelta, 1) : null,
         };
     }
 
@@ -139,6 +155,13 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 await SendErrorAsync(socket, "New version available. Reload the page to play.");
                 return;
             }
+            // The Competitive track is accounts-only: a guest has no rating to
+            // attach, and a rating farm needs one identity per player.
+            if (_ranked && accountName is null)
+            {
+                await SendErrorAsync(socket, "Competitive play is for signed-in accounts. Log in, then reload to fly.");
+                return;
+            }
 
             var name = (accountName ?? join.Name).Trim();
             if (name.Length > 16) name = name[..16];
@@ -155,6 +178,8 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                         Accessories = profile?.Accessories ?? BirdAccessory.None,
                         IsAdmin = profile?.Admin == true,
                         Wins = _stats?.GetUser(name)?.Wins ?? 0,
+                        Competitive = _ranked,
+                        CompRating = _ranked && accountName is not null ? _ratings!.Get(accountName).Rating : 0,
                     };
                     _clients.Add(client);
                     Send(client, new Protocol.JoinedMsg { PlayerId = client.Id, Version = Protocol.MultiplayerVersion });
@@ -201,7 +226,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                             ReceiveFlap(client, flap);
                             break;
                         case Protocol.SetModeMsg mode:
-                            if (_round is null && client == Host() && mode.Mode is Protocol.Race or Protocol.Endurance
+                            if (!_ranked && _round is null && client == Host() && mode.Mode is Protocol.Race or Protocol.Endurance
                                 && mode.Mode != _mode)
                             {
                                 _mode = mode.Mode;
@@ -318,6 +343,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             client.Finished = false;
             client.Ready = false;
             client.NewBest = false;
+            client.CompDelta = 0;
             SendStart(client, round);
         }
         if (round.Shared is null)
@@ -507,6 +533,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                     if (client.AccountName is not null && racer.Sim.Score > client.PrevBest)
                         client.NewBest = true;
                 }
+                if (_ranked) UpdateCompetitiveRatings(round);
             }
             else
             {
@@ -531,6 +558,33 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             _round = null;
             BroadcastLobby();
             TryStartRound();
+        }
+    }
+
+    /// <summary>
+    /// Competitive track: move every signed-in racer's Glicko-2 rating after
+    /// a Race round. Each player faces the round's other participants
+    /// pairwise — a higher score wins (1), an equal score draws (0.5) — with
+    /// everyone evaluated against the SAME pre-round snapshot, so update
+    /// order cannot leak one player's movement into another's result. A solo
+    /// round (admin force-start) has no opponents and moves nothing.
+    /// </summary>
+    private void UpdateCompetitiveRatings(Round round)
+    {
+        if (_ratings is null) return;
+        var racers = round.Racers.Values.Where(r => r.Client.AccountName is not null).ToArray();
+        if (racers.Length < 2) return;
+        var states = racers.ToDictionary(r => r, r => _ratings.Get(r.Client.AccountName));
+        foreach (var racer in racers)
+        {
+            var matches = racers.Where(other => !ReferenceEquals(other, racer))
+                .Select(other => (states[other],
+                    racer.Sim.Score > other.Sim.Score ? 1.0
+                    : racer.Sim.Score == other.Sim.Score ? 0.5 : 0.0))
+                .ToArray();
+            var update = _ratings.ApplyRound(racer.Client.AccountName, matches);
+            racer.Client.CompRating = update.After.Rating;
+            racer.Client.CompDelta = update.Delta;
         }
     }
 

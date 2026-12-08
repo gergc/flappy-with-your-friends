@@ -250,6 +250,167 @@ internal static class MultiplayerTimingTests
         }
     }
 
+    /// <summary>
+    /// The Competitive track: guests are refused, the lobby carries each
+    /// account's bird rank, a finished Race round moves both players' Glicko-2
+    /// ratings in opposite directions (the higher score wins the round's
+    /// pairwise matches), and the movement persists to the ratings file.
+    /// </summary>
+    public static async Task CheckRanked(Action<bool, string> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = timeout.Token;
+        using var alice = new TestSocket();
+        using var bob = new TestSocket();
+        using var guest = new TestSocket();
+        var store = Directory.CreateTempSubdirectory("flappy-ranked-");
+        var ratingsPath = Path.Combine(store.FullName, "ratings.json");
+        var leaderboard = new Leaderboard(Path.Combine(store.FullName, "scores.json"));
+        var accounts = new Accounts(Path.Combine(store.FullName, "accounts.json"));
+        accounts.Signup("Alice", "test");
+        accounts.Signup("Bob", "test");
+        var ratings = new Ratings(ratingsPath);
+        var hub = new GameHub(_ => { }, leaderboard, accounts, ratings: ratings);
+        var sessions = new[]
+        {
+            hub.HandleAsync(alice, "Alice"), hub.HandleAsync(bob, "Bob"), hub.HandleAsync(guest),
+        };
+
+        try
+        {
+            // Guests have no rating to attach: the Competitive hub refuses them.
+            guest.Input(new Protocol.JoinMsg { Name = "Guest", Version = Protocol.MultiplayerVersion });
+            var refused = await guest.Receive("error", token);
+            check(refused.GetProperty("reason").GetString()!.Contains("signed-in"),
+                "the Competitive lobby refuses guest joins");
+
+            async Task<int> Join(TestSocket socket, string name)
+            {
+                socket.Input(new Protocol.JoinMsg { Name = name, Version = Protocol.MultiplayerVersion });
+                var joined = await socket.Receive("joined", token);
+                return joined.GetProperty("playerId").GetInt32();
+            }
+            int aliceId = await Join(alice, "Alice");
+            int bobId = await Join(bob, "Bob");
+
+            // The Competitive lobby is Race-only: a mode change is ignored.
+            alice.Input(new Protocol.SetModeMsg { Mode = Protocol.Endurance });
+            var lobby = await alice.Receive("lobby", token,
+                m => m.GetProperty("players").EnumerateArray().Any(p => p.GetProperty("playerId").GetInt32() == bobId));
+            check(lobby.GetProperty("mode").GetString() == Protocol.Race,
+                "the Competitive lobby stays in Race mode");
+            var rated = lobby.GetProperty("players").EnumerateArray()
+                .Single(p => p.GetProperty("playerId").GetInt32() == aliceId);
+            check(rated.GetProperty("rating").GetDouble() == Glicko2State.DefaultRating
+                && rated.GetProperty("rank").GetString() == "Toucan",
+                "new competitive players start at the middle bird (Toucan, 1500)");
+
+            alice.Input(new Protocol.ReadyMsg { Ready = true });
+            bob.Input(new Protocol.ReadyMsg { Ready = true });
+            var start = await alice.Receive("roundStart", token);
+            // Bob's replica must use BOB's roundStart: the start-height offset
+            // is chosen per player, so Alice's copy would desync his sim.
+            var bobStart = await bob.Receive("roundStart", token);
+
+            // Bob flies the round for real (same replica technique the timing
+            // tests use); Alice never flaps and crashes at 0. Bob's higher
+            // score must win him rating and cost Alice hers.
+            using var flyCts = new CancellationTokenSource();
+            var flying = FlyReplicaAsync(bob, bobStart, 7800, flyCts.Token);
+            var result = await alice.Receive("roundResult", token);
+            flyCts.Cancel();
+            try { await flying; } catch { }
+
+            var standings = result.GetProperty("standings").EnumerateArray().ToList();
+            check(standings.Count == 2, "the competitive round completes with both players");
+            var aliceRow = standings.Single(p => p.GetProperty("playerId").GetInt32() == aliceId);
+            var bobRow = standings.Single(p => p.GetProperty("playerId").GetInt32() == bobId);
+            check(bobRow.GetProperty("score").GetInt32() > aliceRow.GetProperty("score").GetInt32(),
+                "Bob outscored Alice in the competitive round");
+            check(bobRow.GetProperty("ratingDelta").GetDouble() > 0
+                && aliceRow.GetProperty("ratingDelta").GetDouble() < 0
+                && bobRow.GetProperty("rank").GetString() != null
+                && aliceRow.GetProperty("rank").GetString() != null,
+                "the winner climbs the ladder and the loser falls");
+
+            // The movement is persisted and reloads with a fresh store.
+            var reloaded = new Ratings(ratingsPath);
+            var aliceState = reloaded.Get("alice");   // case-insensitive, like every other store
+            var bobState = reloaded.Get("Bob");
+            check(reloaded.Games("Alice") == 1 && reloaded.Games("Bob") == 1
+                && bobState.Rating > Glicko2State.DefaultRating
+                && aliceState.Rating < Glicko2State.DefaultRating,
+                "competitive ratings persist across a server restart");
+            var board = reloaded.Top(10);
+            check(board.Count == 2 && board[0].Name == "Bob" && board[1].Name == "Alice"
+                && board[0].Rank == BirdRanks.For(bobState.Rating).Name,
+                "the competitive leaderboard ranks the round's players");
+
+            // The Unranked lobby (no ratings store) carries no rating fields.
+            using var plain = new TestSocket();
+            var plainHub = new GameHub(_ => { }, new Leaderboard(Path.Combine(store.FullName, "scores2.json")),
+                new Accounts(Path.Combine(store.FullName, "accounts2.json")));
+            var plainSession = plainHub.HandleAsync(plain);
+            plain.Input(new Protocol.JoinMsg { Name = "Flyer", Version = Protocol.MultiplayerVersion });
+            var plainLobby = await plain.Receive("lobby", token);
+            var plainRow = plainLobby.GetProperty("players").EnumerateArray().Single();
+            check(!plainRow.TryGetProperty("rating", out _) && !plainRow.TryGetProperty("rank", out _),
+                "the Unranked lobby carries no competitive rating");
+            plain.Dispose();
+            await plainSession;
+        }
+        finally
+        {
+            alice.Dispose();
+            bob.Dispose();
+            guest.Dispose();
+            await Task.WhenAll(sessions).WaitAsync(timeout.Token);
+            store.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Flies one socket's bird for `flyMs` milliseconds of round time: a
+    /// local replica of the authoritative sim (same seed, same inputs) drives
+    /// flap sends, aimed at the next pipe's gap center. Identical inputs keep
+    /// the replica in lockstep with the server, so the flown bird survives
+    /// long enough to outscore a non-flying peer.
+    /// </summary>
+    private static async Task FlyReplicaAsync(TestSocket client, JsonElement start, int flyMs, CancellationToken ct)
+    {
+        var seed = start.GetProperty("seed").GetInt64();
+        var roundId = start.GetProperty("roundId").GetInt32();
+        var startAtMs = start.GetProperty("startAtMs").GetInt64();
+        var replica = new GameSim(seed) { StartYOffset = start.GetProperty("startYOffset").GetInt32() };
+        replica.BeginMultiplayerRound(seed);
+        int seq = 0;
+        var endAt = startAtMs + flyMs;
+        while (Environment.TickCount64 < endAt && replica.State != GameSim.Phase.Dead && !ct.IsCancellationRequested)
+        {
+            await Task.Delay(4, ct);
+            long target = (Environment.TickCount64 - startAtMs + 200) * GameSim.TickRate / 1000;
+            while (replica.Frame < target && replica.State != GameSim.Phase.Dead)
+            {
+                if (replica.State == GameSim.Phase.Playing)
+                {
+                    var pipe = replica.Pipes.FirstOrDefault(p =>
+                        p.X + GameSim.PipeWidth > GameSim.BirdX - GameSim.BirdRadius);
+                    // Aim for the next gap's center with a wide hover band:
+                    // re-flap early (v > -250) so climbs reach high gaps in
+                    // time, and stop 25px under the center so the overshoot
+                    // after the last flap stays inside the 160px gap.
+                    double goal = pipe is null ? 300 : pipe.GapY + pipe.Gap / 2;
+                    if (replica.BirdY > goal + 25 && replica.BirdV > -250)
+                    {
+                        replica.Flap();
+                        client.Input(new Protocol.FlapMsg { RoundId = roundId, Seq = ++seq, Frame = replica.Frame });
+                    }
+                }
+                replica.Step();
+            }
+        }
+    }
+
     private static int Frame(JsonElement state) => state.GetProperty("frame").GetInt32();
     private static int Epoch(JsonElement state) => state.GetProperty("team").GetProperty("controlEpoch").GetInt32();
     private static int Pilot(JsonElement state) => state.GetProperty("team").GetProperty("pilotId").GetInt32();

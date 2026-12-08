@@ -88,6 +88,14 @@ body { background: #123; }
    the color is the signal that pressing it is an admin-only action. */
 .glossy.danger { background: #e2543e; border-color: #8f2a1a; box-shadow: 0 5px 0 #8f2a1a, 0 10px 18px rgba(0,0,0,.3); }
 .glossy.danger:active { transform: translateY(4px); box-shadow: 0 1px 0 #8f2a1a, 0 4px 8px rgba(0,0,0,.3); }
+/* The Competitive menu button wears a bright gold — the rated track reads
+   as distinct from the orange Unranked button at a glance. */
+.glossy.ranked {
+  background: #ffd23e; border-color: #9a6b00;
+  box-shadow: 0 5px 0 #9a6b00, 0 10px 18px rgba(0,0,0,.3);
+  color: #3a2a10; text-shadow: 0 1px 1px rgba(255,255,255,.4);
+}
+.glossy.ranked:active { box-shadow: 0 1px 0 #9a6b00, 0 4px 8px rgba(0,0,0,.3); }
 
 .foot { margin-top: 4vmin; color: rgba(60,60,60,.65); font-size: 14px; z-index: 1; }
 .err { color: #a12626; margin-top: 12px; min-height: 18px; z-index: 1; }
@@ -635,6 +643,12 @@ body { background: #123; }
 @media (prefers-reduced-motion: no-preference) {
   .ru-pb { animation: pb-pulse 1.1s ease-in-out infinite; }
 }
+/* Competitive track: the bird-rank badge on a card, and the rating movement
+   a round produced (green = climbed, red = fell). */
+.ru-rankbird { color: #c9a6ff; }
+.ru-rating { font: 700 11px "Segoe UI", sans-serif; color: #9fb6bf; min-height: 14px; }
+.ru-rating.up { color: #5ade6e; }
+.ru-rating.down { color: #ff8d7a; }
 
 /* ---------- settings overlay ---------- */
 .overlay {
@@ -756,6 +770,8 @@ body { background: #123; }
   .round-panel .ru-rank { grid-area: 3 / 1; justify-self: center; }
   .round-panel .ru-score { grid-area: 3 / 2; }
   .round-panel .ru-flaps { grid-area: 3 / 3; justify-self: end; }
+  .round-panel .ru-rankbird { grid-area: 3 / 2; }
+  .round-panel .ru-rating { grid-area: 4 / 2; }
   .round-panel > :is(#standings, #readyup-players) { width: min(100%, 294px); }
 }
 

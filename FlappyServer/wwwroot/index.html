@@ -38,7 +38,8 @@
     </div>
     <div class="menu-buttons">
       <button id="btn-sp" class="glossy">Single Player</button>
-      <button id="btn-mp" class="glossy">Multiplayer</button>
+      <button id="btn-mp" class="glossy">Unranked</button>
+      <button id="btn-ranked" class="glossy ranked" title="Competitive races with Glicko-2 bird ranks">Competitive</button>
       <button id="btn-skins" class="glossy alt">Skins</button>
       <button id="btn-lb" class="glossy alt">Leaderboard</button>
       <button id="btn-settings" class="glossy alt">Settings</button>
@@ -182,6 +183,7 @@
       <button type="button" data-category="single-player-easy" aria-pressed="false">Single Player - Easy</button>
       <button type="button" data-category="single-player-hard" aria-pressed="false">Single Player - Hard</button>
       <button type="button" data-category="multiplayer" aria-pressed="false">Multiplayer Race</button>
+      <button type="button" data-category="competitive" aria-pressed="false">Competitive</button>
       <button type="button" data-category="endurance" aria-pressed="false">Endurance</button>
     </div>
     <p id="lb-status" role="status" hidden></p>
@@ -221,8 +223,8 @@
               <select id="admin-game-mode">
                 <option value="easy">Single Player - Easy</option>
                 <option value="hard">Single Player - Hard</option>
-                <option value="race">Multiplayer - Race</option>
-                <option value="endurance">Multiplayer - Endurance Co-op</option>
+                <option value="race">Unranked - Race</option>
+                <option value="endurance">Unranked - Endurance Co-op</option>
               </select>
             </label>
             <p id="admin-gameplay-hint">Changes apply to new runs.</p>

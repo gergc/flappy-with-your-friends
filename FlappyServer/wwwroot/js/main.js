@@ -20,6 +20,7 @@ const soloResults = $('solo-results');
 // ---------- state ----------
 let screen = 'menu';          // menu | game
 let mp = false;
+let rankedTrack = false;      // this lobby is the Competitive track (Glicko-2 ratings)
 let sim = null;
 let ws = null;
 let myName = '';
@@ -143,6 +144,9 @@ async function refreshAccount() {
         xpForNextLevel: d.xpForNextLevel || 0,
         skin: d.skin || 'default',
         accessories: d.accessories ?? 0,
+        rating: d.rating ?? null,       // competitive rating (server-authoritative)
+        rank: d.rank ?? null,           // bird-rank name for the rating
+        ratedGames: d.ratedGames ?? 0,
       } : null;
     } else { accountName = ''; account = null; myAdmin = false; }
   } catch { accountName = ''; account = null; myAdmin = false; }
@@ -413,6 +417,7 @@ async function loadLeaderboard(category) {
     if (request.signal.aborted || screen !== 'leaderboard') return;
     if (!entries.length) {
       status.textContent = category === 'level' ? 'No ranked accounts yet.'
+        : category === 'competitive' ? 'No rated players yet — fly a Competitive round.'
         : category === 'endurance' ? 'No crew scores yet.' : 'No scores yet.';
       return;
     }
@@ -439,7 +444,12 @@ async function loadLeaderboard(category) {
       });
       const value = document.createElement('strong');
       value.className = 'lb-value';
-      value.textContent = category === 'level' ? 'Level ' + entry.level : leaderboardNumber.format(entry.score);
+      if (category === 'competitive') {
+        // The rating ladder: bird rank first, the Glicko-2 number behind it.
+        value.textContent = entry.rank + ' · ' + leaderboardNumber.format(Math.round(entry.rating));
+      } else {
+        value.textContent = category === 'level' ? 'Level ' + entry.level : leaderboardNumber.format(entry.score);
+      }
       if (category === 'level') {
         const xp = document.createElement('small');
         xp.textContent = leaderboardNumber.format(entry.xp) + ' XP';
@@ -530,6 +540,21 @@ function renderProfile(d) {
     row.append(lab, val);
     wrap.append(row);
   });
+  // Competitive track: the bird rank and rating, once the player has a
+  // rated round on the books.
+  if (d.ratedGames > 0 && d.rank) {
+    const row = document.createElement('div');
+    row.className = 'ustat';
+    row.title = 'Competitive rating (Glicko 2) from ' + d.ratedGames + ' rated round' + (d.ratedGames === 1 ? '' : 's');
+    const lab = document.createElement('span');
+    lab.className = 'ustat-label';
+    lab.textContent = '🪶 Competitive rank';
+    const val = document.createElement('strong');
+    val.className = 'ustat-value';
+    val.textContent = d.rank + ' · ' + leaderboardNumber.format(Math.round(d.rating));
+    row.append(lab, val);
+    wrap.append(row);
+  }
 }
 $('btn-profile-back').addEventListener('click', () => show('menu'));
 
@@ -738,8 +763,9 @@ function startSP(difficulty = 'easy') {
   audio.setGameplay(level);
 }
 
-function startMP() {
+function startMP(ranked = false) {
   mp = true;
+  rankedTrack = ranked;
   round = null;
   myPlayerId = null;
   clock = new ServerClock();
@@ -772,7 +798,8 @@ function startMP() {
 function connect() {
   ws?.close();
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-  const socket = ws = new WebSocket(proto + location.host + '/ws');
+  const track = rankedTrack ? '?track=ranked' : '';
+  const socket = ws = new WebSocket(proto + location.host + '/ws' + track);
   socket.onopen = () => {
     if (ws !== socket) return;
     send({ type: 'join', name: myName, version: MULTIPLAYER_VERSION, build: MY_BUILD });
@@ -989,6 +1016,12 @@ function renderReadyupPlayers(players) {
     const lvl = document.createElement('div');
     lvl.className = 'ru-level';
     lvl.textContent = p.level != null ? 'Level ' + p.level : 'Guest';
+    // Competitive track: the player's bird rank + rating under the level.
+    const rank = document.createElement('div');
+    rank.className = 'ru-level ru-rankbird';
+    rank.title = 'Competitive rating (Glicko 2)';
+    rank.hidden = !rankedTrack || p.rating == null;
+    rank.textContent = p.rating != null ? '🪶 ' + (p.rank || '') + ' · ' + Math.round(p.rating) : '';
     // All-time MP win total, mirrored from the server's stats counters.
     const wins = document.createElement('div');
     wins.className = 'ru-level ru-wins';
@@ -997,7 +1030,7 @@ function renderReadyupPlayers(players) {
     const st = document.createElement('div');
     st.className = 'ru-status ' + (p.spectator ? 'spect' : (p.ready ? 'ready' : 'wait'));
     st.textContent = p.spectator ? 'SPECTATING' : (p.ready ? 'READY' : 'NOT READY');
-    card.append(cvs, name, lvl, wins, st);
+    card.append(cvs, name, lvl, rank, wins, st);
     wrap.append(card);
   }
 }
@@ -1037,6 +1070,7 @@ function refreshReadyup() {
   $('readyup-hint').textContent = mySpectating
     ? 'You’re spectating — hit “Join next game” to fly the next round.'
     : myReady ? waitingForPlayers(eligiblePlayers().length) || 'Waiting for other players to ready up.'
+    : rankedTrack ? 'Competitive race: every round moves your bird rating (Glicko 2).'
     : (lobbyMode === ENDURANCE
       ? 'Two or more players. Share one bird and pass control during the run.'
       : 'At least two players must join and everyone must ready up.');
@@ -1049,8 +1083,12 @@ for (const picker of modePickers) {
 }
 function refreshModeControls() {
   for (const picker of modePickers) {
+    // The Competitive track has exactly one mode (Race) — the picker would
+    // only confuse, so the whole Mode control steps aside there.
+    const label = picker.closest('label');
+    if (label) label.hidden = rankedTrack;
     picker.value = lobbyMode;
-    picker.disabled = lobbyHost !== myPlayerId || !!round && !round.finished;
+    picker.disabled = rankedTrack || lobbyHost !== myPlayerId || !!round && !round.finished;
   }
 }
 
@@ -1061,8 +1099,9 @@ function refreshModeLabel() {
     return;
   }
   const mode = round ? (round.endurance ? ENDURANCE : 'race') : lobbyMode;
-  const text = mode === ENDURANCE ? 'Multiplayer - Endurance Co-op'
-    : mode === 'race' ? 'Multiplayer - Race' : '';
+  const text = rankedTrack ? 'Competitive - Race'
+    : mode === ENDURANCE ? 'Unranked - Endurance Co-op'
+    : mode === 'race' ? 'Unranked - Race' : '';
   if (label.textContent !== text) label.textContent = text;
 }
 
@@ -1141,6 +1180,18 @@ function renderResults(standings) {
     wins.className = 'ru-level ru-wins';
     wins.title = 'Multiplayer race wins, all time';
     wins.textContent = '👑 ' + (s.wins || 0) + (s.wins === 1 ? ' win' : ' wins');
+    // Competitive track: this round's rating movement and where it landed.
+    // Green when the round climbed, red when it fell.
+    const ratingRow = document.createElement('div');
+    ratingRow.className = 'ru-rating';
+    ratingRow.hidden = !rankedTrack || s.ratingDelta == null;
+    if (!ratingRow.hidden) {
+      if (s.ratingDelta > 0) ratingRow.classList.add('up');
+      else if (s.ratingDelta < 0) ratingRow.classList.add('down');
+      const sign = s.ratingDelta > 0 ? '+' : '';
+      ratingRow.textContent = (s.ratingDelta !== 0 ? sign + s.ratingDelta.toFixed(1) + ' → ' : '→ ')
+        + Math.round(s.rating) + ' · ' + (s.rank || '');
+    }
     // Ready stamp under the name — the same chip the ready-up screen shows.
     // The standings message carries no ready state, so it is filled in from
     // the latest lobby snapshot by stampResultsReady().
@@ -1148,7 +1199,7 @@ function renderResults(standings) {
     st.className = 'ru-status';
     li._playerId = s.playerId;
     if (round?.endurance) li.append(cvs, name, lvl, wins, flaps, st);
-    else li.append(cvs, rank, name, lvl, wins, score, flaps, st);
+    else li.append(cvs, rank, name, lvl, wins, score, flaps, ratingRow, st);
     // Beat your all-time best this round? A pulsing green "Personal Best!"
     // floats above the card to call it out (server-flagged, race rounds).
     if (s.newBest) {
@@ -1215,7 +1266,12 @@ function mergeLiveScores(players) {
 async function creditRoundXp() {
   const beforeXp = account ? account.xp : null;
   const beforeLevel = account ? account.level : 0;
+  const beforeRank = account ? account.rank : null;
   await refreshAccount();
+  // Competitive track: a rank change (up OR down) is worth announcing —
+  // the standings show the number movement, this names the new bird.
+  if (rankedTrack && account && beforeRank && account.rank && account.rank !== beforeRank)
+    showToast('🪶 Your competitive rank is now ' + account.rank + '.');
   if (beforeXp === null || !account || account.xp <= beforeXp) return;
   announceXp(beforeLevel, account, account.xp - beforeXp);
 }
@@ -1589,6 +1645,14 @@ $('btn-mp').addEventListener('click', () => {
   // Guests fly under their auto-assigned default name — shown, not editable.
   $('join-name').textContent = `You fly as ${guestName()}`;
   show('join');
+});
+// The Competitive track is accounts-only: a Glicko-2 rating needs an
+// identity, and the server refuses guest joins on this track anyway.
+$('btn-ranked').addEventListener('click', () => {
+  if (!accountName) { showToast('Log in to play Competitive.'); openAuth(); return; }
+  audio.init().then(() => { audio.resume(); applyVolumes(); });
+  myName = accountName;
+  startMP(true);
 });
 $('btn-join').addEventListener('click', doJoin);
 $('btn-join-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
