@@ -145,6 +145,9 @@ function drawGround(ctx, sim, pan, vw) {
 }
 
 function drawBird(ctx, sim, pan, mySkin, vw) {
+  // Spectators have no bird of their own to draw (hideBird is set while
+  // spectating); the field shows the course and everyone else's ghosts.
+  if (sim.hideBird) return;
   // Dead bird stays pinned at its death spot in world space; the camera pan
   // decides where that lands on screen.
   const worldX = sim.deathWorldX != null ? sim.deathWorldX : sim.worldX();

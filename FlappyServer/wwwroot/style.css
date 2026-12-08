@@ -409,6 +409,9 @@ body { background: #123; }
 /* Settings sits under Menu on the left — the top-right corner belongs to
    the canvas-drawn FPS counter and the two used to overlap. */
 #btn-gear { top: 54px; }
+/* The spectator's "Join next game" sits under Settings on the same left
+   stack; it's visible only while spectating (toggled from the game loop). */
+#btn-join-next { top: 98px; }
 
 #sidebar {
   width: 280px; height: 100%; overflow-y: auto;
@@ -443,8 +446,17 @@ body { background: #123; }
   background: rgba(6, 26, 34, .78);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
 }
-#standings { margin-top: 3vmin; color: #fff; font-size: 20px; line-height: 1.9; text-align: left; }
-#standings li::marker { color: #ffb534; font-weight: 700; }
+/* Results standings reuse the ready-up screen's player cards (bird sprite,
+   name, level) plus rank and score — the two screens finally look related. */
+#standings {
+  margin-top: 3vmin;
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 10px;
+  list-style: none; max-width: min(92vw, 760px);
+}
+#standings li { list-style: none; }
+#standings li.win { border-color: #ffb534; box-shadow: 0 0 0 3px rgba(255,181,52,.35); }
+.ru-rank { font: 800 11px "Segoe UI", sans-serif; letter-spacing: 1px; color: #ffd27d; }
+.ru-score { font: 700 12px "Segoe UI", sans-serif; color: #dfeff2; min-height: 15px; }
 
 /* ---------- settings overlay ---------- */
 .overlay {
@@ -546,6 +558,7 @@ body { background: #123; }
 }
 .ru-status.ready { color: #06230f; background: #4fc45e; }
 .ru-status.wait { color: #9fb6bf; background: #123540; border: 1px solid #2a5666; }
+.ru-status.spect { color: #062a33; background: #6ec6dd; }
 /* The hint sits on the dark overlay: give it the results screen's warm
    color (the plain .foot grey is unreadable here). */
 #readyup-hint { margin-top: 3vmin; z-index: 2; color: #ffd27d; font-size: 16px; font-weight: 600; text-align: center; padding: 0 16px; }

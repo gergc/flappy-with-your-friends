@@ -15,6 +15,9 @@ let myName = '';
 let accountName = '';         // signed-in account name (empty for guests)
 let roundStarted = false;
 let myReady = false;
+// True while I'm in the spectator slot: watching the round live, no ready-up,
+// "Join next game" is my play path. Travels with the lobby snapshot.
+let mySpectating = false;
 // MP ghosts: server-authoritative snapshots (5 Hz), interpolated client-side.
 // name -> {Name, Skin, Dead, Score, prev:{x,y,t}|null, cur:{x,y,t}|null}
 let ghosts = new Map();
@@ -450,6 +453,7 @@ function startMP() {
   mp = true;
   roundStarted = false;
   myReady = false;
+  mySpectating = false;
   ghosts.clear();
   lastLobbyPlayers = [];
   rosterDirty = false;
@@ -487,7 +491,13 @@ function handleMessage(m) {
       break;
     case 'lobby':
       lastLobbyPlayers = m.players;
-      renderPlayerList($('roster'), mergeLiveScores(m.players));
+      // My own slot: spectators watch, players ready up. The lobby is the
+      // only place this travels, and it always precedes a roundStart.
+      const mine = m.players.find(p => p.name === myName);
+      mySpectating = !!(mine && mine.spectator);
+      // The sidebar roster is for players; spectators live on the ready-up
+      // screen and the "Join next game" corner button.
+      renderPlayerList($('roster'), mergeLiveScores(m.players.filter(p => !p.spectator)));
       refreshReadyup();
       break;
     case 'roundStart': {
@@ -498,6 +508,18 @@ function handleMessage(m) {
         : Math.round(Math.random() * 60 - 30);
       sim.reset();
       sim.state = PHASE.Countdown;
+      if (mySpectating) {
+        // Spectator: the bird is hidden and never flaps. spectate keeps the
+        // world scrolling after the hidden bird eventually dies, so the
+        // course keeps moving in sync with the server's round.
+        sim.spectate = true;
+        sim.hideBird = true;
+      }
+      // Mid-round joiners (always the spectator slot) catch up to the
+      // server's current frame; a fresh round start carries frame 0 and
+      // needs no fast-forward.
+      const catchUp = Number.isFinite(m.frame) ? m.frame : 0;
+      for (let i = sim.frame; i < catchUp; i++) sim.step();
       roundStarted = true;
       myReady = false;
       ghosts.clear();
@@ -643,8 +665,8 @@ function renderReadyupPlayers(players) {
     lvl.className = 'ru-level';
     lvl.textContent = p.level != null ? 'Level ' + p.level : 'Guest';
     const st = document.createElement('div');
-    st.className = 'ru-status ' + (p.ready ? 'ready' : 'wait');
-    st.textContent = p.ready ? 'READY' : 'NOT READY';
+    st.className = 'ru-status ' + (p.spectator ? 'spect' : (p.ready ? 'ready' : 'wait'));
+    st.textContent = p.spectator ? 'SPECTATING' : (p.ready ? 'READY' : 'NOT READY');
     card.append(cvs, name, lvl, st);
     wrap.append(card);
   }
@@ -669,17 +691,50 @@ function refreshReadyup() {
   const merged = mergeLiveScores(lastLobbyPlayers);
   renderReadyupPlayers(merged);
   updateReadyButtons();
+  // Spectators don't ready up: their waiting-room screen carries the hint,
+  // and the "Join next game" corner button is their play path.
+  $('btn-readyup').hidden = mySpectating;
+  $('btn-spectate').hidden = mySpectating;
+  $('readyup-hint').textContent = mySpectating
+    ? 'You’re spectating — hit “Join next game” (top left) to fly the next round.'
+    : 'Everyone must ready up before the round starts.';
 }
 
+// End-of-round standings use the SAME player cards as the ready-up screen —
+// bird sprite, name, level — plus rank and score. The old plain text rows
+// read as a colder, unrelated screen.
 function renderResults(standings) {
   const ol = $('standings');
   ol.textContent = '';
-  standings.forEach(s => {
+  standings.forEach((s, i) => {
     const li = document.createElement('li');
-    li.textContent = `${s.name}${s.level != null ? ` (Lv ${s.level})` : ''} — ${s.score}`;
+    li.className = 'ru-card' + (s.name === myName ? ' me' : '') + (i === 0 ? ' win' : '');
+    const cvs = document.createElement('canvas');
+    cvs.width = 104; cvs.height = 104;            // 2x the 52 px CSS box
+    const c = cvs.getContext('2d');
+    c.setTransform(2, 0, 0, 2, 44, 52);           // world units -> backing px
+    drawBirdSprite(c, s.skin || 'default');
+    const rank = document.createElement('div');
+    rank.className = 'ru-rank';
+    rank.textContent = '#' + (i + 1);
+    const name = document.createElement('div');
+    name.className = 'ru-name';
+    name.textContent = s.name;
+    const lvl = document.createElement('div');
+    lvl.className = 'ru-level';
+    lvl.textContent = s.level != null ? 'Level ' + s.level : 'Guest';
+    const score = document.createElement('div');
+    score.className = 'ru-score';
+    score.textContent = s.score + (s.score === 1 ? ' pipe' : ' pipes');
+    li.append(cvs, rank, name, lvl, score);
     ol.append(li);
   });
   updateReadyButtons();
+  // Spectators join via the corner button, not the ready toggle.
+  $('btn-ready').hidden = mySpectating;
+  $('results-hint').textContent = mySpectating
+    ? 'Hit “Join next game” (top left) to fly the next round.'
+    : 'Tap the screen, press SPACE, or use the button to ready up for the next round.';
   $('results').hidden = false;
 }
 
@@ -765,11 +820,14 @@ const recentFlaps = [];
 function flapInput() {
   audio.resume();
   if (screen !== 'game' || !sim) return;
+  // Spectators don't flap and don't ready up — the "Join next game" button
+  // is their one control.
+  if (mp && mySpectating) return;
 
   if (mp && (!roundStarted || sim.state === PHASE.Dead)) {
     // waiting room / after death / results screen: toggle ready for next round
     myReady = !myReady;
-    send({ type: 'ready', ready: myReady });
+    send({ type: 'ready', ready: myReady, spectate: false });
     if (!$('results').hidden) updateReadyButtons();
     if (!$('readyup').hidden) updateReadyButtons();
     return;
@@ -812,6 +870,20 @@ $('btn-ready').addEventListener('click', () => flapInput());
 $('btn-results-menu').addEventListener('click', () => leaveToMenu());
 $('btn-readyup').addEventListener('click', () => flapInput());
 $('btn-readyup-menu').addEventListener('click', () => leaveToMenu());
+// Spectator slot: "Spectate" takes it (no ready-up, watches the round live);
+// "Join next game" leaves it and readies up for the round about to start.
+$('btn-spectate').addEventListener('click', () => {
+  send({ type: 'ready', ready: false, spectate: true });
+  mySpectating = true;
+  myReady = false;
+  refreshReadyup();
+});
+$('btn-join-next').addEventListener('click', () => {
+  send({ type: 'ready', ready: true, spectate: false });
+  mySpectating = false;
+  myReady = true;   // we just readied: keep the local stamp in sync
+  refreshReadyup();
+});
 
 // ---------- game loop ----------
 // Rendering runs on requestAnimationFrame, i.e. vsync: the game draws once
@@ -881,7 +953,9 @@ function loop(now) {
       if (g.Name === myName || g.Dead) continue;
       if (!lead || g.Score > lead.Score) lead = g;
     }
-    sim.spectate = !!lead;   // world scrolls only while there's someone to watch
+    // A spectator always keeps the world scrolling (their hidden bird died
+    // long ago); a living player spectates only while someone is left to watch.
+    sim.spectate = mySpectating ? true : !!lead;
     const leadPos = lead ? ghostRenderPos(lead, now) : null;
     const target = leadPos ? Math.max(0, leadPos.x - viewW / 2) : sim.distance + W - viewW;
     camPan += (target - camPan) * Math.min(1, (dtMs / 1000) * 3);
@@ -919,13 +993,21 @@ function loop(now) {
     // overlay, and swapping it with the ready state read as "the background
     // text keeps changing". Readiness shows as the green READY stamp + roster.
     const who = leaderName ? `Spectating ${leaderName}… ` : '';
-    overlay = who + '(tap or SPACE to ready up)';
+    overlay = mySpectating
+      ? who + 'join the next game anytime — "Join next game", top left'
+      : who + '(tap or SPACE to ready up)';
   }
 
   // The ready-up and results overlays each carry their own "Main Menu"
   // button, so the top-left Menu corner button is redundant while either is
   // up — hide it there (Settings stays); it returns for live play.
   $('btn-menu').hidden = !$('readyup').hidden || !$('results').hidden;
+  // The spectator's one control: available over every overlay, live round
+  // included. Players never see it.
+  $('btn-join-next').hidden = !(mp && mySpectating);
+  // Hide our own bird while spectating (we have no sim of our own to fly);
+  // re-applied every frame so it also covers between-round sims.
+  if (sim) sim.hideBird = mySpectating;
 
   // Interpolate ghost snapshots into this frame's positions; prune anyone the
   // server stopped reporting (they left or the round ended).
@@ -947,10 +1029,11 @@ function loop(now) {
   if (mp && sim.score !== lastRosterScore) { lastRosterScore = sim.score; rosterDirty = true; }
   if (mp && rosterDirty) {
     rosterDirty = false;
-    const merged = mergeLiveScores(lastLobbyPlayers);
+    const merged = mergeLiveScores(lastLobbyPlayers.filter(p => !p.spectator));
     if (!$('sidebar').hidden) renderPlayerList($('roster'), merged);
   }
-  draw(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, camPan, mySkin(), viewW, liveScoreEnabled);
+  draw(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, camPan, mySkin(), viewW,
+       liveScoreEnabled && !mySpectating);
 
   frames++;
   if (now - fpsAt >= 500) { fps = Math.round(frames * 1000 / (now - fpsAt)); frames = 0; fpsAt = now; }

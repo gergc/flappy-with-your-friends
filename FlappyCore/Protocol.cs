@@ -83,6 +83,13 @@ public static class Protocol
     {
         public override string Type => "ready";
         public bool Ready { get; set; }
+        /// <summary>
+        /// True = "let me watch instead": the client takes a spectator slot —
+        /// no ready-up required, doesn't block round start, watches the round
+        /// live. False = a normal ready toggle / "join next game" from a
+        /// spectator.
+        /// </summary>
+        public bool Spectate { get; set; }
     }
     /// <summary>
     /// Server -> client: a player's live bird position. Positions are computed
@@ -124,6 +131,13 @@ public static class Protocol
         /// </summary>
         public long Seed { get; set; }
         /// <summary>
+        /// The server sim's frame at send time: 0 for a fresh round start,
+        /// &gt; 0 when a spectator/mid-round joiner catches up to a round
+        /// already in progress (the client fast-forwards its own sim that
+        /// many ticks so the course lines up with the ghosts).
+        /// </summary>
+        public long Frame { get; set; }
+        /// <summary>
         /// This player's start-height offset, chosen by the SERVER (never the
         /// client) so the authoritative sim and the client sim start at the
         /// same altitude.
@@ -158,5 +172,8 @@ public static class Protocol
         public int? Level { get; set; }
         /// <summary>Equipped bird skin id (default when unset/guest).</summary>
         public string? Skin { get; set; }
+        /// <summary>True = watching, not playing: no ready-up required and
+        /// doesn't block round start.</summary>
+        public bool Spectator { get; set; }
     }
 }

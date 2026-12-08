@@ -29,6 +29,9 @@ public class GameHub
     private bool _roundActive;
     /// <summary>Increments per round so the sim-loop task can spot it was superseded.</summary>
     private int _roundId;
+    /// <summary>Seed of the in-progress (or last) round, for mid-round joiners
+    /// catching up to a live course.</summary>
+    private long _roundSeed;
 
     private sealed class Client
     {
@@ -48,6 +51,12 @@ public class GameHub
         /// hang forever when a late joiner never finished.
         /// </summary>
         public bool InRound;
+        /// <summary>
+        /// True = spectator slot: watching the round live without playing.
+        /// Spectators never ready up, never block round start, and get no
+        /// authoritative sim (no XP, no score, no ghost of their own).
+        /// </summary>
+        public bool Spectator;
 
         // ---- server-authoritative simulation ----
         /// <summary>The server's own copy of this player's bird, run from the
@@ -110,6 +119,9 @@ public class GameHub
                     var name = (string.IsNullOrWhiteSpace(accountName) ? j.Name : accountName).Trim();
                     if (name.Length > 16) name = name[..16];
                     client = new Client { Ws = ws, Name = name };
+                    // Joining while a round is in progress lands in the
+                    // spectator slot: watch now, "join next game" when ready.
+                    client.Spectator = _roundActive;
                     if (!string.IsNullOrWhiteSpace(accountName))
                     {
                         // Level + equipped skin come from the account, never the client.
@@ -131,6 +143,23 @@ public class GameHub
             _log($"'{client.Name}' joined. ({PlayerCount()} online)");
             BroadcastLobby();
 
+            // Mid-round joiner (spectator slot): hand them the live course so
+            // they can watch it from the first pipe they're about to see, not
+            // from an empty field. Frame > 0 tells the client to fast-forward
+            // its own replica sim to the server's current tick.
+            Protocol.RoundStartMsg? catchUp = null;
+            lock (_lock)
+            {
+                if (_roundActive)
+                {
+                    var frame = _clients.Where(c => c.Sim is not null)
+                        .Select(c => c.Sim!.Frame).DefaultIfEmpty(0).Min();
+                    catchUp = new Protocol.RoundStartMsg { Seed = _roundSeed, StartYOffset = 0, Frame = frame };
+                }
+            }
+            if (catchUp is not null)
+                await client.SendAsync(Protocol.Serialize(catchUp));
+
             _ = TryStartRoundAsync();
 
             string? line;
@@ -143,9 +172,31 @@ public class GameHub
                         _ = TryStartRoundAsync();
                         break;
                     case Protocol.ReadyMsg r:
-                        client.Ready = r.Ready;
+                        lock (_lock)
+                        {
+                            client.Ready = r.Ready;
+                            if (r.Spectate && !_roundActive)
+                            {
+                                // Take the spectator slot between rounds: drop
+                                // out of the previous round's state so nothing
+                                // stale lingers (a leftover sim would keep
+                                // broadcasting ghosts, InRound would hang
+                                // round-end).
+                                client.Spectator = true;
+                                client.Sim = null;
+                                client.InRound = false;
+                                client.Score = 0;
+                                client.Finished = false;
+                            }
+                            else if (!r.Spectate)
+                            {
+                                // Normal ready toggle, or "join next game"
+                                // coming out of the spectator slot.
+                                client.Spectator = false;
+                            }
+                        }
                         BroadcastLobby();
-                        if (r.Ready) _ = TryStartRoundAsync();
+                        if (r.Ready && !r.Spectate) _ = TryStartRoundAsync();
                         break;
                     case Protocol.FlapMsg f:
                         // Relay flaps so everyone hears every player's quack.
@@ -188,7 +239,11 @@ public class GameHub
         int round;
         lock (_lock)
         {
-            if (_roundActive || _clients.Count == 0 || !_clients.All(c => c.Ready)) return;
+            // Spectators watch but don't play: they never ready up and never
+            // block a round from starting. With only spectators connected
+            // there is nothing to play, so no round starts.
+            var players = _clients.Where(c => !c.Spectator).ToList();
+            if (_roundActive || players.Count == 0 || !players.All(c => c.Ready)) return;
             _roundActive = true;
             round = ++_roundId;
             // 32-bit seed, never a full 64-bit one: the seed crosses the wire
@@ -201,9 +256,10 @@ public class GameHub
             // ever consumes 32 bits (GameSim.MakeRngSeed), so masking loses
             // nothing and the value survives the round trip bit-for-bit.
             seed = (uint)Random.Shared.NextInt64();
+            _roundSeed = seed;
             // Only players present at round start can block round-end; anyone
             // who joins mid-round spectates until the next one.
-            foreach (var c in _clients)
+            foreach (var c in players)
             {
                 c.Score = 0; c.Finished = false; c.Ready = false; c.InRound = true;
                 // Server-side truth: each bird gets its own start-height offset
@@ -220,11 +276,21 @@ public class GameHub
                 c.FlapLog.Clear();
                 startOffsets.Add((c, offset));
             }
+            // A former player who moved to the spectator slot between rounds
+            // must not linger in the old round's state.
+            foreach (var c in _clients.Where(c => c.Spectator))
+            {
+                c.Sim = null; c.InRound = false; c.Score = 0; c.Finished = false;
+            }
         }
         _log($"Round starting (seed {seed}).");
-        // Each client is told its OWN start offset (the server's choice).
+        // Each player is told its OWN start offset (the server's choice).
         foreach (var (c, offset) in startOffsets)
             await c.SendAsync(Protocol.Serialize(new Protocol.RoundStartMsg { Seed = seed, StartYOffset = offset }));
+        // Spectators get the seed too (their offset/frame are unused) so their
+        // replica course scrolls in sync with the round they're watching.
+        foreach (var c in Snapshot().Where(c => c.Spectator))
+            await c.SendAsync(Protocol.Serialize(new Protocol.RoundStartMsg { Seed = seed }));
         // Ready flags just reset for the new round — push a fresh lobby so
         // every client's roster/ready-up screen clears them immediately.
         BroadcastLobby();
@@ -446,6 +512,7 @@ public class GameHub
             Ready = c.Ready,
             Level = c.AccountName is null ? null : c.Level,
             Skin = c.AccountName is null ? null : c.Skin,
+            Spectator = c.Spectator,
         }).ToList();
         var msg = Protocol.Serialize(new Protocol.LobbyMsg { Players = players });
         foreach (var c in Snapshot()) _ = c.SendAsync(msg);

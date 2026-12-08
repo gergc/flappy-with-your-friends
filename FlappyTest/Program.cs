@@ -499,6 +499,83 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     File.Delete(accountsPath);
 }
 
+// ============ 3c. spectator slot: watch without playing, join next game ============
+// Spectators never ready up and never block a round from starting; mid-round
+// joiners land in the spectator slot with a catch-up frame; "join next game"
+// (ready with spectate:false) puts them in the following round's standings.
+
+{
+    var lbPath = Path.Combine(Path.GetTempPath(), $"flappy-lb-spec-{Guid.NewGuid():N}.json");
+    var chatPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-spec-{Guid.NewGuid():N}.json");
+    var accountsPath = Path.Combine(Path.GetTempPath(), $"flappy-acc-spec-{Guid.NewGuid():N}.json");
+    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(lbPath), chat: new Chat(chatPath), accounts: new Accounts(accountsPath));
+    await app.StartAsync();
+    var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+    var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
+
+    var spec = new WsClient();
+    await spec.Connect(wsUrl);
+    await spec.Send(new Protocol.JoinMsg { Name = "Spec" });
+    await spec.RecvType("joined");
+
+    var pilot = new WsClient();
+    await pilot.Connect(wsUrl);
+    await pilot.Send(new Protocol.JoinMsg { Name = "Pilot" });
+    await pilot.RecvType("joined");
+
+    // Spec opts into the spectator slot (the waiting room's "Spectate"
+    // button: ready:false + spectate:true). Pilot then readies — the round
+    // must start even though Spec never readies up, and Spec must receive
+    // the round's seed (frame 0) so their replica course scrolls in sync.
+    await spec.Send(new Protocol.ReadyMsg { Ready = false, Spectate = true });
+    await pilot.Send(new Protocol.ReadyMsg { Ready = true });
+    var rs1 = await pilot.RecvType("roundStart", 15000);
+    Check(rs1.TryGetProperty("seed", out _), "round starts while a spectator never readies up");
+    var rs1s = await spec.RecvType("roundStart", 15000);
+    Check(rs1s.GetProperty("seed").GetInt64() == rs1.GetProperty("seed").GetInt64()
+        && rs1s.GetProperty("frame").GetInt64() == 0,
+        "spectator receives the round seed at frame 0");
+
+    // Mid-round joiner: spectator slot + a catch-up frame into the live course.
+    await Task.Delay(600);
+    var joiner = new WsClient();
+    await joiner.Connect(wsUrl);
+    await joiner.Send(new Protocol.JoinMsg { Name = "Late2" });
+    await joiner.RecvType("joined");
+    var lobbyJ = await joiner.RecvType("lobby", 5000);
+    var lateMe = lobbyJ.GetProperty("players").EnumerateArray()
+        .Single(p => p.GetProperty("name").GetString() == "Late2");
+    Check(lateMe.GetProperty("spectator").GetBoolean(), "mid-round joiner lands in the spectator slot");
+    var rsJ = await joiner.RecvType("roundStart", 15000);
+    Check(rsJ.GetProperty("frame").GetInt64() > 0, "mid-round joiner gets a catch-up frame > 0");
+
+    // Round 1 ends (nobody flies: the birds drop). Spec gets the results but
+    // is NOT in the standings — they never took part.
+    await pilot.RecvType("roundResult", 30000);
+    var res1s = await spec.RecvType("roundResult", 30000);
+    var names1 = res1s.GetProperty("standings").EnumerateArray()
+        .Select(m => m.GetProperty("name").GetString()).ToList();
+    Check(names1.SequenceEqual(new[] { "Pilot" }), "spectator is absent from the round they only watched");
+
+    // "Join next game": Spec readies out of the spectator slot; the next
+    // round includes them in its standings.
+    await spec.Send(new Protocol.ReadyMsg { Ready = true, Spectate = false });
+    await pilot.Send(new Protocol.ReadyMsg { Ready = true });
+    var rs2 = await spec.RecvType("roundStart", 20000);
+    Check(rs2.TryGetProperty("seed", out _), "join-next puts the spectator in the next round");
+    var res2 = await spec.RecvType("roundResult", 30000);
+    var names2 = res2.GetProperty("standings").EnumerateArray()
+        .Select(m => m.GetProperty("name").GetString()).ToList();
+    Check(names2.Contains("Spec") && names2.Contains("Pilot"),
+        "join-next player counts in the following round's standings");
+
+    spec.Dispose(); pilot.Dispose(); joiner.Dispose();
+    await app.StopAsync();
+    File.Delete(lbPath);
+    File.Delete(chatPath);
+    File.Delete(accountsPath);
+}
+
 // ============ 4. leaderboard: best-per-player + persistence ============
 
 {

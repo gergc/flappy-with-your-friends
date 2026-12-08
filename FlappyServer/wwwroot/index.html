@@ -76,6 +76,9 @@
       <canvas id="cv"></canvas>
       <button id="btn-menu" class="corner" title="Back to menu">Menu</button>
       <button id="btn-gear" class="corner" title="Settings">⚙ Settings</button>
+      <!-- spectator slot control: visible only while spectating, on top of
+           every overlay (ready-up, results, live round) -->
+      <button id="btn-join-next" class="corner" hidden>Join next game</button>
 
       <!-- round results: lives inside the field so it centers on the play area,
            not the whole window (the sidebar sits outside field-wrap) -->
@@ -99,6 +102,7 @@
         </div>
         <div class="results-actions">
           <button id="btn-readyup" class="glossy alt">Not Ready</button>
+          <button id="btn-spectate" class="glossy">Spectate</button>
           <button id="btn-readyup-menu" class="results-menu-btn">Main Menu</button>
         </div>
         <p class="foot" id="readyup-hint">Click Ready (or press SPACE) to ready up</p>
