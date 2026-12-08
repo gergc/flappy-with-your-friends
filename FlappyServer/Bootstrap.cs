@@ -487,18 +487,33 @@ public static class Bootstrap
         stats.RecordFlaps(name, post.Flaps ?? 0);
         // Runs feed the account's XP/level progression (null for guests).
         var award = accounts.AwardXp(account, post.Score);
-        return award is null
-            ? Results.Ok()
-            : Results.Json(new
+        if (award is null) return Results.Ok();
+        // Signed-in players also get the board snapshot for the game-over
+        // screen: their personal best in this mode, the #1 score, and their
+        // current position. The boards are users-only, so the same include
+        // filter the leaderboard page uses applies here.
+        object? board = null;
+        if (account is not null)
+        {
+            var top = leaderboard.Top(1, mode.Value, accounts.IsRegistered).FirstOrDefault();
+            board = new
             {
-                xpGained = award.XpGained,
-                levelBefore = award.LevelBefore,
-                level = award.LevelAfter,
-                levelUp = award.LevelUp,
-                xp = award.Xp,
-                xpIntoLevel = award.XpIntoLevel,
-                xpForNextLevel = award.XpForNextLevel,
-            });
+                best = leaderboard.Best(account, mode.Value)?.Score,
+                top = top?.Score,
+                rank = leaderboard.Rank(account, mode.Value, accounts.IsRegistered),
+            };
+        }
+        return Results.Json(new
+        {
+            xpGained = award.XpGained,
+            levelBefore = award.LevelBefore,
+            level = award.LevelAfter,
+            levelUp = award.LevelUp,
+            xp = award.Xp,
+            xpIntoLevel = award.XpIntoLevel,
+            xpForNextLevel = award.XpForNextLevel,
+            board,
+        });
     }
 
     private static async Task<IResult> PostChatAsync(HttpContext ctx, Chat chat, Accounts accounts)

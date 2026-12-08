@@ -57,6 +57,30 @@ public class Leaderboard
         lock (_lock) return _best[mode].GetValueOrDefault(name);
     }
 
+    /// <summary>1-based position of a player's best on a (filtered) board, or
+    /// null when they have no entry. Same ordering as <see cref="Top"/>.</summary>
+    public int? Rank(string name, ScoreMode mode, Func<string, bool>? include = null)
+    {
+        name = Normalize(name);
+        if (name.Length == 0) return null;
+        lock (_lock)
+        {
+            IEnumerable<Entry> entries = _best[mode].Values;
+            if (include is not null) entries = entries.Where(e => include(e.Name));
+            int rank = 1;
+            foreach (var e in entries
+                .OrderByDescending(e => e.Score)
+                .ThenBy(e => e.WhenUtc)
+                .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+                .DistinctBy(e => e.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                if (string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase)) return rank;
+                rank++;
+            }
+            return null;
+        }
+    }
+
     public List<Entry> Top(int n, ScoreMode? mode = null, Func<string, bool>? include = null)
     {
         lock (_lock)

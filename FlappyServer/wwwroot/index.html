@@ -142,7 +142,11 @@
       <section id="solo-results" class="screen" aria-labelledby="solo-results-title" hidden>
         <div class="solo-summary">
           <h1 id="solo-results-title">Game Over</h1>
-          <p class="solo-totals">Score: <strong id="solo-final-score">0</strong> <span aria-hidden="true">·</span> Flaps: <strong id="solo-final-flaps">0</strong></p>
+          <p class="solo-totals">Score: <strong id="solo-final-score">0</strong></p>
+          <!-- Signed-in only: personal best, the board's #1 score, and the
+               player's current position. Hidden for guests and until the
+               score submission's response lands. -->
+          <p id="solo-board" class="solo-totals solo-board" hidden></p>
           <p class="solo-retry-hint">Click or press Space to retry</p>
           <div class="game-actions">
             <button id="btn-solo-retry" class="glossy">Retry</button>

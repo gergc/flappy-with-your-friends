@@ -600,6 +600,8 @@ body { background: #123; }
 #solo-results-title { color: #ffd27d; font-size: clamp(26px, 7vmin, 40px); line-height: 1.1; }
 .solo-totals { font-size: 16px; font-variant-numeric: tabular-nums; }
 .solo-totals span { margin-inline: 6px; color: #aee3df; }
+/* Game-over board line (signed-in only): best / #1 / position. */
+.solo-board { font-size: 13px; color: #aee3df; }
 .solo-retry-hint { color: #dfeff2; font-size: 14px; }
 #solo-results .game-actions {
   display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch;

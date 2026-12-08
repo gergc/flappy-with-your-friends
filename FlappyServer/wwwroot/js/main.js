@@ -728,6 +728,7 @@ function startSP(difficulty = 'easy') {
   $('results').hidden = true;
   $('readyup').hidden = true;
   soloResults.hidden = true;
+  $('solo-board').hidden = true;   // repopulated when the score response lands
   refreshModeLabel();
   show('game');
   fit();
@@ -1246,8 +1247,24 @@ function submitSpScore() {
   })
     .then(r => (r.ok ? r.json() : null))
     .then(d => {
+      if (!d) return;
+      // The server only sends board info for signed-in accounts: personal
+      // best in this mode, the board's #1 score, and the player's position.
+      // Guests get no board, so the line stays hidden for them.
+      const board = $('solo-board');
+      const b = d.board;
+      const parts = [];
+      if (b) {
+        if (b.best != null) parts.push('Personal best: ' + b.best);
+        if (b.top != null) parts.push('Leader #1: ' + b.top);
+        if (b.rank != null) parts.push("You're #" + b.rank);
+      }
+      if (parts.length && !soloResults.hidden) {
+        board.textContent = parts.join('  ·  ');
+        board.hidden = false;
+      }
       // Signed-in runs also earn XP; celebrate gains and level-ups.
-      if (!d || !d.xpGained) return;
+      if (!d.xpGained) return;
       refreshAccount();
       announceXp(d.levelBefore ?? (d.levelUp ? beforeLevel : d.level), d, d.xpGained);
     })
@@ -1419,7 +1436,6 @@ function loop(now) {
   if (!mp && sim.state === PHASE.Dead && !spScoreSent) {
     spScoreSent = true;
     $('solo-final-score').textContent = sim.score;
-    $('solo-final-flaps').textContent = sim.flaps;
     soloResults.hidden = false;
     submitSpScore();
   }
