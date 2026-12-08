@@ -474,6 +474,36 @@ test('Hard solo can clear first pipes near both extremes of the gap range', () =
   }
 });
 
+test('Only Hard solo caps vertical changes between pipe opening centers', () => {
+  const gapCenter = pipe => pipe.GapY + pipe.Gap / 2;
+  for (const seed of [42, 43, 307]) {
+    const easy = new Sim(seed);
+    const hard = new Sim(seed, { difficulty: 'hard' });
+    const multiplayer = new Sim(seed, { difficulty: 'hard' });
+    multiplayer.multiplayer = true;
+    let largestEasyShift = 0;
+    for (let i = 0; i < 64; i++) {
+      for (const sim of [easy, hard, multiplayer]) sim.addPipe(W);
+      const pipe = hard.pipes[i];
+      assert.equal(pipe.Gap, easy.pipes[i].Gap);
+      assert.equal(hard.spacing(), easy.spacing());
+      assert.equal(hard.speed(), PIPE_SPEED * 1.8);
+      assert.deepEqual(multiplayer.pipes[i], easy.pipes[i]);
+      if (i === 0) {
+        assert.deepEqual(pipe, easy.pipes[i]);
+        continue;
+      }
+      assert.ok(pipe.GapY >= 60 && pipe.GapY + pipe.Gap <= H - GROUND - 60);
+      assert.ok(Math.abs(gapCenter(pipe) - gapCenter(hard.pipes[i - 1])) <= 90);
+      largestEasyShift = Math.max(largestEasyShift, Math.abs(gapCenter(easy.pipes[i]) - gapCenter(easy.pipes[i - 1])));
+    }
+    assert.ok(largestEasyShift > 90);
+    hard.reset();
+    hard.addPipe(W);
+    assert.deepEqual(hard.pipes[0], easy.pipes[0]);
+  }
+});
+
 test('A run can start directly at the fastest recorded music phase', () => {
   const audio = new AudioEngine();
   const clips = [];

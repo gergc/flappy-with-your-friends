@@ -14,6 +14,7 @@ const MAX_SPEED_BOOST = 0.8;
 const MULTIPLAYER_PIPE_HISTORY = 1600;
 const HARD_BIRD_X = 44;
 const HARD_FIRST_PIPE_LEAD = 120;
+const HARD_MAX_GAP_SHIFT = 90;
 
 export function clampBirdAngle(angle) {
   return Math.max(-0.5, Math.min(1.2, angle));
@@ -171,12 +172,20 @@ export class Sim {
   addPipe(x) {
     const margin = 60;
     const gap = this.gapSize();
-    const range = H - GROUND - margin * 2 - gap;
+    let minY = margin;
+    let maxY = H - GROUND - margin - gap;
+    const previous = this.pipes.at(-1);
+    if (this.hardSolo && previous) {
+      // Constrain the opening's center even when the gap shrinks.
+      const alignedY = previous.GapY + (previous.Gap - gap) / 2;
+      minY = Math.max(minY, alignedY - HARD_MAX_GAP_SHIFT);
+      maxY = Math.min(maxY, alignedY + HARD_MAX_GAP_SHIFT);
+    }
     // mulberry32. Store its state so a checkpoint can resume the pipe stream.
     this.rngState = (this.rngState + 0x6D2B79F5) | 0;
     let t = Math.imul(this.rngState ^ this.rngState >>> 15, 1 | this.rngState);
     t ^= t + Math.imul(t ^ t >>> 7, 61 | t);
-    const gapY = margin + ((t ^ t >>> 14) >>> 0) / 4294967296 * range;
+    const gapY = minY + ((t ^ t >>> 14) >>> 0) / 4294967296 * (maxY - minY);
     this.pipes.push({ X: x, GapY: gapY, Gap: gap, passed: false });
     this.spawned++;
   }
