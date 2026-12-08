@@ -308,6 +308,7 @@ public class GameHub
     {
         var watch = Stopwatch.StartNew();
         long lastGhostMs = -GhostIntervalMs;   // send a snapshot right away
+        Task? ghostTask = null;                // in-flight broadcast, if any
         while (_roundActive && round == _roundId)
         {
             await Task.Delay(8);
@@ -341,7 +342,12 @@ public class GameHub
             if (nowMs - lastGhostMs >= GhostIntervalMs)
             {
                 lastGhostMs = nowMs;
-                await BroadcastGhostsAsync();
+                // Never block the authoritative sim on a slow client's socket
+                // backpressure: if the previous broadcast is somehow still in
+                // flight, skip this tick instead of queueing. Broadcasts never
+                // overlap, so per-player snapshot order is preserved.
+                if (ghostTask is null || ghostTask.IsCompleted)
+                    ghostTask = BroadcastGhostsAsync();
             }
 
             if (someoneFinished) _ = CheckRoundEndAsync();

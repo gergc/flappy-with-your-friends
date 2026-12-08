@@ -19,9 +19,14 @@ let myReady = false;
 // "Join next game" is my play path. Travels with the lobby snapshot.
 let mySpectating = false;
 // MP ghosts: server-authoritative snapshots (5 Hz), interpolated client-side.
-// name -> {Name, Skin, Dead, Score, prev:{x,y,t}|null, cur:{x,y,t}|null}
+// name -> {Name, Skin, Dead, Score, buf:[{x,y,t}, ...recent]}
 let ghosts = new Map();
 const GHOST_INTERP_DELAY = 250;   // render this far behind the newest snapshot
+// Snapshots kept per ghost. The buffer must span well beyond GHOST_INTERP_DELAY
+// (8 × 200 ms = 1.6 s) so the render time always lands BETWEEN two snapshots,
+// whatever the network latency — keeping only two made low-latency clients
+// render behind their oldest sample: freeze for 200 ms, then jump ("choppy").
+const GHOST_BUF_MAX = 8;
 let lastLobbyPlayers = [];        // latest lobby snapshot, for live score merging
 let rosterDirty = false;          // new ghost scores landed; repaint next frame
 let lastRosterScore = 0;          // own score at the last roster repaint
@@ -546,11 +551,11 @@ function handleMessage(m) {
       }
       let g = ghosts.get(m.name);
       if (!g) {
-        g = { Name: m.name, Skin: m.skin || 'default', Dead: m.dead, Score: m.score, prev: null, cur: null };
+        g = { Name: m.name, Skin: m.skin || 'default', Dead: m.dead, Score: m.score, buf: [] };
         ghosts.set(m.name, g);
       }
-      g.prev = g.cur;
-      g.cur = { x: m.x, y: m.y, t };
+      g.buf.push({ x: m.x, y: m.y, t });
+      if (g.buf.length > GHOST_BUF_MAX) g.buf.shift();
       g.Dead = m.dead;
       g.Score = m.score;
       if (m.skin) g.Skin = m.skin;
@@ -892,20 +897,39 @@ $('btn-join-next').addEventListener('click', () => {
 // simulation bit-identical; it is not a frame-rate target.
 let acc = 0, last = performance.now();
 
-// Smooth a ghost's position between its two newest server snapshots, rendering
-// GHOST_INTERP_DELAY behind real time so there are always two points to blend
-// across (snapshots land every 200 ms). Slight overshoot is clamped, which
-// keeps motion fluid even when a snapshot jitters late.
+// Smooth a ghost's position across its recent server snapshots, rendering
+// GHOST_INTERP_DELAY behind real time. The snapshot buffer spans ~1.6 s, so
+// the render time almost always lands between two samples and we lerp across
+// them — smooth at ANY latency. If a snapshot is lost or late and the render
+// time runs past the newest one, glide on from the last known velocity
+// (clamped to one snapshot interval) instead of freezing and jumping.
 function ghostRenderPos(g, nowMs) {
-  if (!g || !g.cur) return null;
-  let x = g.cur.x, y = g.cur.y;
+  const buf = g && g.buf;
+  if (!buf || buf.length === 0) return null;
+  const newest = buf[buf.length - 1];
   const tr = nowMs - GHOST_INTERP_DELAY;
-  if (g.prev && g.cur.t > g.prev.t) {
-    const a = Math.max(0, Math.min(2, (tr - g.prev.t) / (g.cur.t - g.prev.t)));
-    x = g.prev.x + (g.cur.x - g.prev.x) * a;
-    y = g.prev.y + (g.cur.y - g.prev.y) * a;
+
+  // Newest sample is older than the render time: extrapolate (or, with a lone
+  // sample, hold position). Clamped so a stalled stream can't drift forever.
+  if (tr >= newest.t || buf.length === 1) {
+    if (buf.length < 2 || newest.t <= buf[buf.length - 2].t)
+      return { x: newest.x, y: newest.y };
+    const older = buf[buf.length - 2];
+    const dt = newest.t - older.t;
+    const over = Math.min(tr - newest.t, 200);
+    return {
+      x: newest.x + (newest.x - older.x) / dt * over,
+      y: newest.y + (newest.y - older.y) / dt * over,
+    };
   }
-  return { x, y };
+
+  // Find the two samples bracketing the render time and lerp between them.
+  let i = buf.length - 1;
+  while (i > 0 && buf[i - 1].t > tr) i--;
+  const b = buf[i], a = buf[i - 1];
+  if (!a || b.t <= a.t) return { x: b.x, y: b.y };
+  const f = Math.max(0, Math.min(1, (tr - a.t) / (b.t - a.t)));
+  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
 }
 
 function loop(now) {
@@ -1016,7 +1040,7 @@ function loop(now) {
   const ghostList = [];
   for (const g of [...ghosts.values()]) {
     if (g.Name === myName) continue;
-    if (!g.cur || now - g.cur.t > 3000) { ghosts.delete(g.Name); continue; }
+    if (!g.buf.length || now - g.buf[g.buf.length - 1].t > 3000) { ghosts.delete(g.Name); continue; }
     const pos = ghostRenderPos(g, now);
     ghostList.push({
       Name: g.Name, Y: pos.y, Dead: g.Dead, ScreenX: pos.x - camPan,
