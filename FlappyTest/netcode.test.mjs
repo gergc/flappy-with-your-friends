@@ -18,6 +18,8 @@ import { AudioEngine, MUSIC_MAX_LEVEL } from '../FlappyServer/wwwroot/js/audio.j
 
 const start = { roundId: 10, seed: 1234, startAtMs: 5000, startYOffset: 0, spectating: false };
 const at = frame => frame * 1000 / TICK + 0.01;
+const birdSkins = ['default', 'pigeon', 'robin', 'cardinal', 'raven', 'falcon', 'goose', 'hawk', 'eagle',
+  'albatross', 'cassowary', 'ostrich', 'quetzalcoatlus'];
 
 function makeRound() {
   const clock = new ServerClock();
@@ -241,10 +243,8 @@ test('impact rays spread from the contact point into open space and fade', () =>
 });
 
 test('each equipped species has a distinct finite 3D mesh', () => {
-  const ids = ['default', 'pigeon', 'robin', 'cardinal', 'raven', 'falcon', 'goose', 'hawk', 'eagle',
-    'albatross', 'cassowary', 'ostrich', 'quetzalcoatlus'];
   const shapes = new Set();
-  for (const id of ids) {
+  for (const id of birdSkins) {
     const mesh = birdModel(id);
     assert.equal(mesh.length % 18, 0);
     assert.ok(mesh.length > 0 && mesh.every(Number.isFinite));
@@ -263,8 +263,39 @@ test('each equipped species has a distinct finite 3D mesh', () => {
     assert.deepEqual(crownedStroke.slice(crownLength), stroke);
     shapes.add(positions.join(','));
   }
-  assert.equal(shapes.size, ids.length);
+  assert.equal(shapes.size, birdSkins.length);
   assert.equal(birdModel('unknown-species'), birdModel('default'));
+});
+
+test('each bird exposes its wings beyond the body silhouette during both parts of a flap', () => {
+  function silhouette(mesh) {
+    let image;
+    const canvas = { getContext: () => ({
+      createImageData: (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
+      putImageData: pixels => { image = pixels; },
+    }) };
+    const { left, top, width, height } = bakeMeshSprite({ createElement: () => canvas }, mesh);
+    const visible = new Set();
+    for (let y = 0; y < height; y++) {
+      const row = Math.floor((y + 0.5) * image.height / height);
+      for (let x = 0; x < width; x++) {
+        const column = Math.floor((x + 0.5) * image.width / width);
+        if (image.data[(row * image.width + column) * 4 + 3]) visible.add(`${left + x},${top + y}`);
+      }
+    }
+    return visible;
+  }
+
+  for (const skin of birdSkins) {
+    for (const admin of [false, true]) {
+      const resting = silhouette(birdModel(skin, admin));
+      for (const seconds of [0.07, 0.205]) {
+        const stroke = silhouette(birdModel(skin, admin, wingBeat(TICK * seconds, 0)));
+        const outsideRest = [...stroke].filter(pixel => !resting.has(pixel)).length;
+        assert.ok(outsideRest >= resting.size * 0.08, `${skin} has a visible stroke at ${seconds}s`);
+      }
+    }
+  }
 });
 
 test('a flap drives one downstroke and recovery, then returns to the resting wings', () => {
@@ -274,9 +305,10 @@ test('a flap drives one downstroke and recovery, then returns to the resting win
   const flap = solo.flapFrame;
   assert.equal(flap, 0);
   assert.equal(wingBeat(flap, flap), 0);
-  assert.ok(wingBeat(flap + TICK * 0.05, flap) < -1);
-  assert.ok(wingBeat(flap + TICK * 0.13, flap) > 0.6);
-  assert.equal(wingBeat(flap + TICK * 0.24, flap), 0);
+  assert.ok(wingBeat(flap + TICK * 0.07, flap) < -1);
+  assert.ok(wingBeat(flap + TICK * 0.11, flap) < -1);
+  assert.ok(wingBeat(flap + TICK * 0.205, flap) > 0.6);
+  assert.equal(wingBeat(flap + TICK * 0.31, flap), 0);
   solo.reset();
   assert.equal(solo.flapFrame, null);
 });

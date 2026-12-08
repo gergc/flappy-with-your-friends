@@ -54,9 +54,11 @@ function eye(m, x, y, z, pale = false) {
 export function wingBeat(frame, flapFrame) {
   if (flapFrame == null || frame <= flapFrame) return 0;
   const age = (frame - flapFrame) * 1000 / TICK;
-  if (age < 50) return -1.12 * Math.sin(age / 50 * Math.PI / 2);
-  if (age < 130) return -0.23 - 0.89 * Math.cos((age - 50) / 80 * Math.PI);
-  if (age < 230) return 0.33 * (1 + Math.cos((age - 130) / 100 * Math.PI));
+  if (age < 70) return -1.12 * Math.sin(age / 70 * Math.PI / 2);
+  // Hold the bottom of the stroke briefly so sparse render frames still show it.
+  if (age < 120) return -1.12;
+  if (age < 205) return -0.23 - 0.89 * Math.cos((age - 120) / 85 * Math.PI);
+  if (age < 305) return 0.33 * (1 + Math.cos((age - 205) / 100 * Math.PI));
   return 0;
 }
 
@@ -178,15 +180,17 @@ export function birdModel(skin, admin = false, wingAngle = 0) {
   if (!poses.has(step)) {
     const posed = new Float32Array(mesh);
     const angle = step / WING_POSES_PER_RADIAN;
-    // The backward sweep reads from the side, with a small twist and spread
-    // so the feathers stay outside the body as the wing comes down.
-    const sweepCos = Math.cos(angle * 0.72), sweepSin = Math.sin(angle * 0.72);
+    // Extend the wing from its shoulder during the sweep. A shallow rotation
+    // stays inside the body's silhouette on compact birds like the pigeon.
+    const sweep = angle * (angle < 0 ? 1.25 : 1.8);
+    const sweepCos = Math.cos(sweep), sweepSin = Math.sin(sweep);
+    const extension = 1 + Math.abs(sweepSin) * 0.4;
     const tiltCos = Math.cos(angle * 0.22), tiltSin = Math.sin(angle * 0.22);
-    const spread = Math.abs(sweepSin) * 0.44;
+    const spread = Math.abs(sweepSin) * 0.58;
     for (const { start, end, x, y, z } of hinges) {
       const tilt = tiltSin * Math.sign(z);
       for (let i = start; i < end; i += 6) {
-        const localX = mesh[i] - x;
+        const localX = (mesh[i] - x) * extension;
         const localY = mesh[i + 1] - y, localZ = mesh[i + 2] - z;
         const foldedY = localY * tiltCos - localZ * tilt;
         posed[i] = x + localX * sweepCos - foldedY * sweepSin;
