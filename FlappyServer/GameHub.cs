@@ -44,6 +44,13 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         /// counters at join and refreshed after every round, so the lobby and
         /// results screens can show a per-player win total.</summary>
         public int Wins;
+        /// <summary>All-time multiplayer best captured at round start, so the
+        /// round's score can be compared against it when the round ends
+        /// (the leaderboard write may already have landed by then).</summary>
+        public int PrevBest;
+        /// <summary>Set when the finished round beat PrevBest; the results
+        /// card badges it "Personal Best!". Reset at every round start.</summary>
+        public bool NewBest;
         /// <summary>Stamped server-side from the session account at join —
         /// never trusted from the client (gates the force-start button).</summary>
         public bool IsAdmin;
@@ -52,7 +59,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         {
             PlayerId = Id, Name = Name, Level = Level, Skin = Skin,
             Spectator = Spectator, Ready = Ready, Score = Score, Finished = Finished,
-            Flaps = Flaps, Wins = Wins, Admin = IsAdmin,
+            Flaps = Flaps, Wins = Wins, Admin = IsAdmin, NewBest = NewBest,
         };
     }
 
@@ -304,7 +311,19 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             client.Flaps = 0;
             client.Finished = false;
             client.Ready = false;
+            client.NewBest = false;
             SendStart(client, round);
+        }
+        if (round.Shared is null)
+        {
+            // Race: snapshot each racer's all-time best BEFORE the round's
+            // scores reach the leaderboard, so the results screen can tell a
+            // personal best from a good-but-not-best run. Guests keep no
+            // all-time board (leaderboard is users-only), so they never PR.
+            foreach (var racer in round.Racers.Values)
+                if (racer.Client.AccountName is not null)
+                    racer.Client.PrevBest =
+                        leaderboard.Best(racer.Client.Name, Leaderboard.ScoreMode.Multiplayer)?.Score ?? 0;
         }
         BroadcastLobby();
         Publish(round);
@@ -472,6 +491,8 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                     var award = accounts.AwardXp(client.AccountName, racer.Sim.Score);
                     if (award is not null) client.Level = award.LevelAfter;
                     _stats?.RecordRound(client.Name, racer.Sim.Score, top > 0 && racer.Sim.Score == top);
+                    if (client.AccountName is not null && racer.Sim.Score > client.PrevBest)
+                        client.NewBest = true;
                 }
             }
             else

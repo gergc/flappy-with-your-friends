@@ -246,5 +246,10 @@ public static class Protocol
         /// The ready-up screen and results board show it per player. Additive:
         /// older clients simply ignore it.</summary>
         public int Wins { get; set; }
+        /// <summary>True when this round's score beat the player's all-time
+        /// multiplayer best — the results card badges it "Personal Best!".
+        /// Race rounds only, accounts only (guests keep no all-time board).
+        /// Additive: older clients simply ignore it.</summary>
+        public bool NewBest { get; set; }
     }
 }

@@ -1203,6 +1203,15 @@ function renderResults(standings) {
     li._playerId = s.playerId;
     if (round?.endurance) li.append(cvs, name, lvl, wins, flaps, st);
     else li.append(cvs, rank, name, lvl, wins, score, flaps, st);
+    // Beat your all-time best this round? A pulsing green "Personal Best!"
+    // floats above the card to call it out (server-flagged, race rounds).
+    if (s.newBest) {
+      li.classList.add('pb');
+      const pb = document.createElement('div');
+      pb.className = 'ru-pb';
+      pb.textContent = 'Personal Best!';
+      li.prepend(pb);
+    }
     ol.append(li);
   });
   $('results').hidden = false;

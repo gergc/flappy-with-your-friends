@@ -667,6 +667,13 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var me = JsonDocument.Parse(await http.GetStringAsync("/api/auth/me")).RootElement;
     Check(me.GetProperty("xp").GetInt32() > 0, "MP round credits XP to the signed-in account");
     Check(standings[0].TryGetProperty("level", out _), "MP standings carry account levels");
+    // First scoring round on a fresh board: the account's score beats its
+    // (nonexistent) all-time best, so the standings badge a personal best.
+    // The guest who scored nothing never gets the badge.
+    Check(standings[0].GetProperty("newBest").GetBoolean(),
+        "a signed-in account's first scoring round flags newBest in the standings");
+    Check(!standings[1].GetProperty("newBest").GetBoolean(),
+        "a guest with no score is not flagged newBest");
 
     a.Dispose();
     wing.Dispose();
