@@ -183,6 +183,7 @@ export class RoundPrediction {
       if (own.deathFrame != null) {
         sim.state = PHASE.Dead;
         sim.deathWorldX = own.x;
+        sim.impact ??= own.impact ?? null;
       }
     }
     this.pending = !own || own.deathFrame != null || final

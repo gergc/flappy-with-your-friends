@@ -1,5 +1,5 @@
 // Port of FlappyClient GameRenderer.cs to canvas 2D.
-import { H, PHASE, COUNTDOWN, GO_SHOW, TICK } from './sim.js';
+import { H, GROUND, BIRD_R, PIPE_W, PHASE, COUNTDOWN, GO_SHOW, TICK } from './sim.js';
 
 const SCORE_PALETTES = [
   { top: '#fff4c2', bottom: '#ff9d22', spark: '#fff283' },
@@ -25,10 +25,55 @@ export class ScoreFeedback {
   }
 }
 
-export function drawOverlay(ctx, sim, overlay, ghosts, fps, width, scoreFeedback) {
+export function drawOverlay(ctx, sim, overlay, ghosts, fps, width, scoreFeedback, crash) {
   ctx.clearRect(0, 0, width, H);
   for (const ghost of ghosts) drawGhostLabel(ctx, ghost);
+  if (crash) drawImpact(ctx, crash, width);
   drawHud(ctx, sim, overlay, fps, width, scoreFeedback);
+}
+
+function drawImpact(ctx, { impact, cameraX, alpha }, width) {
+  const x = impact.x - cameraX;
+  const edge = impact.edgeY;
+  const floor = H - GROUND;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#ff6b54';
+
+  if (impact.pipeX != null) {
+    const left = impact.pipeX - cameraX;
+    const top = impact.surface === 'upperPipe' ? 0 : edge;
+    const bottom = impact.surface === 'upperPipe' ? edge : floor;
+    ctx.fillStyle = 'rgba(255, 80, 61, 0.20)';
+    ctx.fillRect(left, top, PIPE_W, bottom - top);
+    ctx.strokeRect(left, top, PIPE_W, bottom - top);
+  } else {
+    const y = Math.max(2, edge);
+    ctx.beginPath();
+    ctx.moveTo(x - 46, y);
+    ctx.lineTo(x + 46, y);
+    ctx.stroke();
+  }
+
+  // Pipe collisions compare the bird's horizontal and vertical extents.
+  const left = x - BIRD_R, top = impact.y - BIRD_R, size = 2 * BIRD_R;
+  ctx.strokeStyle = '#321c2a';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(left, top, size, size);
+  ctx.strokeStyle = '#fff0a6';
+  ctx.lineWidth = 2.5;
+  ctx.strokeRect(left, top, size, size);
+
+  const label = { upperPipe: 'Upper pipe', lowerPipe: 'Lower pipe', ground: 'Ground', ceiling: 'Ceiling' }[impact.surface];
+  if (label) {
+    const labelX = Math.max(67, Math.min(width - 67, x));
+    const labelY = Math.max(29, Math.min(floor - 30, impact.y - 27));
+    ctx.fillStyle = '#301f34';
+    ctx.fillRect(labelX - 61, labelY - 18, 122, 25);
+    text(ctx, label, labelX, labelY, 15, '#fff0d2');
+  }
+  ctx.restore();
 }
 
 function drawGhostLabel(ctx, gh) {

@@ -341,6 +341,24 @@ export class AudioEngine {
   }
 
   // ---- sfx ----
+  pilotCue() {
+    if (this.ctx?.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    for (const [index, frequency] of [659, 880].entries()) {
+      const start = now + 0.075 * index;
+      const tone = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      tone.frequency.value = frequency;
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(0.15, start + 0.012);
+      gain.gain.linearRampToValueAtTime(0, start + 0.13);
+      tone.connect(gain).connect(this.sfxGain);
+      tone.start(start);
+      tone.stop(start + 0.13);
+      tone.onended = () => { tone.disconnect(); gain.disconnect(); };
+    }
+  }
+
   quack() {
     if (!this.ctx) return;
     const now = performance.now();

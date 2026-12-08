@@ -321,32 +321,71 @@ async function showSkins() {
 }
 
 // ---------- leaderboard ----------
-async function showLeaderboard() {
+const leaderboardButtons = [...$('lb-categories').querySelectorAll('button')];
+const leaderboardNumber = new Intl.NumberFormat();
+let leaderboardCategory = 'all';
+let leaderboardRequest;
+
+function showLeaderboard() {
   show('leaderboard');
+  loadLeaderboard(leaderboardCategory);
+}
+
+async function loadLeaderboard(category) {
+  leaderboardCategory = category;
+  for (const button of leaderboardButtons) {
+    button.setAttribute('aria-pressed', String(button.dataset.category === category));
+  }
+  leaderboardRequest?.abort();
+  const request = new AbortController();
+  leaderboardRequest = request;
   const ol = $('lb-list');
-  ol.textContent = '';
+  const status = $('lb-status');
+  ol.replaceChildren();
+  ol.hidden = true;
+  status.hidden = false;
+  status.textContent = 'Loading rankings…';
   try {
-    const res = await fetch('/api/leaderboard');
-    const data = await res.json();
-    const entries = data.entries || [];
+    const res = await fetch('/api/leaderboard?category=' + category, { signal: request.signal });
+    if (!res.ok) throw new Error('Leaderboard request failed');
+    const { entries } = await res.json();
+    if (request.signal.aborted || screen !== 'leaderboard') return;
     if (!entries.length) {
-      const li = document.createElement('li');
-      li.textContent = 'No scores yet — go fly!';
-      ol.append(li);
+      status.textContent = category === 'level' ? 'No ranked accounts yet.'
+        : category === 'endurance' ? 'No crew scores yet.' : 'No scores yet.';
       return;
     }
-    entries.forEach((e, i) => {
-      const li = document.createElement('li');
-      if (e.name === myName || e.name === accountName || e.name === rememberedName()) li.className = 'me';
-      li.textContent = `${i + 1}. ${e.name} — ${e.score}`;
-      ol.append(li);
+    const myNames = [myName, accountName, rememberedName()].filter(Boolean).map(name => name.toUpperCase());
+    entries.forEach((entry, index) => {
+      const names = entry.members ?? [entry.name];
+      const row = document.createElement('li');
+      row.classList.toggle('me', names.some(name => myNames.includes(name.toUpperCase())));
+      const rank = document.createElement('span');
+      rank.className = 'lb-rank';
+      rank.textContent = index + 1;
+      const name = document.createElement('span');
+      name.className = 'lb-name';
+      name.textContent = names.join(' · ');
+      const value = document.createElement('strong');
+      value.className = 'lb-value';
+      value.textContent = category === 'level' ? 'Level ' + entry.level : leaderboardNumber.format(entry.score);
+      if (category === 'level') {
+        const xp = document.createElement('small');
+        xp.textContent = leaderboardNumber.format(entry.xp) + ' XP';
+        value.append(xp);
+      }
+      row.append(rank, name, value);
+      ol.append(row);
     });
+    status.hidden = true;
+    ol.hidden = false;
   } catch {
-    const li = document.createElement('li');
-    li.textContent = 'Could not load the leaderboard.';
-    ol.append(li);
+    if (!request.signal.aborted && screen === 'leaderboard')
+      status.textContent = 'Could not load the leaderboard.';
   }
 }
+for (const button of leaderboardButtons)
+  button.addEventListener('click', () => loadLeaderboard(button.dataset.category));
 
 // ---------- global chat (main menu, server-stored) ----------
 // History comes from GET /api/chat; new messages POST there too. The menu
@@ -549,13 +588,26 @@ function handleMessage(m) {
       audio.resume();
       audio.startRun();
       break;
-    case 'roundState':
+    case 'roundState': {
+      const previousTeam = round?.team;
+      const previousScore = sim?.score ?? 0;
       if (round?.reconcile(m, now)) {
         updateGhosts(ghosts, m);
         rosterDirty = true;
-        if (round.endurance) refreshCrew();
+        if (round.team) {
+          refreshCrew();
+          const best = round.team.bestScore ?? 0;
+          if (previousTeam && previousTeam.pilotId !== myPlayerId && round.controlsBird && sim.state !== PHASE.Dead) {
+            showToast('You’re piloting', 1400);
+            audio.pilotCue();
+          } else if (previousTeam && round.team.playerIds.includes(myPlayerId)
+            && liveScoreEnabled && previousScore <= best && sim.score > best) {
+            showToast('New crew best!', 1600);
+          }
+        }
       }
       break;
+    }
     case 'roundCanceled':
       if (m.roundId !== round?.id) break;
       round = null;
@@ -734,6 +786,10 @@ function refreshCrew() {
   const pilot = lastLobbyPlayers.find(p => p.playerId === team.pilotId);
   const status = round.controlsBird ? 'You’re piloting' : (pilot?.name || 'Teammate') + ' is piloting';
   if ($('coop-status').textContent !== status) $('coop-status').textContent = status;
+  const best = $('crew-best');
+  best.hidden = !liveScoreEnabled;
+  const record = 'Crew best ' + Math.max(team.bestScore ?? 0, sim.score);
+  if (best.textContent !== record) best.textContent = record;
   const targets = lastLobbyPlayers.filter(p => p.playerId !== myPlayerId && team.playerIds.includes(p.playerId));
   $('coop-pass').hidden = !round.controlsBird || !targets.length;
   if ($('coop-pass').hidden) return;
@@ -745,10 +801,13 @@ function refreshCrew() {
   if (targets.some(p => String(p.playerId) === selected)) select.value = selected;
   select.dataset.options = key;
 }
-$('btn-pass-control').addEventListener('click', () => {
+function passControl() {
   const message = round?.passTo(Number($('coop-target').value));
-  if (message) send(message);
-});
+  if (!message || ws?.readyState !== WebSocket.OPEN) return false;
+  send(message);
+  return true;
+}
+$('btn-pass-control').addEventListener('click', passControl);
 
 // End-of-round standings use the SAME player cards as the ready-up screen —
 // bird sprite, name, level — plus rank and score. The old plain text rows
@@ -758,7 +817,10 @@ function renderResults(standings) {
   ol.textContent = '';
   const teamResult = $('team-result');
   teamResult.hidden = !round?.endurance;
-  if (round?.endurance) teamResult.textContent = 'Team score ' + sim.score;
+  if (round?.endurance) {
+    const best = round.team?.bestScore ?? 0;
+    teamResult.textContent = 'Team score ' + sim.score + (sim.score > best ? ' · New crew best!' : ' · Crew best ' + best);
+  }
   standings.forEach((s, i) => {
     const li = document.createElement('li');
     li.className = 'ru-card' + (s.playerId === myPlayerId ? ' me' : '') + (!round?.endurance && i === 0 ? ' win' : '');
@@ -794,9 +856,6 @@ function renderResults(standings) {
   // "Join next game" button instead.
   $('btn-ready').hidden = mySpectating;
   $('btn-join-next-rs').hidden = !mySpectating;
-  $('results-hint').textContent = mySpectating
-    ? 'Hit “Join next game” to fly the next round.'
-    : 'Tap the screen, press SPACE, or use the button to ready up for the next round.';
   $('results').hidden = false;
   stampResultsReady();
 }
@@ -808,6 +867,12 @@ function renderResults(standings) {
 // waiting for whom, like the ready-up screen always has.
 function stampResultsReady() {
   if ($('results').hidden) return;
+  updateReadyButtons();
+  const eligible = lastLobbyPlayers.filter(p => !p.spectator);
+  const ready = eligible.filter(p => p.ready).length;
+  $('results-hint').textContent = mySpectating
+    ? 'Select “Join next game” to fly the next round.'
+    : ready ? ready + ' of ' + eligible.length + ' ready for the rematch' : 'Ready up to play another round.';
   for (const li of $('standings').children) {
     const st = li.querySelector('.ru-status');
     if (!st) continue;
@@ -824,11 +889,10 @@ function stampResultsReady() {
 // (the big green stamp is gone), which mirrors the current state. Both the
 // results screen and the ready-up screen carry such a button.
 function updateReadyButtons() {
-  for (const id of ['btn-ready', 'btn-readyup']) {
-    const b = $(id);
-    b.textContent = myReady ? '✔ Ready' : 'Not Ready';
-    b.classList.toggle('on', myReady);
-  }
+  $('btn-ready').textContent = myReady ? 'Cancel rematch' : 'Run it back';
+  $('btn-readyup').textContent = myReady ? '✔ Ready' : 'Not Ready';
+  $('btn-ready').classList.toggle('on', myReady);
+  $('btn-readyup').classList.toggle('on', myReady);
 }
 
 function mergeLiveScores(players) {
@@ -856,7 +920,7 @@ async function creditRoundXp() {
 }
 
 function submitSpScore() {
-  // Single-player scores feed the same all-time leaderboard. SP players get a
+  // Single-player scores feed the solo and all-time leaderboards. SP players get a
   // persistent anonymous name (saved in the cookie) on their first run.
   if (!sim) return;
   let name = accountName || rememberedName();
@@ -921,6 +985,12 @@ window.addEventListener('keydown', e => {
   // Don't hijack Space/Escape while the user is typing in a field —
   // preventDefault on Space made it impossible to type spaces in chat.
   const t = e.target;
+  const editing = t instanceof HTMLElement && (t.matches('input, textarea, select') || t.isContentEditable);
+  if (e.code === 'KeyP' && !editing && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey
+    && screen === 'game' && passControl()) {
+    e.preventDefault();
+    return;
+  }
   const typing = t instanceof HTMLElement &&
     (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(t.tagName) || t.isContentEditable);
   if (e.code === 'Space' && !typing) { e.preventDefault(); if (screen === 'game') flapInput(); }
@@ -955,8 +1025,7 @@ function joinNextGame() {
   // there stale (the round will start as soon as everyone is ready).
   if (!$('results').hidden) {
     $('btn-ready').hidden = false;
-    updateReadyButtons();
-    $('results-hint').textContent = 'Tap the screen, press SPACE, or use the button to ready up for the next round.';
+    stampResultsReady();
   }
 }
 $('btn-join-next').addEventListener('click', joinNextGame);
@@ -970,6 +1039,8 @@ $('btn-join-next-rs').addEventListener('click', joinNextGame);
 // simulation bit-identical; it is not a frame-rate target.
 let acc = 0, last = performance.now();
 const scoreFeedback = new ScoreFeedback();
+let lastImpact = null, impactAt = 0;
+const IMPACT_MS = 700;
 
 function loop(now) {
   requestAnimationFrame(loop);
@@ -993,6 +1064,13 @@ function loop(now) {
   }
 
   if (mp) pingTick(now);
+
+  if (lastImpact !== sim.impact) {
+    lastImpact = sim.impact;
+    impactAt = now;
+  }
+  const impactAge = now - impactAt;
+  const impact = lastImpact && impactAge < IMPACT_MS ? lastImpact : null;
 
   // SP: report the run's score once, for the all-time leaderboard
   if (!mp && sim.state === PHASE.Dead && !spScoreSent) {
@@ -1022,9 +1100,11 @@ function loop(now) {
       if (!leader || g.score > leader.score) leader = g;
     }
     const leadPos = leader ? ghostPosition(leader, remoteFrame) : null;
-    const anchor = leadPos ? leadPos.x - BIRD_X
+    const anchor = leadPos && !impact ? leadPos.x - BIRD_X
       : sim.deathWorldX != null ? sim.deathWorldX - BIRD_X : sim.distance;
-    camPan += (anchor + W - viewW - camPan) * Math.min(1, dtMs / 1000 * 3);
+    const target = anchor + W - viewW;
+    if (impact) camPan = target;
+    else camPan += (target - camPan) * Math.min(1, dtMs / 1000 * 3);
   } else if (round?.endurance && sim.deathWorldX != null) {
     camPan = sim.deathWorldX - BIRD_X + W - viewW;
   } else {
@@ -1083,8 +1163,12 @@ function loop(now) {
   }
   const showScore = liveScoreEnabled && !sim.hideBird;
   const score = scoreFeedback.update(sim, now, showScore && !motionPreference?.matches);
+  const crash = impact && {
+    impact, cameraX: camPan,
+    alpha: motionPreference?.matches ? 1 : Math.min(1, (IMPACT_MS - impactAge) / 180),
+  };
   world.game(sim, viewW, camPan, shared?.skin ?? mySkin(), ghostList);
-  drawOverlay(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, viewW, showScore ? score : null);
+  drawOverlay(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, viewW, showScore ? score : null, crash);
 
   frames++;
   if (now - fpsAt >= 500) { fps = Math.round(frames * 1000 / (now - fpsAt)); frames = 0; fpsAt = now; }

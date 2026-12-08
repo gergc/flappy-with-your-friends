@@ -134,6 +134,7 @@ public class GameSim
     /// <summary>World X where the bird died; null while alive. The dead bird
     /// stays pinned here while survivors scroll past (multiplayer spectate).</summary>
     public double? DeathWorldX { get; private set; }
+    public Protocol.ImpactState? Impact { get; private set; }
 
     public GameSim(long seed)
     {
@@ -151,6 +152,7 @@ public class GameSim
         _spawned = 0;
         _distance = 0;
         DeathWorldX = null;
+        Impact = null;
         State = Phase.Ready;
         _pipes.Clear();
     }
@@ -235,8 +237,8 @@ public class GameSim
 
         if (BirdY < -BirdRadius || BirdY >= WorldHeight - GroundHeight - BirdRadius)
         {
-            DeathWorldX ??= WorldX;
-            State = Phase.Dead;
+            if (BirdY < -BirdRadius) Crash("ceiling", 0);
+            else Crash("ground", WorldHeight - GroundHeight);
             return;
         }
         foreach (var p in _pipes)
@@ -244,11 +246,18 @@ public class GameSim
             bool withinX = BirdX + BirdRadius > p.X && BirdX - BirdRadius < p.X + PipeWidth;
             if (withinX && (BirdY - BirdRadius < p.GapY || BirdY + BirdRadius > p.GapY + p.Gap))
             {
-                DeathWorldX ??= WorldX;
-                State = Phase.Dead;
+                bool upper = BirdY - BirdRadius < p.GapY;
+                Crash(upper ? "upperPipe" : "lowerPipe", upper ? p.GapY : p.GapY + p.Gap, _distance + p.X);
                 return;
             }
         }
+    }
+
+    private void Crash(string surface, double edgeY, double? pipeX = null)
+    {
+        DeathWorldX = WorldX;
+        Impact = new(surface, WorldX, BirdY, edgeY, pipeX);
+        State = Phase.Dead;
     }
 
     private void AddPipe(double x)

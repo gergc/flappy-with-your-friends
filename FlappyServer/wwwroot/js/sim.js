@@ -36,6 +36,7 @@ export class Sim {
     this.spawned = 0;
     this.distance = 0;
     this.deathWorldX = null;
+    this.impact = null;
     this.pipes = [];
   }
 
@@ -129,18 +130,24 @@ export class Sim {
     if (this.multiplayer) return;
 
     if (this.birdY < -BIRD_R || this.birdY + BIRD_R >= H - GROUND) {
-      this.deathWorldX ??= this.worldX();
-      this.state = PHASE.Dead;
+      if (this.birdY < -BIRD_R) this.crash('ceiling', 0);
+      else this.crash('ground', H - GROUND);
       return;
     }
     for (const p of this.pipes) {
       const withinX = BIRD_X + BIRD_R > p.X && BIRD_X - BIRD_R < p.X + PIPE_W;
       if (withinX && (this.birdY - BIRD_R < p.GapY || this.birdY + BIRD_R > p.GapY + p.Gap)) {
-        this.deathWorldX ??= this.worldX();
-        this.state = PHASE.Dead;
+        const upper = this.birdY - BIRD_R < p.GapY;
+        this.crash(upper ? 'upperPipe' : 'lowerPipe', upper ? p.GapY : p.GapY + p.Gap, this.distance + p.X);
         return;
       }
     }
+  }
+
+  crash(surface, edgeY, pipeX) {
+    this.deathWorldX = this.worldX();
+    this.impact = { surface, x: this.deathWorldX, y: this.birdY, edgeY, pipeX };
+    this.state = PHASE.Dead;
   }
 
   addPipe(x) {

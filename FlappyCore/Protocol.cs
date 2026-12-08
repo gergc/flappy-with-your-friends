@@ -124,8 +124,9 @@ public static class Protocol
     public sealed record CourseState(double Distance, int Spawned, int RngState, PipeState[] Pipes);
     public sealed record PipeState(double X, double GapY, double Gap);
     public sealed record BirdState(int PlayerId, string Name, string Skin, double X, double Y,
-        double V, double Angle, int Score, int? DeathFrame, int InputAck);
-    public sealed record TeamState(int PilotId, int ControlEpoch, int[] PlayerIds);
+        double V, double Angle, int Score, int? DeathFrame, int InputAck, ImpactState? Impact = null);
+    public sealed record ImpactState(string Surface, double X, double Y, double EdgeY, double? PipeX = null);
+    public sealed record TeamState(int PilotId, int ControlEpoch, int[] PlayerIds, int BestScore = 0);
 
     public class FlapSoundMsg : Message
     {

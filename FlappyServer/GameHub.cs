@@ -5,7 +5,7 @@ using FlappyCore;
 namespace FlappyServer;
 
 /// <summary>Runs the authoritative simulation for the multiplayer lobby.</summary>
-public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Accounts accounts)
+public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Accounts accounts, CrewRecords? records = null)
 {
     private const int CountdownLeadMs = 600;
     private const int ReadyGraceMs = 250;
@@ -17,6 +17,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
 
     private readonly object _gate = new();
     private readonly List<Client> _clients = new();
+    private readonly CrewRecords _records = records ?? new();
     private int _nextPlayerId;
     private int _nextRoundId;
     private Round? _round;
@@ -53,6 +54,9 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         public List<Client> Team { get; } = new();
         public int PilotId;
         public int ControlEpoch;
+        public string? CrewKey;
+        public string[] CrewMembers = [];
+        public int CrewBest;
         public IEnumerable<Client> Participants => Shared is null ? Racers.Values.Select(r => r.Client) : Team;
         public int Frame;
         public int? ResultsFrame;
@@ -78,7 +82,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         public int InputAck => Pending.TryPeek(out var next) ? next.Seq - 1 : LastReceived;
 
         public Protocol.BirdState Snapshot() => new(Client.Id, Client.Name, Client.Skin,
-            Sim.DeathWorldX ?? Sim.WorldX, Sim.BirdY, Sim.BirdV, Sim.BirdAngle, Sim.Score, DeathFrame, InputAck);
+            Sim.DeathWorldX ?? Sim.WorldX, Sim.BirdY, Sim.BirdV, Sim.BirdAngle, Sim.Score, DeathFrame, InputAck, Sim.Impact);
     }
 
     public int PlayerCount() { lock (_gate) return _clients.Count; }
@@ -231,6 +235,9 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         if (round.Mode == Protocol.Endurance)
         {
             round.Team.AddRange(players);
+            round.CrewKey = CrewRecords.Key(players.Select(p => (p.AccountName, p.Name)));
+            round.CrewMembers = players.Select(p => p.Name).ToArray();
+            round.CrewBest = _records.Best(round.CrewKey);
             round.Shared = CreateRacer(round, players[0], fixedDifficulty: true);
             round.Racers.Add(players[0].Id, round.Shared);
             round.PilotId = players[0].Id;
@@ -443,11 +450,13 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 {
                     racer.Client.Finished = true;
                     racer.Client.Score = score;
-                    racer.ScoreWrite = Task.Run(() => leaderboard.Submit(racer.Client.Name, score));
+                    racer.ScoreWrite = Task.Run(() => leaderboard.Submit(racer.Client.Name, score, Leaderboard.ScoreMode.Multiplayer));
                 }
                 else
                 {
                     foreach (var member in round.Team) { member.Finished = true; member.Score = score; }
+                    if (round.CrewKey is { } crewKey)
+                        racer.ScoreWrite = Task.Run(() => _records.Submit(crewKey, score, round.CrewMembers));
                 }
             }
         }
@@ -459,7 +468,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         RoundId = round.Id, Frame = round.Frame, ServerTimeMs = Environment.TickCount64,
         Course = round.Racers.Values.First().Sim.CaptureCourse(),
         Players = round.Racers.Values.Select(r => r.Snapshot()).ToArray(),
-        Team = round.Shared is null ? null : new(round.PilotId, round.ControlEpoch, round.Team.Select(c => c.Id).ToArray()),
+        Team = round.Shared is null ? null : new(round.PilotId, round.ControlEpoch, round.Team.Select(c => c.Id).ToArray(), round.CrewBest),
     };
 
     private void Publish(Round round)

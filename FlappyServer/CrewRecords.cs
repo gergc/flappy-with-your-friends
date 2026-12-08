@@ -1,0 +1,92 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace FlappyServer;
+
+/// <summary>Persistent Endurance records, keyed by the crew that started a run.</summary>
+public sealed class CrewRecords
+{
+    public sealed record Entry(IReadOnlyList<string> Members, int Score);
+    private sealed record StoredEntry(int Score, string[]? Members, DateTime? WhenUtc);
+
+    private readonly object _gate = new();
+    private readonly string _path;
+    private readonly Dictionary<string, StoredEntry> _scores = new();
+
+    public CrewRecords(string? path = null)
+    {
+        _path = Path.GetFullPath(path ?? Environment.GetEnvironmentVariable("ENDURANCE_RECORDS_FILE")
+            ?? Path.Combine(AppContext.BaseDirectory, "data", "endurance.json"));
+        try
+        {
+            if (!File.Exists(_path)) return;
+            using var json = JsonDocument.Parse(File.ReadAllText(_path));
+            if (json.RootElement.ValueKind != JsonValueKind.Object) return;
+            foreach (var property in json.RootElement.EnumerateObject())
+            {
+                // The first 2.0.2 deployment stored only a score per crew hash.
+                var entry = property.Value.ValueKind == JsonValueKind.Number && property.Value.TryGetInt32(out int score)
+                    ? new StoredEntry(score, null, null)
+                    : property.Value.ValueKind == JsonValueKind.Object ? property.Value.Deserialize<StoredEntry>() : null;
+                if (entry is { Score: > 0 }) _scores[property.Name] = entry;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            Console.Error.WriteLine($"Unable to load Endurance crew records: {ex.Message}");
+        }
+    }
+
+    public static string Key(IEnumerable<(string? Account, string Name)> crew)
+    {
+        // Join order does not matter. Guests using the same display name as
+        // a signed-in player never share that player's crew records.
+        var roster = crew.Select(member => (member.Account is null ? "guest:" : "account:")
+                + (member.Account ?? member.Name).Trim().ToUpperInvariant())
+            .OrderBy(identity => identity, StringComparer.Ordinal).ToArray();
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(roster)));
+    }
+
+    public int Best(string key)
+    {
+        lock (_gate) return _scores.GetValueOrDefault(key)?.Score ?? 0;
+    }
+
+    public List<Entry> Top(int n)
+    {
+        lock (_gate)
+        {
+            return _scores.OrderByDescending(e => e.Value.Score)
+                .ThenBy(e => e.Value.WhenUtc)
+                .ThenBy(e => e.Key, StringComparer.Ordinal)
+                .Where(e => e.Value.Members is { Length: > 0 })
+                .Take(n)
+                .Select(e => new Entry(Array.AsReadOnly(e.Value.Members!), e.Value.Score))
+                .ToList();
+        }
+    }
+
+    public void Submit(string key, int score, IReadOnlyList<string> members)
+    {
+        lock (_gate)
+        {
+            var previous = _scores.GetValueOrDefault(key);
+            var best = previous?.Score ?? 0;
+            if (score <= best && (best == 0 || previous?.Members is { Length: > 0 })) return;
+            _scores[key] = new StoredEntry(Math.Max(score, best),
+                members.OrderBy(name => name, StringComparer.OrdinalIgnoreCase).ToArray(),
+                score > best ? DateTime.UtcNow : previous?.WhenUtc);
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+                var temporary = _path + ".tmp";
+                File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(_scores));
+                File.Move(temporary, _path, overwrite: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"Unable to save Endurance crew records: {ex.Message}");
+            }
+        }
+    }
+}
