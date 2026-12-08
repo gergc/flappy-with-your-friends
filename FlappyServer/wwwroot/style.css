@@ -126,17 +126,17 @@ body { background: #123; }
   font: 700 clamp(18px, 4vmin, 26px) "Segoe UI", sans-serif;
   color: #fff;
   text-shadow: 0 2px 2px rgba(0,0,0,.4);
-  background: linear-gradient(#ffcf7d 0%, #ff9d2e 45%, #f28018 50%, #ff9d2e 100%);
+  background: #ff9d2e; /* flat fill — no glossy/cell-shaded gradient bands */
   border: 3px solid #a85a10;
   border-radius: 14px;
   padding: 14px 44px;
   cursor: pointer;
-  box-shadow: 0 5px 0 #a85a10, 0 10px 18px rgba(0,0,0,.3), inset 0 2px 3px rgba(255,255,255,.7);
+  box-shadow: 0 5px 0 #a85a10, 0 10px 18px rgba(0,0,0,.3);
   transition: transform .06s, box-shadow .06s;
 }
 .glossy:hover { filter: brightness(1.06); }
 .glossy:active { transform: translateY(4px); box-shadow: 0 1px 0 #a85a10, 0 4px 8px rgba(0,0,0,.3); }
-.glossy.alt { background: linear-gradient(#b9c6cf 0%, #8fa2ad 45%, #7c919d 50%, #8fa2ad 100%); border-color: #4d5a63; box-shadow: 0 5px 0 #4d5a63, 0 10px 18px rgba(0,0,0,.3), inset 0 2px 3px rgba(255,255,255,.7); }
+.glossy.alt { background: #8fa2ad; border-color: #4d5a63; box-shadow: 0 5px 0 #4d5a63, 0 10px 18px rgba(0,0,0,.3); }
 
 .foot { margin-top: 4vmin; color: rgba(60,60,60,.65); font-size: 14px; z-index: 1; }
 .err { color: #a12626; margin-top: 12px; min-height: 18px; z-index: 1; }
@@ -245,7 +245,7 @@ body { background: #123; }
 #chat-input::placeholder { color: rgba(91,60,16,.45); }
 #chat-send {
   padding: 8px 16px; font-size: 15px; border-radius: 10px;
-  box-shadow: 0 3px 0 #a85a10, 0 5px 10px rgba(0,0,0,.25), inset 0 2px 3px rgba(255,255,255,.7);
+  box-shadow: 0 3px 0 #a85a10, 0 5px 10px rgba(0,0,0,.25);
 }
 #chat-send:active { transform: translateY(2px); box-shadow: 0 1px 0 #a85a10, 0 2px 6px rgba(0,0,0,.25); }
 
@@ -274,7 +274,7 @@ body { background: #123; }
 }
 #account .glossy.small {
   padding: 8px 16px; font-size: 13px; border-radius: 10px;
-  box-shadow: 0 3px 0 #4d5a63, 0 6px 10px rgba(0,0,0,.25), inset 0 2px 3px rgba(255,255,255,.7);
+  box-shadow: 0 3px 0 #4d5a63, 0 6px 10px rgba(0,0,0,.25);
 }
 #account .glossy.small:active { transform: translateY(2px); box-shadow: 0 1px 0 #4d5a63, 0 2px 6px rgba(0,0,0,.25); }
 #account-name {
@@ -367,13 +367,13 @@ body { background: #123; }
 .skin-state { font: 600 12px "Segoe UI", sans-serif; color: rgba(91,60,16,.7); text-align: center; min-height: 16px; }
 .skin-equip {
   font: 700 13px "Segoe UI", sans-serif; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.4);
-  background: linear-gradient(#ffcf7d 0%, #ff9d2e 45%, #f28018 50%, #ff9d2e 100%);
+  background: #ff9d2e;
   border: 2px solid #a85a10; border-radius: 10px; padding: 6px 16px; cursor: pointer;
-  box-shadow: 0 3px 0 #a85a10, 0 5px 10px rgba(0,0,0,.25), inset 0 2px 3px rgba(255,255,255,.7);
+  box-shadow: 0 3px 0 #a85a10, 0 5px 10px rgba(0,0,0,.25);
 }
 .skin-equip:active { transform: translateY(2px); box-shadow: 0 1px 0 #a85a10, 0 2px 6px rgba(0,0,0,.25); }
 .skin-equip[disabled] {
-  background: linear-gradient(#b9c6cf 0%, #8fa2ad 45%, #7c919d 50%, #8fa2ad 100%);
+  background: #8fa2ad;
   border-color: #4d5a63; box-shadow: 0 3px 0 #4d5a63; cursor: default;
 }
 
@@ -487,9 +487,9 @@ body { background: #123; }
 /* FPS-counter and live-scores toggles: compact pills centered in the control column */
 #fps-toggle, #live-toggle { justify-self: center; padding: 9px 26px; font-size: 14px; border-radius: 10px; }
 #btn-ready.on, #btn-readyup.on {
-  background: linear-gradient(#9fe8a0 0%, #4fc45e 45%, #2fae44 50%, #4fc45e 100%);
+  background: #4fc45e;
   border-color: #1e5c33;
-  box-shadow: 0 5px 0 #1e5c33, 0 10px 18px rgba(0,0,0,.3), inset 0 2px 3px rgba(255,255,255,.7);
+  box-shadow: 0 5px 0 #1e5c33, 0 10px 18px rgba(0,0,0,.3);
   color: #06230f; text-shadow: 0 1px 1px rgba(255,255,255,.35);
 }
 #btn-ready.on:active, #btn-readyup.on:active { box-shadow: 0 1px 0 #1e5c33, 0 4px 8px rgba(0,0,0,.3); }
