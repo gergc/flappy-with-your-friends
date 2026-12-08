@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using FlappyCore;
 
 namespace FlappyServer;
 
@@ -34,6 +35,7 @@ public class Accounts
         public long Xp { get; set; }
         /// <summary>Id of the equipped bird skin (see Skins.cs).</summary>
         public string Skin { get; set; } = Skins.DefaultId;
+        public BirdAccessory Accessories { get; set; }
         /// <summary>
         /// Admins get the red force-start buttons and the Admin menu. Seeded
         /// for the default admins below (on load AND signup) and granted to
@@ -60,7 +62,9 @@ public class Accounts
     public sealed record AuthResult(string? Name, string Token, string? Error);
 
     /// <summary>Level/skin snapshot for one account (what /api/auth/me serves).</summary>
-    public sealed record Profile(string Name, int Level, long Xp, long XpIntoLevel, long XpForNextLevel, string Skin, bool Admin);
+    public sealed record Profile(string Name, int Level, long Xp, long XpIntoLevel, long XpForNextLevel,
+        string Skin, bool Admin, BirdAccessory Accessories);
+    public sealed record UserPage(IReadOnlyList<Profile> Users, int Page, int Pages, int Total);
     public sealed record LevelEntry(string Name, int Level, long Xp);
 
     /// <summary>Result of crediting one run's XP to an account.</summary>
@@ -246,6 +250,43 @@ public class Accounts
         }
     }
 
+    public UserPage FindUsers(string? query, int page)
+    {
+        const int pageSize = 10;
+        query = CleanName(query);
+        lock (_lock)
+        {
+            var matching = _accounts.Values
+                .Where(a => a.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+            int pages = Math.Max(1, (matching.Length + pageSize - 1) / pageSize);
+            page = Math.Clamp(page, 1, pages);
+            return new(matching.Skip((page - 1) * pageSize).Take(pageSize).Select(MakeProfile).ToArray(),
+                page, pages, matching.Length);
+        }
+    }
+
+    public const BirdAccessory AvailableAccessories = BirdAccessory.DetroitCap | BirdAccessory.MagicWand;
+
+    public Profile? UpdateUser(string? name, bool grantAdmin, BirdAccessory accessories)
+    {
+        lock (_lock)
+        {
+            if (!_accounts.TryGetValue(CleanName(name), out var account)) return null;
+            var oldAccessories = account.Accessories;
+            var oldAdmin = account.Admin;
+            account.Accessories = accessories;
+            account.Admin |= grantAdmin;
+            if (!Save())
+            {
+                account.Accessories = oldAccessories;
+                account.Admin = oldAdmin;
+                throw new IOException("Could not save changes to the account.");
+            }
+            return MakeProfile(account);
+        }
+    }
+
     /// <summary>
     /// Promote an existing account to admin (the Admin menu's "add admin").
     /// The target must already have an account — you can't promote a name
@@ -314,7 +355,7 @@ public class Accounts
             acc.Xp - XpForLevel(level),
             level >= MaxLevel ? 0 : XpToNext(level),
             Skins.Find(acc.Skin) is null ? Skins.DefaultId : acc.Skin,
-            acc.Admin);
+            acc.Admin, acc.Accessories);
     }
 
     private void TrimSessions(Account acc)
@@ -382,6 +423,7 @@ public class Accounts
                     Sessions = acc.Sessions?.Where(s => !string.IsNullOrEmpty(s.TokenHash)).ToList() ?? new List<Session>(),
                     Xp = Math.Max(0, acc.Xp),
                     Skin = Skins.Find(acc.Skin)?.Id ?? Skins.DefaultId,
+                    Accessories = acc.Accessories & AvailableAccessories,
                     Admin = admin,
                 };
                 TrimSessions(_accounts[name]);
@@ -391,7 +433,7 @@ public class Accounts
         catch { /* corrupt or unreadable file: start fresh rather than crash */ }
     }
 
-    private void Save()
+    private bool Save()
     {
         try
         {
@@ -400,7 +442,8 @@ public class Accounts
             var tmp = _path + ".tmp";
             File.WriteAllText(tmp, json);
             File.Move(tmp, _path, overwrite: true);
+            return true;
         }
-        catch { /* best effort — never crash the server over accounts */ }
+        catch { return false; }
     }
 }

@@ -21,6 +21,11 @@ const palettes = {
 
 const models = new Map(), portrait = new Map();
 const WING_POSES_PER_RADIAN = 8;
+const DETROIT_CAP = 1, MAGIC_WAND = 2;
+export const ACCESSORY_OPTIONS = [
+  { flag: DETROIT_CAP, name: 'Detroit-style baseball cap' },
+  { flag: MAGIC_WAND, name: 'Magical wand' },
+];
 const crownSeats = {
   default: [6, -13], cardinal: [9, -17], goose: [9, -21],
   cassowary: [10, -22], ostrich: [8, -22], quetzalcoatlus: [10, -13],
@@ -34,6 +39,31 @@ function crown(m, x, y) {
       [point, y - (offset === 0 ? 8 : 6), 0.7], '#ffda60');
   }
   m.oval(x, y - 1.1, 3, 1.35, 0.9, 0.7, '#c84354', 0, 3, 7);
+}
+
+function baseballCap(m, x, y) {
+  m.oval(x, y - 1.5, 0, 7.4, 4.6, 6.2, '#14274b', 0.11);
+  m.oval(x + 6.5, y + 0.5, 0, 8.2, 1.05, 6.1, '#213a61', 0.12);
+  m.oval(x + 0.5, y - 6, 0, 1.1, 0.8, 0.9, '#395579');
+  const mark = '#fff3de';
+  m.box(x - 1.6, y - 4.1, 5.7, 0.9, 3.1, 0.45, mark);
+  m.box(x - 0.7, y - 4.1, 5.7, 1.75, 0.65, 0.45, mark);
+  m.box(x - 0.7, y - 1.65, 5.7, 1.75, 0.65, 0.45, mark);
+  m.box(x + 0.95, y - 3.7, 5.7, 0.65, 2.3, 0.45, mark);
+}
+
+function magicWand(m, x, y, z, grip) {
+  m.oval(x + 7, y - 7, z, 13, 1.3, 1.1, '#633178', -0.78, 4, 10);
+  m.oval(x, y, z + 1, 2.2, 2.2, 1.8, grip, 0, 4, 10);
+  const tipX = x + 16, tipY = y - 16;
+  const center = [tipX, tipY, z + 1];
+  for (let i = 0; i < 5; i++) {
+    const angle = i * Math.PI * 2 / 5 - Math.PI / 2;
+    const point = (a, r) => [tipX + Math.cos(a) * r, tipY + Math.sin(a) * r, z];
+    m.wedge(point(angle - Math.PI / 5, 3), point(angle, 6.3), point(angle + Math.PI / 5, 3),
+      center, i % 2 ? '#ffbd39' : '#ffe781');
+  }
+  m.oval(tipX, tipY, z, 3, 3, 1.4, '#ffa9e0', 0, 4, 8);
 }
 
 function bill(m, x, y, length, width, color, hook = 0) {
@@ -62,7 +92,7 @@ export function wingBeat(frame, flapFrame) {
   return 0;
 }
 
-function buildBird(id, admin) {
+function buildBird(id, admin, accessories) {
   const [body, wing, head, beak] = palettes[id];
   const hinges = [];
   const mesh = makeMesh(m => {
@@ -71,14 +101,23 @@ function buildBird(id, admin) {
       draw();
       const end = m.vertices.length;
       hinges.push({ start, end, x, y, z });
-      if (!mirror) return;
-      const v = m.vertices;
-      for (let i = start; i < end; i += 6)
-        v.push(v[i], v[i + 1], -v[i + 2], v[i + 3] * 0.84, v[i + 4] * 0.84, v[i + 5] * 0.84);
-      hinges.push({ start: end, end: v.length, x, y, z: -z });
+      if (mirror) {
+        const v = m.vertices;
+        for (let i = start; i < end; i += 6)
+          v.push(v[i], v[i + 1], -v[i + 2], v[i + 3] * 0.84, v[i + 4] * 0.84, v[i + 5] * 0.84);
+        hinges.push({ start: end, end: v.length, x, y, z: -z });
+      }
+      if (z > 0 && (accessories & MAGIC_WAND)) {
+        const start = m.vertices.length;
+        magicWand(m, x + 1, y + 4, z + 8, wing);
+        hinges.push({ start, end: m.vertices.length, x, y, z });
+      }
     };
 
-    if (admin) crown(m, ...(crownSeats[id] ?? [7, -14]));
+    const [headX, headY] = crownSeats[id] ?? [7, -14];
+    const cap = Boolean(accessories & DETROIT_CAP);
+    if (admin) crown(m, headX, headY - (cap ? 6 : 0));
+    if (cap) baseballCap(m, headX, headY);
     if (id === 'goose') {
       feather(m, -11, 2, 0, 9, 4, wing);
       m.oval(-4, 4, 0, 14, 8.5, 8, body, -0.08, 10, 24);
@@ -170,10 +209,11 @@ function buildBird(id, admin) {
   return { mesh, hinges, poses: new Map([[0, mesh]]) };
 }
 
-export function birdModel(skin, admin = false, wingAngle = 0) {
+export function birdModel(skin, admin = false, wingAngle = 0, accessories = 0) {
   const id = Object.hasOwn(palettes, skin) ? skin : 'default';
-  const key = admin ? id + ':admin' : id;
-  if (!models.has(key)) models.set(key, buildBird(id, admin));
+  accessories &= DETROIT_CAP | MAGIC_WAND;
+  const key = `${id}:${Number(admin)}:${accessories}`;
+  if (!models.has(key)) models.set(key, buildBird(id, admin, accessories));
   const { mesh, hinges, poses } = models.get(key);
   // Reuse a small set of poses so WebGL buffers and Canvas sprites can be reused.
   const step = Math.round(Math.max(-1.125, Math.min(0.675, wingAngle)) * WING_POSES_PER_RADIAN);
@@ -203,11 +243,12 @@ export function birdModel(skin, admin = false, wingAngle = 0) {
   return poses.get(step);
 }
 
-export function drawBirdSprite(ctx, skin, admin = false) {
-  const mesh = birdModel(skin, admin);
+export function drawBirdSprite(ctx, skin, admin = false, accessories = 0) {
+  const mesh = birdModel(skin, admin, 0, accessories);
   if (!portrait.has(mesh)) portrait.set(mesh, bakeMeshSprite(ctx.canvas.ownerDocument, mesh));
   const { sprite, left, top, width, height } = portrait.get(mesh);
-  const scale = admin && (crownSeats[skin]?.[1] ?? 0) <= -17 ? 0.6 : 0.84;
+  const scale = (admin && (crownSeats[skin]?.[1] ?? 0) <= -17) || (admin && (accessories & DETROIT_CAP))
+    ? 0.6 : accessories ? 0.72 : 0.84;
   ctx.save();
   ctx.rotate(-0.06);
   ctx.drawImage(sprite, left * scale, top * scale, width * scale, height * scale);

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -618,11 +618,19 @@ test('browser predictor matches a live C# server through asymmetric latency and 
     const project = fileURLToPath(new URL('../FlappyServer/', import.meta.url));
     const dll = join(project, 'bin', 'Debug', 'net8.0', 'FlappyServer.dll');
     const data = await mkdtemp(join(tmpdir(), 'flappy-netcode-'));
+    const customRace = {
+      ...new Sim(0).tuning, startSpeed: 217, maxSpeed: 350, speedGain: 5.5, startGap: 169,
+      maxGapShift: 74, pipeWidth: 56, firstPipeLead: 51, birdX: 84, startY: 272,
+      gravity: 775, flapStrength: 335, startYSpread: 26,
+    };
+    const gameplayFile = join(data, 'gameplay.json');
+    await writeFile(gameplayFile, JSON.stringify({ race: customRace }));
     const port = await localPort();
     const child = spawn('dotnet', [dll], {
       cwd: project,
       stdio: 'ignore',
-      env: { ...process.env, PORT: String(port), LEADERBOARD_FILE: join(data, 'scores.json'),
+      env: { ...process.env, PORT: String(port), LEADERBOARD_FILE: join(data, 'scores.json'), GAMEPLAY_FILE: gameplayFile,
+        FLAPS_FILE: join(data, 'flaps.json'),
         ACCOUNTS_FILE: join(data, 'accounts.json'), CHAT_FILE: join(data, 'chat.json') },
     });
     const exited = once(child, 'exit');
@@ -686,9 +694,10 @@ test('browser predictor matches a live C# server through asymmetric latency and 
             probes.delete(m.t);
             break;
           case 'roundStart':
+            assert.deepEqual(m.tuning, customRace);
             clock.observe(m.serverTimeMs, now);
             prediction = new RoundPrediction(m, playerId, clock);
-            reference = new Sim(m.seed);
+            reference = new Sim(m.seed, { tuning: m.tuning });
             reference.multiplayer = true;
             reference.startYOffset = m.startYOffset;
             reference.reset();
@@ -734,7 +743,7 @@ test('browser predictor matches a live C# server through asymmetric latency and 
       if (prediction && !prediction.finished && (passAt == null || now - passAt < 1600)) {
         prediction.advance(now);
         const sim = prediction.sim;
-        const pipe = sim.pipes.find(p => p.X + PIPE_W > BIRD_X - BIRD_R);
+        const pipe = sim.pipes.find(p => p.X + sim.tuning.pipeWidth > sim.birdX - BIRD_R);
         const goal = pipe ? pipe.GapY + pipe.Gap / 2 + 15 : 300;
         if (sim.birdY > goal && sim.birdV > -100) {
           const input = prediction.flap(now);

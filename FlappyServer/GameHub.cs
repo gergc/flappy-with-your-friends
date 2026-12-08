@@ -5,7 +5,8 @@ using FlappyCore;
 namespace FlappyServer;
 
 /// <summary>Runs the authoritative simulation for the multiplayer lobby.</summary>
-public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Accounts accounts, CrewRecords? records = null, Stats? stats = null)
+public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Accounts accounts, CrewRecords? records = null,
+    Stats? stats = null, GameplaySettings? gameplay = null)
 {
     private const int CountdownLeadMs = 600;
     private const int ReadyGraceMs = 250;
@@ -32,6 +33,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         public string? AccountName { get; } = accountName;
         public GameOutbox Outbox { get; } = outbox;
         public string Skin = Skins.DefaultId;
+        public BirdAccessory Accessories;
         public int? Level;
         public bool Spectator;
         public bool Ready;
@@ -52,16 +54,17 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         {
             PlayerId = Id, Name = Name, Level = Level, Skin = Skin,
             Spectator = Spectator, Ready = Ready, Score = Score, Finished = Finished,
-            Flaps = Flaps, Wins = Wins, Admin = IsAdmin,
+            Flaps = Flaps, Wins = Wins, Admin = IsAdmin, Accessories = Accessories,
         };
     }
 
-    private sealed class Round(int id, long seed, long startAtMs, string mode)
+    private sealed class Round(int id, long seed, long startAtMs, string mode, GameplayTuning tuning)
     {
         public int Id { get; } = id;
         public long Seed { get; } = seed;
         public long StartAtMs { get; } = startAtMs;
         public string Mode { get; } = mode;
+        public GameplayTuning Tuning { get; } = tuning;
         public Racer? Shared;
         public List<Client> Team { get; } = new();
         public int PilotId;
@@ -94,9 +97,9 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         // acknowledge an earlier input that is still waiting for its tick.
         public int InputAck => Pending.TryPeek(out var next) ? next.Seq - 1 : LastReceived;
 
-        public Protocol.BirdState Snapshot(bool? admin = null) => new(Client.Id, Client.Name, Client.Skin,
+        public Protocol.BirdState Snapshot(Client? pilot = null) => new(Client.Id, Client.Name, Client.Skin,
             Sim.DeathWorldX ?? Sim.WorldX, Sim.BirdY, Sim.BirdV, Sim.BirdAngle, Sim.Score, DeathFrame, InputAck,
-            Sim.Impact, admin ?? Client.IsAdmin, FlapFrame);
+            Sim.Impact, (pilot ?? Client).IsAdmin, FlapFrame, (pilot ?? Client).Accessories);
     }
 
     public int PlayerCount() { lock (_gate) return _clients.Count; }
@@ -132,6 +135,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                         Spectator = _round is not null,
                         Level = profile?.Level,
                         Skin = profile?.Skin ?? Skins.DefaultId,
+                        Accessories = profile?.Accessories ?? BirdAccessory.None,
                         IsAdmin = profile?.Admin == true,
                         Wins = _stats?.GetUser(name)?.Wins ?? 0,
                     };
@@ -269,8 +273,10 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         if (!force && (players.Length < Protocol.MinPlayers || players.Any(c => !c.Ready))) return;
         if (players.Length == 0) return;   // nobody to fly — even an admin can't start nothing
 
+        var tuning = gameplay?.ForMode(_mode)
+            ?? (_mode == Protocol.Endurance ? GameplayTuning.Endurance : GameplayTuning.Race);
         var round = new Round(++_nextRoundId, (uint)Random.Shared.NextInt64(),
-            Environment.TickCount64 + CountdownLeadMs, _mode);
+            Environment.TickCount64 + CountdownLeadMs, _mode, tuning);
         _round = round;
         if (round.Mode == Protocol.Endurance)
         {
@@ -302,15 +308,21 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         _ = RunRoundAsync(round);
     }
 
-    public void RefreshAdmin(string? accountName)
+    public void RefreshAppearance(string? accountName)
     {
         lock (_gate)
         {
-            if (!accounts.IsAdmin(accountName)) return;
-            var promoted = _clients.Where(c => !c.IsAdmin &&
-                string.Equals(c.AccountName, accountName, StringComparison.OrdinalIgnoreCase)).ToArray();
-            if (promoted.Length == 0) return;
-            foreach (var client in promoted) client.IsAdmin = true;
+            var profile = accounts.GetProfile(accountName);
+            if (profile is null) return;
+            var connected = _clients.Where(c =>
+                string.Equals(c.AccountName, profile.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (connected.Length == 0) return;
+            foreach (var client in connected)
+            {
+                client.IsAdmin = profile.Admin;
+                client.Skin = profile.Skin;
+                client.Accessories = profile.Accessories;
+            }
             BroadcastLobby();
             if (_round is { } round) Publish(round);
         }
@@ -320,9 +332,10 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
 
     private static Racer CreateRacer(Round round, Client client, bool fixedDifficulty)
     {
-        var sim = new GameSim(round.Seed)
+        int spread = round.Tuning.StartYSpread;
+        var sim = new GameSim(round.Seed, round.Tuning)
         {
-            StartYOffset = fixedDifficulty ? 0 : Random.Shared.Next(-30, 31),
+            StartYOffset = Random.Shared.Next(-spread, spread + 1),
             Spectate = true,
             FixedDifficulty = fixedDifficulty,
         };
@@ -335,7 +348,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         round.Racers.TryGetValue(client.Id, out var racer);
         Send(client, new Protocol.RoundStartMsg
         {
-            RoundId = round.Id, Mode = round.Mode, Seed = round.Seed, StartAtMs = round.StartAtMs,
+            RoundId = round.Id, Mode = round.Mode, Tuning = round.Tuning, Seed = round.Seed, StartAtMs = round.StartAtMs,
             ServerTimeMs = Environment.TickCount64,
             Spectating = round.Shared is null ? racer is null : !round.Team.Contains(client),
             StartYOffset = (int)((round.Shared ?? racer)?.Sim.StartYOffset ?? 0),
@@ -546,7 +559,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         RoundId = round.Id, Frame = round.Frame, ServerTimeMs = Environment.TickCount64,
         Course = round.Racers.Values.First().Sim.CaptureCourse(),
         Players = round.Shared is { } shared
-            ? [shared.Snapshot(round.Team.Any(c => c.Id == round.PilotId && c.IsAdmin))]
+            ? [shared.Snapshot(round.Team.Find(c => c.Id == round.PilotId))]
             : round.Racers.Values.Select(r => r.Snapshot()).ToArray(),
         Team = round.Shared is null ? null : new(round.PilotId, round.ControlEpoch, round.Team.Select(c => c.Id).ToArray(), round.CrewBest),
     };

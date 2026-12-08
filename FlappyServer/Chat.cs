@@ -18,6 +18,7 @@ public class Chat
 
     public sealed class Message
     {
+        public Guid Id { get; set; }
         public string Name { get; set; } = "";
         public string Text { get; set; } = "";
         public DateTime WhenUtc { get; set; }
@@ -61,7 +62,7 @@ public class Chat
 
         lock (_lock)
         {
-            var msg = new Message { Name = name, Text = text, WhenUtc = DateTime.UtcNow, Level = level };
+            var msg = new Message { Id = Guid.NewGuid(), Name = name, Text = text, WhenUtc = DateTime.UtcNow, Level = level };
             _messages.Add(msg);
             if (_messages.Count > MaxHistory)
                 _messages.RemoveRange(0, _messages.Count - MaxHistory);
@@ -90,6 +91,24 @@ public class Chat
         }
     }
 
+    public bool Remove(Guid id)
+    {
+        lock (_lock)
+        {
+            int index = _messages.FindIndex(m => m.Id == id);
+            if (index < 0) return false;
+            var message = _messages[index];
+            _messages.RemoveAt(index);
+            if (!Save())
+            {
+                _messages.Insert(index, message);
+                throw new IOException("Could not save the chat history.");
+            }
+            Version++;
+            return true;
+        }
+    }
+
     /// <summary>Strip control characters so messages can't smuggle terminal escapes or newlines.</summary>
     private static string Clean(string s)
     {
@@ -106,13 +125,22 @@ public class Chat
             if (!File.Exists(_path)) return;
             var list = JsonSerializer.Deserialize<List<Message>>(File.ReadAllText(_path));
             if (list is null) return;
+            var ids = new HashSet<Guid>();
+            bool migrated = false;
             foreach (var m in list)
             {
                 var name = Clean(m.Name).Trim();
                 var text = Clean(m.Text).Trim();
                 if (name.Length == 0 || text.Length == 0) continue;
+                if (m.Id == Guid.Empty || !ids.Add(m.Id))
+                {
+                    m.Id = Guid.NewGuid();
+                    ids.Add(m.Id);
+                    migrated = true;
+                }
                 _messages.Add(new Message
                 {
+                    Id = m.Id,
                     Name = name.Length > MaxNameLength ? name[..MaxNameLength] : name,
                     Text = text.Length > MaxTextLength ? text[..MaxTextLength] : text,
                     WhenUtc = m.WhenUtc == default ? DateTime.UtcNow : m.WhenUtc,
@@ -124,11 +152,12 @@ public class Chat
             }
             if (_messages.Count > MaxHistory)
                 _messages.RemoveRange(0, _messages.Count - MaxHistory);
+            if (migrated) Save();
         }
         catch { /* corrupt or unreadable file: start fresh rather than crash */ }
     }
 
-    private void Save()
+    private bool Save()
     {
         try
         {
@@ -137,7 +166,8 @@ public class Chat
             var tmp = _path + ".tmp";
             File.WriteAllText(tmp, json);
             File.Move(tmp, _path, overwrite: true);
+            return true;
         }
-        catch { /* best effort — never crash the server over the chat */ }
+        catch { return false; }
     }
 }

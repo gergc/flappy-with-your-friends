@@ -10,21 +10,27 @@ export const PIPE_W = 60, PIPE_GAP = 160, PIPE_SPACING = 420, PIPE_SPEED = 210;
 export const BIRD_X = 90, BIRD_R = 14;
 export const COUNTDOWN = 240 * 3, GO_SHOW = 144;
 export const PHASE = { Ready: 0, Countdown: 1, Playing: 2, Dead: 3 };
-const MAX_SPEED_LEVEL = 10;
 const MULTIPLAYER_PIPE_HISTORY = 1600;
-const HARD_BIRD_X = 44;
-const HARD_FIRST_PIPE_LEAD = 120;
-const HARD_MAX_GAP_SHIFT = 90;
+const DEFAULT_TUNING = Object.freeze({
+  startSpeed: PIPE_SPEED, maxSpeed: PIPE_SPEED * 1.8, speedGain: 8, pipesPerLevel: 4,
+  startGap: PIPE_GAP, minGap: 110, gapReduction: 8, pipeMargin: 60, maxGapShift: 0, pipeWidth: PIPE_W,
+  startSpacing: PIPE_SPACING, minSpacing: 330, spacingReduction: 10, firstPipeLead: 40,
+  gravity: GRAV, flapStrength: -FLAP, maxFallSpeed: TERM, birdX: BIRD_X, startY: H / 2 - 40, startYSpread: 0,
+});
+const HARD_TUNING = Object.freeze({
+  ...DEFAULT_TUNING, startSpeed: 378, speedGain: 0, startSpacing: 330, firstPipeLead: 120, maxGapShift: 90, birdX: 44,
+});
 
 export function clampBirdAngle(angle) {
   return Math.max(-0.5, Math.min(1.2, angle));
 }
 
 export class Sim {
-  constructor(seed, { difficulty = 'easy' } = {}) {
+  constructor(seed, { difficulty = 'easy', tuning = null, startYOffset = 0 } = {}) {
     this.seed = BigInt.asUintN(32, BigInt(seed));
     this.difficulty = difficulty;
-    this.startYOffset = 0;
+    this.profile = tuning && { ...tuning };
+    this.startYOffset = startYOffset;
     this.multiplayer = false;
     this.fixedDifficulty = false;
     this.reset();
@@ -47,16 +53,25 @@ export class Sim {
     this.pipes = [];
   }
 
-  baseY() { return H / 2 - 40 + this.startYOffset; }
+  baseY() { return this.tuning.startY + this.startYOffset; }
 
   get hardSolo() { return !this.multiplayer && this.difficulty === 'hard'; }
-  get birdX() { return this.hardSolo ? HARD_BIRD_X : BIRD_X; }
+  get tuning() { return this.profile ?? (this.hardSolo ? HARD_TUNING : DEFAULT_TUNING); }
+  get birdX() { return this.tuning.birdX; }
 
-  level() { return this.fixedDifficulty ? 0 : Math.floor(this.spawned / 4); }
-  speedLevel() { return this.hardSolo ? MAX_SPEED_LEVEL : Math.min(MAX_SPEED_LEVEL, this.level()); }
-  speed() { return PIPE_SPEED * (1 + this.speedLevel() * 0.08); }
-  gapSize() { return Math.max(110, PIPE_GAP - this.level() * 8); }
-  spacing() { return Math.max(330, PIPE_SPACING - this.speedLevel() * 10); }
+  level() { return this.fixedDifficulty ? 0 : Math.floor(this.spawned / this.tuning.pipesPerLevel); }
+  speed() {
+    const { startSpeed, maxSpeed, speedGain } = this.tuning;
+    return this.fixedDifficulty ? startSpeed : Math.min(maxSpeed, startSpeed * (1 + this.level() * (speedGain / 100)));
+  }
+  gapSize() {
+    const { startGap, minGap, gapReduction } = this.tuning;
+    return this.fixedDifficulty ? startGap : Math.max(minGap, startGap - this.level() * gapReduction);
+  }
+  spacing() {
+    const { startSpacing, minSpacing, spacingReduction } = this.tuning;
+    return this.fixedDifficulty ? startSpacing : Math.max(minSpacing, startSpacing - this.level() * spacingReduction);
+  }
   timeSeconds() { return this.frame / TICK; }
   worldX() { return this.distance + this.birdX; }
 
@@ -70,7 +85,7 @@ export class Sim {
   flap() {
     if (this.state === PHASE.Dead || this.state === PHASE.Countdown) return;
     if (this.state === PHASE.Ready) this.state = PHASE.Playing;
-    this.setBirdVelocity(FLAP);
+    this.setBirdVelocity(-this.tuning.flapStrength);
     this.flapFrame = this.frame;
     this.flaps++;
   }
@@ -81,7 +96,7 @@ export class Sim {
   }
 
   advanceBird() {
-    this.setBirdVelocity(Math.min(TERM, this.birdV + GRAV * DT));
+    this.setBirdVelocity(Math.min(this.tuning.maxFallSpeed, this.birdV + this.tuning.gravity * DT));
     this.birdY += this.birdV * DT;
   }
 
@@ -123,16 +138,17 @@ export class Sim {
 
     if (this.state === PHASE.Playing) this.advanceBird();
 
-    const birdX = this.birdX;
+    const { birdX, firstPipeLead, pipeWidth } = this.tuning;
     const last = this.pipes.length ? this.pipes[this.pipes.length - 1] : null;
     // Leave room after the opening flap for the bird to descend into low gaps.
-    if (!last) this.addPipe(W + (this.hardSolo ? HARD_FIRST_PIPE_LEAD : 40));
+    if (!last) this.addPipe(W + firstPipeLead);
     else if (last.X < W - this.spacing()) this.addPipe(last.X + this.spacing());
 
-    this.distance += this.speed() * DT;
+    const dx = this.speed() * DT;
+    this.distance += dx;
     for (const p of this.pipes) {
-      p.X -= this.speed() * DT;
-      if (!this.multiplayer && !p.passed && p.X + PIPE_W < birdX - BIRD_R) {
+      p.X -= dx;
+      if (!this.multiplayer && !p.passed && p.X + pipeWidth < birdX - BIRD_R) {
         p.passed = true;
         this.score++;
       }
@@ -140,7 +156,7 @@ export class Sim {
     // Widescreen reveals course behind the bird. Keep enough history for the
     // widest viewport so a resize can still reveal pipes already passed.
     const cullAt = this.multiplayer ? -MULTIPLAYER_PIPE_HISTORY : W - MAX_VIEW_WIDTH - 10;
-    this.pipes = this.pipes.filter(p => p.X + PIPE_W >= cullAt);
+    this.pipes = this.pipes.filter(p => p.X + pipeWidth >= cullAt);
 
     // Multiplayer only predicts motion. The server decides collisions and score.
     if (this.multiplayer) return;
@@ -151,7 +167,7 @@ export class Sim {
       return;
     }
     for (const p of this.pipes) {
-      const withinX = birdX + BIRD_R > p.X && birdX - BIRD_R < p.X + PIPE_W;
+      const withinX = birdX + BIRD_R > p.X && birdX - BIRD_R < p.X + pipeWidth;
       if (withinX && (this.birdY - BIRD_R < p.GapY || this.birdY + BIRD_R > p.GapY + p.Gap)) {
         const upper = this.birdY - BIRD_R < p.GapY;
         this.crash(upper ? 'upperPipe' : 'lowerPipe', upper ? p.GapY : p.GapY + p.Gap, this.distance + p.X);
@@ -167,16 +183,16 @@ export class Sim {
   }
 
   addPipe(x) {
-    const margin = 60;
+    const { pipeMargin: margin, maxGapShift } = this.tuning;
     const gap = this.gapSize();
     let minY = margin;
     let maxY = H - GROUND - margin - gap;
     const previous = this.pipes.at(-1);
-    if (this.hardSolo && previous) {
+    if (maxGapShift > 0 && previous) {
       // Constrain the opening's center even when the gap shrinks.
       const alignedY = previous.GapY + (previous.Gap - gap) / 2;
-      minY = Math.max(minY, alignedY - HARD_MAX_GAP_SHIFT);
-      maxY = Math.min(maxY, alignedY + HARD_MAX_GAP_SHIFT);
+      minY = Math.max(minY, alignedY - maxGapShift);
+      maxY = Math.min(maxY, alignedY + maxGapShift);
     }
     // mulberry32. Store its state so a checkpoint can resume the pipe stream.
     this.rngState = (this.rngState + 0x6D2B79F5) | 0;

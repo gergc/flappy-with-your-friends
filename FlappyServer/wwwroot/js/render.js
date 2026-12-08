@@ -33,13 +33,13 @@ export function drawOverlay(ctx, sim, overlay, ghosts, fps, width, scoreFeedback
   drawHud(ctx, sim, overlay, fps, width, scoreFeedback);
 }
 
-function drawImpact(ctx, { impact, cameraX, progress }) {
+function drawImpact(ctx, { impact, cameraX, progress, pipeWidth = PIPE_W }) {
   const birdX = impact.x - cameraX;
   let x = birdX, y = impact.edgeY;
   let direction = impact.surface === 'ground' || impact.surface === 'lowerPipe' ? -Math.PI / 2 : Math.PI / 2;
   if (impact.pipeX != null) {
     const left = impact.pipeX - cameraX;
-    const right = left + PIPE_W;
+    const right = left + pipeWidth;
     if (birdX < left || birdX > right) {
       const upper = impact.surface === 'upperPipe';
       x = Math.max(left, Math.min(right, birdX));

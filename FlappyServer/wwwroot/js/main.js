@@ -1,5 +1,6 @@
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
-import { Sim, PHASE, W, H, BIRD_X, TICK, MAX_VIEW_WIDTH } from './sim.js';
+import { Sim, PHASE, W, H, TICK, MAX_VIEW_WIDTH } from './sim.js';
+import { initAdmin } from './admin.js';
 import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGhosts, ghostPosition, ghostFlapFrame } from './netcode.js';
 import { drawOverlay, ScoreFeedback } from './render.js';
 import { drawBirdSprite, wingBeat } from './birds.js';
@@ -19,6 +20,8 @@ let myName = '';
 let myPlayerId = null;
 let accountName = '';         // signed-in account name (empty for guests)
 let myAdmin = false;          // signed-in account carries the admin flag (server-verified)
+let renderedChatAdmin = false;
+let chatMessages = [];
 let roundStarted = false;
 let myReady = false;
 // True while I'm in the spectator slot: watching the round live, no ready-up,
@@ -82,6 +85,7 @@ function applyAccountUI() {
   // The server re-checks adminship on every admin action, so this is about
   // not showing controls regular players should never see — not a gate.
   $('btn-admin').hidden = !myAdmin;
+  if (renderedChatAdmin !== myAdmin) renderChat(chatMessages);
   // The global chat is signed-in only: guests can read the transcript, but
   // the composer is locked until they log in (the server rejects guest posts).
   chatInput.disabled = !signedIn;
@@ -119,6 +123,7 @@ async function refreshAccount() {
         xpIntoLevel: d.xpIntoLevel || 0,
         xpForNextLevel: d.xpForNextLevel || 0,
         skin: d.skin || 'default',
+        accessories: d.accessories ?? 0,
       } : null;
     } else { accountName = ''; account = null; myAdmin = false; }
   } catch { accountName = ''; account = null; myAdmin = false; }
@@ -294,7 +299,7 @@ async function showSkins() {
     const cctx = cvs.getContext('2d');
     cctx.setTransform(3, 0, 0, 3, 62, 72);       // world units -> backing px, bird centered
     cctx.rotate(-0.12);
-    drawBirdSprite(cctx, s.id, myAdmin);
+    drawBirdSprite(cctx, s.id, myAdmin, account?.accessories);
 
     const name = document.createElement('div');
     name.className = 'skin-name';
@@ -338,93 +343,12 @@ async function showSkins() {
   }
 }
 
-// ---------- admin menu (red button, admins only) ----------
-// Who is admin + promote more admins. The server re-checks the session's
-// admin flag on every call, so a stale/hidden button can't do anything.
-async function showAdmin() {
-  show('admin');
-  $('admin-err').textContent = '';
-  $('admin-name').value = '';
-  await refreshAdminList();
-  $('admin-name').focus();
-}
-
-async function refreshAdminList() {
-  const list = $('admin-list');
-  list.textContent = '';
-  let admins = [];
-  try {
-    const res = await fetch('/api/admin/admins');
-    if (res.status === 401 || res.status === 403) {
-      showToast('Admins only.');
-      show('menu');
-      return;
-    }
-    admins = (await res.json()).admins || [];
-  } catch { /* fall through: show the empty state below */ }
-  if (!admins.length) {
-    const empty = document.createElement('span');
-    empty.className = 'admin-chip empty';
-    empty.textContent = 'No admins found.';
-    list.append(empty);
-    return;
-  }
-  for (const name of admins) {
-    const chip = document.createElement('span');
-    chip.className = 'admin-chip';
-    chip.textContent = name;
-    list.append(chip);
-  }
-}
-
-async function addAdmin() {
-  const name = $('admin-name').value.trim();
-  $('admin-err').textContent = '';
-  if (!name) { $('admin-err').textContent = 'Enter a username to promote.'; return; }
-  const btn = $('btn-admin-add');
-  btn.disabled = true;
-  try {
-    const res = await fetch('/api/admin/admins', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
-    });
-    const d = await res.json().catch(() => ({}));
-    if (res.ok) {
-      showToast(`${d.name} is now an admin`);
-      $('admin-name').value = '';
-      await refreshAdminList();
-    } else {
-      $('admin-err').textContent = d.error || 'Could not add that admin.';
-    }
-  } catch {
-    $('admin-err').textContent = 'Could not reach the server.';
-  }
-  btn.disabled = false;
-}
-
-$('btn-admin').addEventListener('click', showAdmin);
-$('btn-admin-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
-$('admin-form').addEventListener('submit', e => { e.preventDefault(); addAdmin(); });
-
-// Wipe the entire chat history (admins only, server re-checks). Confirmed
-// first — there is no undo. The clear bumps the server's chat version, so
-// every open client's stream/poll repaints to the empty transcript.
-$('btn-admin-clear-chat').addEventListener('click', async () => {
-  if (!confirm('Clear ALL chat history? This cannot be undone.')) return;
-  const btn = $('btn-admin-clear-chat');
-  btn.disabled = true;
-  try {
-    const res = await fetch('/api/chat/clear', { method: 'POST' });
-    if (res.ok) showToast('Chat history cleared');
-    else $('admin-err').textContent = res.status === 401
-      ? 'Sign in as an admin to clear the chat.'
-      : 'Could not clear the chat.';
-  } catch {
-    $('admin-err').textContent = 'Could not reach the server.';
-  }
-  btn.disabled = false;
+const openAdmin = initAdmin({
+  showAdmin: () => show('admin'),
+  back: () => { show('menu'); if (audio.ctx) audio.setTrack('title'); },
+  accountEdited: name => { if (accountName === name) refreshAccount(); },
 });
+$('btn-admin').addEventListener('click', openAdmin);
 
 // ---------- leaderboard ----------
 const leaderboardButtons = [...$('lb-categories').querySelectorAll('button')];
@@ -547,7 +471,7 @@ function renderProfile(d) {
   c.clearRect(0, 0, cvs.width, cvs.height);
   c.setTransform(3, 0, 0, 3, 62, 72);
   c.rotate(-0.12);
-  drawBirdSprite(c, d.skin || 'default', d.admin);
+  drawBirdSprite(c, d.skin || 'default', d.admin, d.accessories);
 
   if (d.level != null) {
     $('profile-level').hidden = false;
@@ -586,6 +510,8 @@ const chatLog = $('chat-log');
 const chatInput = $('chat-input');
 
 function renderChat(messages) {
+  chatMessages = messages;
+  renderedChatAdmin = myAdmin;
   chatLog.textContent = '';
   if (!messages.length) {
     const li = document.createElement('li');
@@ -620,6 +546,25 @@ function renderChat(messages) {
       : t.toLocaleDateString([], { month: 'numeric', day: 'numeric', year: 'numeric' })
         + ', ' + t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     meta.append(who, when);
+    if (myAdmin && m.id) {
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'chat-remove';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', `Delete message from ${m.name}`);
+      remove.addEventListener('click', async () => {
+        remove.disabled = true;
+        try {
+          const result = await fetch('/api/chat/' + encodeURIComponent(m.id), { method: 'DELETE' });
+          if (!result.ok && result.status !== 404) throw new Error();
+          await refreshChat();
+        } catch {
+          remove.disabled = false;
+          showToast('Could not delete the message.');
+        }
+      });
+      meta.append(remove);
+    }
     const txt = document.createElement('div');
     txt.className = 'txt';
     txt.textContent = m.text;   // textContent, never innerHTML — user input
@@ -714,12 +659,30 @@ setInterval(() => {
   if (!$('menu').hidden && Date.now() - lastStatsPush > 10000) refreshStats();
 }, 5000);
 
+let gameplayModes = {};
+let gameplayRequest;
+function refreshGameplay() {
+  if (gameplayRequest) return gameplayRequest;
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), 2500);
+  gameplayRequest = fetch('/api/gameplay', { cache: 'no-store', signal: timeout.signal })
+    .then(async response => {
+      if (response.ok) gameplayModes = (await response.json()).modes ?? gameplayModes;
+    })
+    .catch(() => { /* Keep the last loaded settings if the server is unavailable. */ })
+    .finally(() => { clearTimeout(timer); gameplayRequest = null; });
+  return gameplayRequest;
+}
+
 function startSP(difficulty = 'easy') {
   mp = false;
   roundStarted = false;
   spScoreSent = false;
   ghosts.clear();
-  sim = new Sim(Sim.randomSeed(), { difficulty });
+  const tuning = gameplayModes[difficulty];
+  const spread = tuning?.startYSpread ?? 0;
+  const startYOffset = spread ? Math.floor(Math.random() * (2 * spread + 1)) - spread : 0;
+  sim = new Sim(Sim.randomSeed(), { difficulty, tuning, startYOffset });
   $('sidebar').hidden = true;
   $('results').hidden = true;
   $('readyup').hidden = true;
@@ -938,13 +901,14 @@ function renderPlayerList(ul, players) {
       ul.append(li);
     }
     const skin = p.skin || 'default';
-    if (li._skin !== skin || li._admin !== p.admin) {
+    if (li._skin !== skin || li._admin !== p.admin || li._accessories !== p.accessories) {
       li._skin = skin;
       li._admin = p.admin;
+      li._accessories = p.accessories;
       li._bird.width = 60; li._bird.height = 60;   // 2x the 30 px CSS box
       const c = li._bird.getContext('2d');
       c.setTransform(1.6, 0, 0, 1.6, 26, 30);      // world units -> backing px, bird centered
-      drawBirdSprite(c, skin, p.admin);
+      drawBirdSprite(c, skin, p.admin, p.accessories);
     }
     li.classList.toggle('me', p.playerId === myPlayerId);
     li.classList.toggle('dead', !!p.finished);
@@ -974,7 +938,7 @@ function renderReadyupPlayers(players) {
     cvs.width = 104; cvs.height = 104;            // 2x the 52 px CSS box
     const c = cvs.getContext('2d');
     c.setTransform(2, 0, 0, 2, 44, 52);           // world units -> backing px
-    drawBirdSprite(c, p.skin || 'default', p.admin);
+    drawBirdSprite(c, p.skin || 'default', p.admin, p.accessories);
     const name = document.createElement('div');
     name.className = 'ru-name';
     name.textContent = p.name;
@@ -1111,7 +1075,7 @@ function renderResults(standings) {
     cvs.width = 104; cvs.height = 104;            // 2x the 52 px CSS box
     const c = cvs.getContext('2d');
     c.setTransform(2, 0, 0, 2, 44, 52);           // world units -> backing px
-    drawBirdSprite(c, s.skin || 'default', s.admin);
+    drawBirdSprite(c, s.skin || 'default', s.admin, s.accessories);
     const rank = document.createElement('div');
     rank.className = 'ru-rank';
     rank.textContent = '#' + (i + 1);
@@ -1281,7 +1245,13 @@ function flapInput() {
     return;
   }
 
-  if (sim.state === PHASE.Dead) { startSP(sim.difficulty); return; }
+  if (sim.state === PHASE.Dead) {
+    const finished = sim;
+    refreshGameplay().then(() => {
+      if (screen === 'game' && sim === finished) startSP(finished.difficulty);
+    });
+    return;
+  }
   sim.flap();
   audio.quack();
 }
@@ -1429,13 +1399,13 @@ function loop(now) {
       if (!leader || g.score > leader.score) leader = g;
     }
     const leadPos = leader ? ghostPosition(leader, remoteFrame) : null;
-    const anchor = leadPos && !impact ? leadPos.x - BIRD_X
-      : sim.deathWorldX != null ? sim.deathWorldX - BIRD_X : sim.distance;
+    const anchor = leadPos && !impact ? leadPos.x - sim.birdX
+      : sim.deathWorldX != null ? sim.deathWorldX - sim.birdX : sim.distance;
     const target = anchor + W - viewW;
     if (impact) camPan = target;
     else camPan += (target - camPan) * Math.min(1, dtMs / 1000 * 3);
   } else if (round?.endurance && sim.deathWorldX != null) {
-    camPan = sim.deathWorldX - BIRD_X + W - viewW;
+    camPan = sim.deathWorldX - sim.birdX + W - viewW;
   } else {
     camPan = sim.distance + W - viewW;
   }
@@ -1476,6 +1446,7 @@ function loop(now) {
       ghostList.push({
         Name: g.name, Y: pos.y, Angle: pos.angle, Dead: pos.dead, ScreenX: pos.x - camPan,
         Leader: g === leader, Skin: g.skin, Admin: g.admin,
+        Accessories: g.accessories,
         Wing: !reducedMotion && !pos.dead ? wingBeat(remoteFrame, ghostFlapFrame(g, remoteFrame)) : 0,
       });
     }
@@ -1488,12 +1459,13 @@ function loop(now) {
   const showScore = liveScoreEnabled && !sim.hideBird;
   const score = scoreFeedback.update(sim, now, showScore && !reducedMotion);
   const crash = impact && {
-    impact, cameraX: camPan,
+    impact, cameraX: camPan, pipeWidth: sim.tuning.pipeWidth,
     progress: reducedMotion ? 0.25 : impactAge / impactDuration,
   };
   const appearance = shared ?? ghosts.get(myPlayerId);
   world.game(sim, viewW, camPan, appearance?.skin ?? mySkin(), ghostList, {
-    admin: appearance?.admin ?? myAdmin, animateSun: !reducedMotion, wing,
+    admin: appearance?.admin ?? myAdmin, accessories: appearance?.accessories ?? account?.accessories,
+    animateSun: !reducedMotion, wing,
   });
   drawOverlay(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, viewW, showScore ? score : null, crash);
 
@@ -1530,7 +1502,7 @@ requestAnimationFrame(loop);
 $('btn-sp').addEventListener('click', () => { show('solo'); $('btn-sp-easy').focus(); });
 for (const difficulty of ['easy', 'hard']) {
   $('btn-sp-' + difficulty).addEventListener('click', async () => {
-    await audio.init();
+    await Promise.all([audio.init(), refreshGameplay(), accountName ? refreshAccount() : null]);
     if (screen !== 'solo') return;
     applyVolumes();
     startSP(difficulty);

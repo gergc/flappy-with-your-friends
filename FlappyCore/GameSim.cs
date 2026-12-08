@@ -62,7 +62,8 @@ public class GameSim
     public double StartYOffset { get; set; }
 
     /// <summary>The hover/start height including the offset.</summary>
-    private double BaseY => WorldHeight / 2.0 - 40 + StartYOffset;
+    private double BaseY => Tuning.StartY + StartYOffset;
+    public GameplayTuning Tuning { get; }
 
     private readonly List<Pipe> _pipes = new();
     private int _rngState;
@@ -107,15 +108,14 @@ public class GameSim
     private int _spawned;
     private double _distance;
 
-    /// <summary>Difficulty level: +1 every 4 pipes spawned.</summary>
     public bool FixedDifficulty { get; init; }
-    public int Level => FixedDifficulty ? 0 : _spawned / 4;
-    /// <summary>Current pipe speed (capped at +80% over base).</summary>
-    public double Speed => PipeSpeed * (1 + Math.Min(0.8, Level * 0.08));
-    /// <summary>Current gap height (floor 110 px vs base 160).</summary>
-    public double GapSize => Math.Max(110, PipeGap - Level * 8);
-    /// <summary>Current pipe spacing (floor 330 px vs base 420).</summary>
-    public double Spacing => Math.Max(330, PipeSpacing - Level * 10);
+    public int Level => FixedDifficulty ? 0 : _spawned / Tuning.PipesPerLevel;
+    public double Speed => FixedDifficulty ? Tuning.StartSpeed :
+        Math.Min(Tuning.MaxSpeed, Tuning.StartSpeed * (1 + Level * (Tuning.SpeedGain / 100)));
+    public double GapSize => FixedDifficulty ? Tuning.StartGap :
+        Math.Max(Tuning.MinGap, Tuning.StartGap - Level * Tuning.GapReduction);
+    public double Spacing => FixedDifficulty ? Tuning.StartSpacing :
+        Math.Max(Tuning.MinSpacing, Tuning.StartSpacing - Level * Tuning.SpacingReduction);
 
     /// <summary>
     /// Legacy tuning reference: BPM the old synthesized soundtrack added per
@@ -129,16 +129,17 @@ public class GameSim
     public double Distance => _distance;
 
     /// <summary>This bird's horizontal position in world coordinates.</summary>
-    public double WorldX => _distance + BirdX;
+    public double WorldX => _distance + Tuning.BirdX;
 
     /// <summary>World X where the bird died; null while alive. The dead bird
     /// stays pinned here while survivors scroll past (multiplayer spectate).</summary>
     public double? DeathWorldX { get; private set; }
     public Protocol.ImpactState? Impact { get; private set; }
 
-    public GameSim(long seed)
+    public GameSim(long seed, GameplayTuning? tuning = null)
     {
         Seed = seed;
+        Tuning = tuning ?? GameplayTuning.Race;
         Reset();
     }
 
@@ -188,7 +189,7 @@ public class GameSim
     {
         if (State == Phase.Dead || State == Phase.Countdown) return;
         if (State == Phase.Ready) State = Phase.Playing;
-        BirdV = FlapImpulse;
+        BirdV = -Tuning.FlapStrength;
         Flaps++;
     }
 
@@ -211,7 +212,7 @@ public class GameSim
 
         if (State == Phase.Playing || State == Phase.Dead)
         {
-            BirdV = Math.Min(TerminalVelocity, BirdV + Gravity * Dt);
+            BirdV = Math.Min(Tuning.MaxFallSpeed, BirdV + Tuning.Gravity * Dt);
             BirdY += BirdV * Dt;
             double floor = WorldHeight - GroundHeight - BirdRadius;
             if (State == Phase.Dead && BirdY >= floor)
@@ -223,20 +224,21 @@ public class GameSim
 
         var last = _pipes.Count > 0 ? _pipes[^1] : null;
         if (last is null || last.X < WorldWidth - Spacing)
-            AddPipe(last is null ? WorldWidth + 40 : last.X + Spacing);
+            AddPipe(last is null ? WorldWidth + Tuning.FirstPipeLead : last.X + Spacing, last);
 
-        _distance += Speed * Dt;
+        double dx = Speed * Dt, birdX = Tuning.BirdX, pipeWidth = Tuning.PipeWidth;
+        _distance += dx;
         foreach (var p in _pipes)
         {
-            p.X -= Speed * Dt;
-            if (State == Phase.Playing && !p.Passed && p.X + PipeWidth < BirdX - BirdRadius)
+            p.X -= dx;
+            if (State == Phase.Playing && !p.Passed && p.X + pipeWidth < birdX - BirdRadius)
             {
                 p.Passed = true;
                 Score++;
             }
         }
         double cullAt = Spectate ? -MultiplayerPipeHistory : -10;
-        _pipes.RemoveAll(p => p.X + PipeWidth < cullAt);
+        _pipes.RemoveAll(p => p.X + pipeWidth < cullAt);
 
         if (State != Phase.Playing) return; // spectating: world keeps scrolling, no collisions
 
@@ -248,7 +250,7 @@ public class GameSim
         }
         foreach (var p in _pipes)
         {
-            bool withinX = BirdX + BirdRadius > p.X && BirdX - BirdRadius < p.X + PipeWidth;
+            bool withinX = birdX + BirdRadius > p.X && birdX - BirdRadius < p.X + pipeWidth;
             if (withinX && (BirdY - BirdRadius < p.GapY || BirdY + BirdRadius > p.GapY + p.Gap))
             {
                 bool upper = BirdY - BirdRadius < p.GapY;
@@ -265,12 +267,17 @@ public class GameSim
         State = Phase.Dead;
     }
 
-    private void AddPipe(double x)
+    private void AddPipe(double x, Pipe? previous)
     {
-        const double margin = 60;
         double gap = GapSize;
-        double range = WorldHeight - GroundHeight - margin * 2 - gap;
-        double gapY = margin + NextDouble() * range;
+        double minY = Tuning.PipeMargin, maxY = WorldHeight - GroundHeight - Tuning.PipeMargin - gap;
+        if (previous is not null && Tuning.MaxGapShift > 0)
+        {
+            double alignedY = previous.GapY + (previous.Gap - gap) / 2;
+            minY = Math.Max(minY, alignedY - Tuning.MaxGapShift);
+            maxY = Math.Min(maxY, alignedY + Tuning.MaxGapShift);
+        }
+        double gapY = minY + NextDouble() * (maxY - minY);
         _pipes.Add(new Pipe { X = x, GapY = gapY, Gap = gap });
         _spawned++;
     }
