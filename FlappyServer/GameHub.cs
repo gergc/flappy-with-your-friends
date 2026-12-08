@@ -40,6 +40,10 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         /// <summary>Flaps this player registered in the current round
         /// (reset at round start; the results screen reports it per card).</summary>
         public int Flaps;
+        /// <summary>Multiplayer race wins, all time — mirrored from the stats
+        /// counters at join and refreshed after every round, so the lobby and
+        /// results screens can show a per-player win total.</summary>
+        public int Wins;
         /// <summary>Stamped server-side from the session account at join —
         /// never trusted from the client (gates the force-start button).</summary>
         public bool IsAdmin;
@@ -48,7 +52,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         {
             PlayerId = Id, Name = Name, Level = Level, Skin = Skin,
             Spectator = Spectator, Ready = Ready, Score = Score, Finished = Finished,
-            Flaps = Flaps, Admin = IsAdmin,
+            Flaps = Flaps, Wins = Wins, Admin = IsAdmin,
         };
     }
 
@@ -129,6 +133,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                         Level = profile?.Level,
                         Skin = profile?.Skin ?? Skins.DefaultId,
                         IsAdmin = profile?.Admin == true,
+                        Wins = _stats?.GetUser(name)?.Wins ?? 0,
                     };
                     _clients.Add(client);
                     Send(client, new Protocol.JoinedMsg { PlayerId = client.Id, Version = Protocol.MultiplayerVersion });
@@ -466,6 +471,12 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 foreach (var member in round.Team) _stats?.RecordRound(member.Name, 0, false);
             }
 
+            // Wins just changed for whoever topped the board: refresh every
+            // player's mirrored counter so the standings and the next lobby
+            // snapshot carry the new totals.
+            foreach (var player in _clients)
+                player.Wins = _stats?.GetUser(player.Name)?.Wins ?? player.Wins;
+
             var standings = round.Participants.Select(c => c.Info()).OrderByDescending(p => p.Score).ToList();
             var result = Protocol.Serialize(new Protocol.RoundResultMsg
             {
@@ -514,7 +525,10 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 {
                     racer.Client.Finished = true;
                     racer.Client.Score = score;
-                    racer.ScoreWrite = Task.Run(() => leaderboard.Submit(racer.Client.Name, score, Leaderboard.ScoreMode.Multiplayer));
+                    // The leaderboard is users-only: guest scores never reach
+                    // it. Their flaps/rounds/wins/pipes still count (Stats).
+                    if (racer.Client.AccountName is not null)
+                        racer.ScoreWrite = Task.Run(() => leaderboard.Submit(racer.Client.Name, score, Leaderboard.ScoreMode.Multiplayer));
                 }
                 else
                 {

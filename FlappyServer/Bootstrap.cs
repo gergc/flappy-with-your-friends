@@ -107,11 +107,16 @@ public static class Bootstrap
         });
 
         // The unfiltered route remains the all-time personal score board.
+        // Users-only: entries whose names map to no registered account (guest
+        // scores stored before that policy stopped landing new ones) never
+        // surface. Endurance boards are crew runs, not individual scores, so
+        // they stay unfiltered; guests still count for flaps/rounds/wins/pipes.
+        Func<string, bool> isUser = accounts.IsRegistered;
         app.MapGet("/api/leaderboard", (string? category) => category switch
         {
-            null or "all" => Results.Json(new { entries = leaderboard.Top(10) }),
-            "single-player" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.SinglePlayer) }),
-            "multiplayer" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.Multiplayer) }),
+            null or "all" => Results.Json(new { entries = leaderboard.Top(10, include: isUser) }),
+            "single-player" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.SinglePlayer, isUser) }),
+            "multiplayer" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.Multiplayer, isUser) }),
             "level" => Results.Json(new { entries = accounts.TopLevels(10) }),
             "endurance" => Results.Json(new { entries = records.Top(10) }),
             _ => Results.BadRequest(new { error = "Unknown leaderboard category." }),
@@ -120,7 +125,10 @@ public static class Bootstrap
         app.MapPost("/api/score", (Func<HttpContext, Task<IResult>>)(ctx => PostScoreAsync(ctx, leaderboard, accounts, stats)));
 
         // ---- global chat (main menu): history on GET, post on POST ----
-        app.MapGet("/api/chat", () => Results.Json(new { messages = chat.History() }));
+        // The displayed level is always resolved from the account right now —
+        // a message posted before a level-up shows the player's current level,
+        // never the stamp cached at post time.
+        app.MapGet("/api/chat", () => Results.Json(new { messages = chat.History().Select(m => ChatView(m, accounts)) }));
 
         app.MapPost("/api/chat", (Func<HttpContext, Task<IResult>>)(ctx => PostChatAsync(ctx, chat, accounts)));
 
@@ -152,7 +160,8 @@ public static class Bootstrap
                     if (version != sent)
                     {
                         sent = version;
-                        var json = System.Text.Json.JsonSerializer.Serialize(new { messages = chat.History() }, WebJson);
+                        var json = System.Text.Json.JsonSerializer.Serialize(
+                            new { messages = chat.History().Select(m => ChatView(m, accounts)) }, WebJson);
                         await ctx.Response.WriteAsync($"data: {json}\n\n", ct);
                     }
                     else
@@ -312,7 +321,10 @@ public static class Bootstrap
         if (post is null || string.IsNullOrWhiteSpace(name) ||
             post.Score < 0 || post.Score > Leaderboard.MaxScore)
             return Results.BadRequest();
-        leaderboard.Submit(name, post.Score, Leaderboard.ScoreMode.SinglePlayer);
+        // Users-only boards: guest runs count for flaps (and XP when signed
+        // in), but never land on the leaderboard.
+        if (account is not null)
+            leaderboard.Submit(account, post.Score, Leaderboard.ScoreMode.SinglePlayer);
         // Single-player flaps use the existing run report. Older clients omit it.
         stats.RecordFlaps(name, post.Flaps ?? 0);
         // Runs feed the account's XP/level progression (null for guests).
@@ -372,6 +384,21 @@ public static class Bootstrap
     /// <summary>Account name behind a session cookie, or null for guests.</summary>
     private static string? ResolveAccountName(HttpContext ctx, Accounts accounts) =>
         accounts.ResolveSession(ctx.Request.Cookies[Accounts.CookieName]);
+
+    /// <summary>
+    /// One chat message as served to clients. The level shown beside a name is
+    /// the account's CURRENT level, resolved at serve time — a message posted
+    /// before a level-up must not keep showing the old stamp. Falls back to
+    /// the stored stamp only for history from before chat went signed-in-only
+    /// (messages with no matching account).
+    /// </summary>
+    private static object ChatView(Chat.Message m, Accounts accounts) => new
+    {
+        name = m.Name,
+        text = m.Text,
+        whenUtc = m.WhenUtc,
+        level = accounts.GetProfile(m.Name)?.Level ?? m.Level,
+    };
 
     private sealed record ScorePost(string? Name, int Score, int? Flaps);
     private sealed record ChatPost(string? Name, string? Text);
