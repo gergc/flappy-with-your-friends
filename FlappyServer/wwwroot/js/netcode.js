@@ -215,9 +215,11 @@ export function updateGhosts(ghosts, state) {
     present.add(player.playerId);
     let ghost = ghosts.get(player.playerId);
     if (!ghost) {
-      ghost = { id: player.playerId, name: player.name, skin: player.skin, buf: [] };
+      ghost = { id: player.playerId, name: player.name, buf: [] };
       ghosts.set(player.playerId, ghost);
     }
+    ghost.skin = player.skin;
+    ghost.admin = !!player.admin;
     ghost.dead = player.deathFrame != null;
     ghost.score = player.score;
     const sample = { frame: state.frame, x: player.x, y: player.y, angle: player.angle, deathFrame: player.deathFrame };

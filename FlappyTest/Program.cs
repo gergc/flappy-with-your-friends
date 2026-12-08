@@ -389,6 +389,11 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         Check(spDoc.RootElement.GetProperty("flaps").GetInt64() >= 12
             && spDoc.RootElement.GetProperty("bestSolo").GetInt32() == 7,
             "single-player flaps and best score land on the profile");
+        using var freshStats = await http.GetAsync("/api/stats");
+        var newTotals = JsonDocument.Parse(await freshStats.Content.ReadAsStringAsync()).RootElement;
+        Check(newTotals.GetProperty("flaps").GetInt64() == statsDoc.GetProperty("flaps").GetInt64() + 12
+            && freshStats.Headers.CacheControl?.NoStore == true,
+            "single-player flaps increment the uncached global total");
         Check((await http.GetAsync("/api/profile?name=GhostNobody")).StatusCode == HttpStatusCode.NotFound,
             "an unknown name 404s the profile");
 
@@ -501,22 +506,34 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     //      _roundActive would block every future round forever.
     a.Dispose(); b.Dispose(); c.Dispose();
     var d = new WsClient(); var e = new WsClient();
+    using var departingPeer = new WsClient();
     await d.Connect(wsUrl); await e.Connect(wsUrl);
     await d.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Dana" });
     await d.RecvType("joined");
     await d.Send(new Protocol.ReadyMsg { Ready = true });
+    await departingPeer.Connect(wsUrl);
+    await departingPeer.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Departing" });
+    await departingPeer.RecvType("joined");
+    await departingPeer.Send(new Protocol.ReadyMsg { Ready = true });
     var interrupted = await d.RecvType("roundStart");
     await e.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Eli" });
     await e.RecvType("joined");
-    d.Dispose();                                   // last in-round player leaves
+    d.Dispose();
+    departingPeer.Dispose();
     var canceled = await e.RecvType("roundCanceled");
     Check(canceled.GetProperty("roundId").GetInt32() == interrupted.GetProperty("roundId").GetInt32(),
         "a spectator is notified when the last racer leaves");
     await e.Send(new Protocol.ReadyMsg { Ready = true });
+    using var replacement = new WsClient();
+    await replacement.Connect(wsUrl);
+    await replacement.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Replacement" });
+    await replacement.RecvType("joined");
+    await replacement.Send(new Protocol.ReadyMsg { Ready = true });
     var rd2 = await e.RecvType("roundStart", 15000);
     Check(rd2.TryGetProperty("seed", out _),
         "a new round starts after every in-round player left a late joiner behind");
     e.Dispose();
+    replacement.Dispose();
 
     await app.StopAsync();
     File.Delete(lbPath);
@@ -551,6 +568,11 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Impostor" });
     await a.RecvType("joined");
     await a.Send(new Protocol.ReadyMsg { Ready = true });
+    using var wing = new WsClient();
+    await wing.Connect(wsUrl);
+    await wing.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Wing" });
+    await wing.RecvType("joined");
+    await wing.Send(new Protocol.ReadyMsg { Ready = true });
     var ra = await a.RecvType("roundStart");
     // The client never reports a score — its autopilot only sends flaps, and
     // the server's own sim decides how far MpAce gets.
@@ -560,7 +582,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     flyCts.Cancel();
     try { await flying; } catch { }
     var standings = res.GetProperty("standings").EnumerateArray().ToList();
-    Check(standings.Count == 1 && standings[0].GetProperty("name").GetString() == "MpAce"
+    Check(standings.Count == 2 && standings[0].GetProperty("name").GetString() == "MpAce"
         && standings[0].GetProperty("score").GetInt32() > 0,
         "signed-in WS client joins under the account name, not the claimed one");
 
@@ -569,6 +591,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     Check(standings[0].TryGetProperty("level", out _), "MP standings carry account levels");
 
     a.Dispose();
+    wing.Dispose();
     await app.StopAsync();
     File.Delete(lbPath);
     File.Delete(chatPath);
@@ -605,6 +628,11 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     // the round's seed (frame 0) so their replica course scrolls in sync.
     await spec.Send(new Protocol.ReadyMsg { Ready = false, Spectate = true });
     await pilot.Send(new Protocol.ReadyMsg { Ready = true });
+    using var wing = new WsClient();
+    await wing.Connect(wsUrl);
+    await wing.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Wing" });
+    await wing.RecvType("joined");
+    await wing.Send(new Protocol.ReadyMsg { Ready = true });
     var rs1 = await pilot.RecvType("roundStart", 15000);
     Check(rs1.TryGetProperty("seed", out _), "round starts while a spectator never readies up");
     var rs1s = await spec.RecvType("roundStart", 15000);
@@ -634,7 +662,8 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var res1s = await spec.RecvType("roundResult", 30000);
     var names1 = res1s.GetProperty("standings").EnumerateArray()
         .Select(m => m.GetProperty("name").GetString()).ToList();
-    Check(names1.SequenceEqual(new[] { "Pilot" }), "spectator is absent from the round they only watched");
+    Check(names1.OrderBy(name => name).SequenceEqual(new[] { "Pilot", "Wing" }),
+        "spectator is absent from the round they only watched");
 
     // "Join next game": Spec readies out of the spectator slot; the next
     // round includes them in its standings.
@@ -642,6 +671,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await pilot.RecvType("lobby", predicate: m => m.GetProperty("players").EnumerateArray()
         .Any(p => p.GetProperty("name").GetString() == "Pilot" && p.GetProperty("ready").GetBoolean()));
     await spec.Send(new Protocol.ReadyMsg { Ready = true, Spectate = false });
+    await wing.Send(new Protocol.ReadyMsg { Ready = true });
     var rs2 = await spec.RecvType("roundStart", 20000);
     Check(rs2.TryGetProperty("seed", out _), "join-next puts the spectator in the next round");
     var res2 = await spec.RecvType("roundResult", 30000);
@@ -650,7 +680,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     Check(names2.Contains("Spec") && names2.Contains("Pilot"),
         "join-next player counts in the following round's standings");
 
-    spec.Dispose(); pilot.Dispose(); joiner.Dispose();
+    spec.Dispose(); pilot.Dispose(); joiner.Dispose(); wing.Dispose();
     await app.StopAsync();
     File.Delete(lbPath);
     File.Delete(chatPath);
@@ -732,6 +762,10 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await norm.Connect(wsUrl);
     await norm.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Norm" });
     await norm.RecvType("joined");
+    var crownLobby = await norm.RecvType("lobby");
+    Check(crownLobby.GetProperty("players").EnumerateArray().All(p =>
+        p.GetProperty("admin").GetBoolean() == (p.GetProperty("name").GetString() == "Matt")),
+        "only the authenticated admin receives a crown flag, even when a guest claims another admin's name");
 
     // Their adminStart must be ignored. An observer proves
     // the silence: it waits for the lobby broadcast showing Matt ready (the
@@ -760,6 +794,10 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var rsN = await norm.RecvType("roundStart", 5000);
     Check(rsA.GetProperty("roundId").GetInt32() == rsN.GetProperty("roundId").GetInt32(),
         "an admin starts the round even when not everyone is ready");
+    var crownState = await norm.RecvType("roundState");
+    Check(crownState.GetProperty("players").EnumerateArray().All(p =>
+        p.GetProperty("admin").GetBoolean() == (p.GetProperty("name").GetString() == "Matt")),
+        "the authoritative race snapshot carries the same admin bird flags");
     await admin.RecvType("roundResult", 30000);   // nobody flies: both birds drop
 
     // Empty lobby: with Norm gone, the admin alone still starts a solo race.
@@ -809,6 +847,11 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         "pong returns the probe ID and a monotonic server timestamp");
 
     await a.Send(new Protocol.ReadyMsg { Ready = true });
+    using var peer = new WsClient();
+    await peer.Connect(wsUrl);
+    await peer.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Peer" });
+    await peer.RecvType("joined");
+    await peer.Send(new Protocol.ReadyMsg { Ready = true });
     var rs = await a.RecvType("roundStart");
     var id = rs.GetProperty("roundId").GetInt32();
     await a.Send(new Protocol.FlapMsg { RoundId = id - 1, Seq = 1, Frame = 720 });
@@ -817,13 +860,15 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await a.Send(new Protocol.FlapMsg { RoundId = id, Seq = 4, Frame = 720 });
     var res = await a.RecvType("roundResult", 30000);
     var standings = res.GetProperty("standings").EnumerateArray().ToList();
-    Check(standings.Count == 1 && standings[0].GetProperty("name").GetString() == "Pinger"
-        && standings[0].GetProperty("score").GetInt32() == 0,
+    var pinger = standings.Single(p => p.GetProperty("name").GetString() == "Pinger");
+    Check(standings.Count == 2 && pinger.GetProperty("score").GetInt32() == 0 && pinger.GetProperty("flaps").GetInt32() == 0,
         "invalid flap frames do not affect the outcome");
-    Check(res.GetProperty("state").GetProperty("players")[0].GetProperty("inputAck").GetInt32() == 2,
+    Check(res.GetProperty("state").GetProperty("players").EnumerateArray()
+        .Single(p => p.GetProperty("name").GetString() == "Pinger").GetProperty("inputAck").GetInt32() == 2,
         "rejected input is acknowledged, while cross-round and out-of-sequence input are ignored");
 
     a.Dispose();
+    peer.Dispose();
     await app.StopAsync();
     File.Delete(lbPath);
     File.Delete(chatPath);
@@ -1022,13 +1067,11 @@ await MultiplayerTimingTests.CheckEndurance(Check);
     using (var stats = new Stats(path))
     {
         Check(stats.Flaps == 0, "a fresh flap counter starts at zero");
-        stats.AddFlaps();
-        stats.AddFlaps(4);
-        Check(stats.Flaps == 5, "flaps accumulate");
         // Per-player counters behind the profile page: flaps, rounds, wins,
         // pipes — keyed case-insensitively, like the leaderboards.
-        stats.AddUserFlaps("Matt", 3);
-        stats.AddUserFlaps("matt", 2);
+        stats.RecordFlaps("Matt", 3);
+        stats.RecordFlaps("matt", 2);
+        Check(stats.Flaps == 5, "flaps accumulate in the global total");
         stats.RecordRound("Matt", 4, won: true);
         Check(stats.GetUser("MATT") is { Flaps: 5, Rounds: 1, Wins: 1, Pipes: 4 },
             "per-player counters accumulate case-insensitively");
@@ -1064,7 +1107,8 @@ await MultiplayerTimingTests.CheckEndurance(Check);
     using var skinsDoc = JsonDocument.Parse(skins);
     var catalog = skinsDoc.RootElement.GetProperty("skins").EnumerateArray().ToList();
     Check(catalog.Any(s => s.GetProperty("id").GetString() == "default" && s.GetProperty("unlockLevel").GetInt32() == 0)
-        && catalog.Any(s => s.GetProperty("id").GetString() == "pigeon" && s.GetProperty("unlockLevel").GetInt32() == 10),
+        && catalog.Any(s => s.GetProperty("id").GetString() == "pigeon" && s.GetProperty("unlockLevel").GetInt32() == 10)
+        && catalog.Any(s => s.GetProperty("id").GetString() == "goose" && s.GetProperty("unlockLevel").GetInt32() == 55),
         "GET /api/skins serves the catalog with unlock levels");
 
     await http.PostAsync("/api/auth/signup",

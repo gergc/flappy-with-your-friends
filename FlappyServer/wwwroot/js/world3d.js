@@ -164,7 +164,7 @@ export class WorldRenderer {
     this.paint(width);
   }
 
-  game(sim, width, cameraX, skin, ghosts) {
+  game(sim, width, cameraX, skin, ghosts, admin = false) {
     this.landscape(width, cameraX, sim.timeSeconds());
     const shift = sim.distance - cameraX;
     for (const pipe of sim.pipes) {
@@ -183,10 +183,10 @@ export class WorldRenderer {
       const x = worldX == null ? width - (W - BIRD_X) : worldX - cameraX;
       const y = sim.renderY ?? sim.birdY;
       const visibleY = sim.multiplayer && sim.state === PHASE.Playing ? Math.max(-BIRD_R, Math.min(FLOOR - BIRD_R, y)) : y;
-      this.add(birdModel(skin), x, visibleY - 28 * DEPTH_Y, 28, 1, 1, 1, clampBirdAngle(sim.renderAngle ?? sim.birdAngle));
+      this.add(birdModel(skin, admin), x, visibleY - 28 * DEPTH_Y, 28, 1, 1, 1, clampBirdAngle(sim.renderAngle ?? sim.birdAngle));
     }
     for (const ghost of ghosts) {
-      this.add(birdModel(ghost.Skin), ghost.ScreenX, ghost.Y - 25 * DEPTH_Y, 25, 1, 1, 1, ghost.Angle, 0.58);
+      this.add(birdModel(ghost.Skin, ghost.Admin), ghost.ScreenX, ghost.Y - 25 * DEPTH_Y, 25, 1, 1, 1, ghost.Angle, 0.58);
     }
     this.paint(width);
   }

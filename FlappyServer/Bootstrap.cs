@@ -31,6 +31,7 @@ public static class Bootstrap
         accounts ??= new Accounts();
         records ??= new CrewRecords();
         stats ??= new Stats();
+        app.Lifetime.ApplicationStopped.Register(stats.Dispose);
         var hub = new GameHub(log ?? (msg => Console.WriteLine($"[flappy] {msg}")), leaderboard, accounts, records, stats);
 
         // Users online right now: one open chat stream per browser tab (the
@@ -49,7 +50,8 @@ public static class Bootstrap
         // toggle does nothing" reports.
         app.UseStaticFiles(new StaticFileOptions
         {
-            OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-cache",
+            OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl =
+                ctx.File.Name.Equals("index.html", StringComparison.OrdinalIgnoreCase) ? "no-store" : "no-cache",
         });
 
         app.Map("/ws", async ctx =>
@@ -171,6 +173,7 @@ public static class Bootstrap
         // the plates tick in near-real time while the menu is up.
         app.MapGet("/api/stats", (HttpContext ctx) =>
         {
+            ctx.Response.Headers.CacheControl = "no-store";
             // The menu polls this every few seconds while its streams are
             // quiet — stamp the caller so a tab whose SSE died still counts
             // as online.
@@ -181,7 +184,7 @@ public static class Bootstrap
         app.MapGet("/api/stats/stream", async (HttpContext ctx, CancellationToken ct) =>
         {
             ctx.Response.ContentType = "text/event-stream";
-            ctx.Response.Headers.CacheControl = "no-cache";
+            ctx.Response.Headers.CacheControl = "no-cache, no-transform";
             ctx.Response.Headers["X-Accel-Buffering"] = "no";   // no proxy buffering
             long sentPlayers = -1, sentFlaps = -1;
             try
@@ -230,6 +233,7 @@ public static class Bootstrap
                 xpIntoLevel = profile?.XpIntoLevel,
                 xpForNextLevel = profile?.XpForNextLevel,
                 skin = profile?.Skin ?? Skins.DefaultId,
+                admin = profile?.Admin == true,
                 flaps = user?.Flaps ?? 0,
                 rounds = user?.Rounds ?? 0,
                 wins = user?.Wins ?? 0,
@@ -260,6 +264,7 @@ public static class Bootstrap
             try { post = await ctx.Request.ReadFromJsonAsync<AdminPost>(); }
             catch { return Results.BadRequest(); }
             var (ok, promoted, error) = accounts.AddAdmin(post?.Name);
+            if (ok) hub.RefreshAdmin(promoted);
             return ok
                 ? Results.Json(new { name = promoted })
                 : Results.BadRequest(new { error = error ?? "Could not add that admin." });
@@ -308,9 +313,8 @@ public static class Bootstrap
             post.Score < 0 || post.Score > Leaderboard.MaxScore)
             return Results.BadRequest();
         leaderboard.Submit(name, post.Score, Leaderboard.ScoreMode.SinglePlayer);
-        // Single-player flaps are client-reported (same trust as the SP score):
-        // they feed the player's profile flap total. Absent from old clients.
-        if (post.Flaps is > 0) stats.AddUserFlaps(name, post.Flaps.Value);
+        // Single-player flaps use the existing run report. Older clients omit it.
+        stats.RecordFlaps(name, post.Flaps ?? 0);
         // Runs feed the account's XP/level progression (null for guests).
         var award = accounts.AwardXp(account, post.Score);
         return award is null
@@ -318,6 +322,7 @@ public static class Bootstrap
             : Results.Json(new
             {
                 xpGained = award.XpGained,
+                levelBefore = award.LevelBefore,
                 level = award.LevelAfter,
                 levelUp = award.LevelUp,
                 xp = award.Xp,

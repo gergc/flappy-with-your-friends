@@ -204,7 +204,7 @@ test('the solo crash marker identifies the pipe edge that hit the original bird 
 });
 
 test('each equipped species has a distinct finite 3D mesh', () => {
-  const ids = ['default', 'pigeon', 'robin', 'cardinal', 'raven', 'falcon', 'hawk', 'eagle',
+  const ids = ['default', 'pigeon', 'robin', 'cardinal', 'raven', 'falcon', 'goose', 'hawk', 'eagle',
     'albatross', 'cassowary', 'ostrich', 'quetzalcoatlus'];
   const shapes = new Set();
   for (const id of ids) {
@@ -213,6 +213,9 @@ test('each equipped species has a distinct finite 3D mesh', () => {
     assert.ok(mesh.length > 0 && mesh.every(Number.isFinite));
     const positions = mesh.filter((_, i) => i % 6 < 3);
     assert.ok(positions.some((n, i) => i % 3 === 2 && n > 0));
+    const crowned = birdModel(id, true);
+    assert.ok(crowned.length > mesh.length && crowned.every(Number.isFinite));
+    assert.deepEqual(crowned.slice(-mesh.length), mesh, `${id} retains its body geometry when crowned`);
     shapes.add(positions.join(','));
   }
   assert.equal(shapes.size, ids.length);

@@ -4,12 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Flappy With Your Friends</title>
+<style>html { background: #123; }</style>
 <link rel="icon" type="image/x-icon" href="favicon.ico">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <!-- ============ main menu ============ -->
-  <div id="menu" class="screen">
+  <div id="menu" class="screen" hidden>
     <canvas id="menu-world" aria-hidden="true"></canvas>
     <canvas id="menu-birds" aria-hidden="true"></canvas>
 
@@ -107,7 +108,7 @@
             <button id="btn-results-menu" class="results-menu-btn">Main Menu</button>
           </div>
         </div>
-        <p class="foot" id="results-hint">Click Ready (or press SPACE) to ready up for the next round</p>
+        <p class="foot" id="results-hint" aria-live="polite"></p>
       </div>
 
       <!-- ready-up screen: every player's bird, level and ready status. The Ready button (or SPACE) is the only way to ready up. -->
@@ -133,7 +134,7 @@
             <button id="btn-readyup-menu" class="results-menu-btn">Main Menu</button>
           </div>
         </div>
-        <p class="foot" id="readyup-hint">Click Ready (or press SPACE) to ready up</p>
+        <p class="foot" id="readyup-hint" aria-live="polite"></p>
       </div>
     </div>
     <div id="sidebar" hidden>
