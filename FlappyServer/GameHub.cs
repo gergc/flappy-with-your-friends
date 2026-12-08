@@ -85,6 +85,42 @@ public class GameHub
             catch { /* client vanished; receive loop will clean up */ }
             finally { _send.Release(); }
         }
+
+        // ---- coalescing ghost delivery ----
+        // Ghost snapshots are STATE, not events: only the newest one matters.
+        // Each client keeps a one-slot mailbox — EnqueueGhost overwrites any
+        // snapshot that hasn't gone out yet, and a single drain task always
+        // sends the latest. A slow socket therefore delays only ITS delivery:
+        // the 5 Hz broadcast never waits on it, and stale snapshots coalesce
+        // away instead of piling up behind a stalled send. (The old
+        // sequential fan-out let one stalled client block the broadcast task,
+        // whose IsCompleted gate then skipped ghost ticks for EVERYONE —
+        // with 7+ players on mixed connections that meant everybody's ghosts
+        // stuttered and death flags landed late.)
+        private string? _ghostPending;
+        private Task? _ghostDraining;
+        private readonly object _ghostGate = new();
+
+        public void EnqueueGhost(string json)
+        {
+            lock (_ghostGate)
+            {
+                _ghostPending = json;
+                if (_ghostDraining is null || _ghostDraining.IsCompleted)
+                    _ghostDraining = DrainGhostAsync();
+            }
+        }
+
+        private async Task DrainGhostAsync()
+        {
+            while (true)
+            {
+                string? json;
+                lock (_ghostGate) { json = _ghostPending; _ghostPending = null; }
+                if (json is null) return;
+                await SendAsync(json);
+            }
+        }
     }
 
     public GameHub(Action<string> log, Leaderboard leaderboard, Accounts accounts)
@@ -209,6 +245,11 @@ public class GameHub
                         // position, only ask to flap (at most 20 times/second).
                         EnqueueFlap(client, f.F);
                         break;
+                    case Protocol.PingMsg p:
+                        // Latency probe: echo it so the client can measure the
+                        // one-way delay (ghost staleness) instead of guessing.
+                        await client.SendAsync(Protocol.Serialize(new Protocol.PongMsg { T = p.T }));
+                        break;
                     // Client-reported scores and ghost positions are ignored on
                     // purpose: the server's simulation is the only source of
                     // truth for where birds are and what they scored.
@@ -308,7 +349,6 @@ public class GameHub
     {
         var watch = Stopwatch.StartNew();
         long lastGhostMs = -GhostIntervalMs;   // send a snapshot right away
-        Task? ghostTask = null;                // in-flight broadcast, if any
         while (_roundActive && round == _roundId)
         {
             await Task.Delay(8);
@@ -342,12 +382,11 @@ public class GameHub
             if (nowMs - lastGhostMs >= GhostIntervalMs)
             {
                 lastGhostMs = nowMs;
-                // Never block the authoritative sim on a slow client's socket
-                // backpressure: if the previous broadcast is somehow still in
-                // flight, skip this tick instead of queueing. Broadcasts never
-                // overlap, so per-player snapshot order is preserved.
-                if (ghostTask is null || ghostTask.IsCompleted)
-                    ghostTask = BroadcastGhostsAsync();
+                // Fire-and-forget per client: EnqueueGhost only writes a slot
+                // and (maybe) starts that client's own drain task, so the
+                // authoritative sim never blocks on a slow socket — and one
+                // stalled client can't skip ghost ticks for the others.
+                BroadcastGhosts();
             }
 
             if (someoneFinished) _ = CheckRoundEndAsync();
@@ -383,31 +422,31 @@ public class GameHub
             if (sim is null || sim.State == GameSim.Phase.Dead) return;
 
             // 20-updates-per-second cap: drop anything beyond the last second.
+            // The web client caps itself at 18/s (see flapInput) — strictly
+            // stricter than this — so a flap the client accepts can never be
+            // dropped here by a sliding-window edge disagreement between the
+            // two machines' clocks: the predictor is always the binding cap,
+            // and both sims drop the same flaps.
             client.FlapLog.RemoveAll(t => now - t >= 1000);
             if (client.FlapLog.Count >= MaxUpdatesPerSecond) return;
             client.FlapLog.Add(now);
 
-            // Map the client's flap onto the server's sim timeline. The offset is
-            // bootstrapped from the first flap, then tracked with a gentle EMA so
-            // it survives the client's position-sync fast-forwards (which shift
-            // the client's frame numbers mid-round) instead of going stale after
-            // a single sample. Each sample folds in network latency, which is a
-            // constant absorbed into the offset — flaps still land on arrival.
-            long implied = Math.Clamp(sim.Frame - clientFrame, -480, 480);
-            if (client.FlapAlign is null)
-                client.FlapAlign = implied;
-            else
-                client.FlapAlign += (long)Math.Round(0.3 * (implied - client.FlapAlign.Value));
-            if (client.PendingFlaps.Count < 64)
+            // Map the client's flap onto the server's sim timeline. The offset
+            // folds in network latency and the round-start skew (a constant,
+            // absorbed into the estimate); see FlapAlignTracker for how jumps
+            // (the client catching its world up) are re-anchored instantly.
+            var align = FlapAlignTracker.Step(client.FlapAlign, sim.Frame - clientFrame);
+            client.FlapAlign = align;
+            if (align.HasValue && client.PendingFlaps.Count < 64)
             {
-                client.PendingFlaps.Add(clientFrame + client.FlapAlign.Value);
+                client.PendingFlaps.Add(clientFrame + align.Value);
                 client.PendingFlaps.Sort();
             }
         }
     }
 
     /// <summary>Send every in-round player's current position to the others (5 Hz).</summary>
-    private async Task BroadcastGhostsAsync()
+    private void BroadcastGhosts()
     {
         var players = Snapshot().Where(c => c.Sim is not null).ToList();
         foreach (var c in players)
@@ -427,8 +466,10 @@ public class GameHub
             // source of truth for death, and a client whose local sim drifts
             // (dropped flaps, a lagging tab) would otherwise never learn its
             // bird died here. Clients reconcile on their own ghost's dead flag.
+            // Delivery is coalesced per client (latest snapshot wins), so a
+            // stalled socket only ever delays its own ghosts.
             foreach (var o in Snapshot())
-                await o.SendAsync(json);
+                o.EnqueueGhost(json);
         }
     }
 
@@ -532,5 +573,47 @@ public class GameHub
         }).ToList();
         var msg = Protocol.Serialize(new Protocol.LobbyMsg { Players = players });
         foreach (var c in Snapshot()) _ = c.SendAsync(msg);
+    }
+}
+
+/// <summary>
+/// Tracks the offset between a client's sim frame and the server's, so flap
+/// commands (which carry the CLIENT's frame number) can be replayed into the
+/// server's authoritative sim at the matching tick. The offset is dominated
+/// by a constant — round-start skew + network latency — but it JUMPS whenever
+/// the client catches its world up (fast-forward / hidden-tab catch-up burst
+/// shift the client's frame numbers mid-round).
+///
+/// The first sample bootstraps the estimate; small drifts fold in with a
+/// gentle EMA; a change bigger than <see cref="SnapThreshold"/> SNAPS instead
+/// of easing. Easing toward a jump is what made the server's bird diverge
+/// from the one the player actually flew: a 600-tick catch-up left flaps
+/// landing up to ~420 ticks (1.75 s) early for ~10 flaps while the EMA
+/// converged — enough to thread different gaps, so the server killed birds
+/// that were flown cleanly and the players' ghosts "fell out of the sky"
+/// (the 7-player playtest desync). Snapping re-anchors within ONE flap of
+/// any jump, and the snap threshold sits far above per-flap latency jitter
+/// (±~30 ticks) so healthy tracking never false-snaps.
+/// </summary>
+public static class FlapAlignTracker
+{
+    /// <summary>Ticks. A bigger implied-offset change is a frame-number jump, not drift.</summary>
+    public const long SnapThreshold = 96;
+    /// <summary>
+    /// Hard bound on the offset (2 s of sim): a bogus or wildly stale frame
+    /// number can never steer a flap further from its true tick.
+    /// </summary>
+    public const long ClampTicks = 480;
+
+    /// <summary>
+    /// Fold one (serverFrame - clientFrame) sample into the running offset.
+    /// Returns the new estimate (never null after the first call).
+    /// </summary>
+    public static long? Step(long? current, long implied)
+    {
+        long v = Math.Clamp(implied, -ClampTicks, ClampTicks);
+        if (current is null) return v;                       // bootstrap
+        if (Math.Abs(v - current.Value) > SnapThreshold) return v;  // snap: the client's frames jumped
+        return current.Value + (long)Math.Round(0.2 * (v - current.Value));
     }
 }

@@ -30,6 +30,7 @@ public static class Protocol
                 "startRound" => new StartRoundMsg(),
                 "ready" => JsonSerializer.Deserialize<ReadyMsg>(line, Json),
                 "ghost" => JsonSerializer.Deserialize<GhostMsg>(line, Json),
+                "ping" => JsonSerializer.Deserialize<PingMsg>(line, Json),
                 "joined" => JsonSerializer.Deserialize<JoinedMsg>(line, Json),
                 "roundStart" => JsonSerializer.Deserialize<RoundStartMsg>(line, Json),
                 "lobby" => JsonSerializer.Deserialize<LobbyMsg>(line, Json),
@@ -166,6 +167,26 @@ public static class Protocol
     {
         public override string Type => "error";
         public string Reason { get; set; } = "";
+    }
+
+    /// <summary>
+    /// Client -> server: latency probe, echoed back verbatim as a
+    /// <see cref="PongMsg"/>. Half the round trip estimates the one-way
+    /// delay, which is exactly how stale a ghost snapshot is when it lands
+    /// (snapshots are captured at send time) — the client uses it to
+    /// extrapolate the server's altitude to "now" instead of guessing a
+    /// fixed staleness.
+    /// </summary>
+    public class PingMsg : Message
+    {
+        public override string Type => "ping";
+        /// <summary>Client-chosen integer id, echoed on the pong.</summary>
+        public long T { get; set; }
+    }
+    public class PongMsg : Message
+    {
+        public override string Type => "pong";
+        public long T { get; set; }
     }
 
     public class PlayerInfo

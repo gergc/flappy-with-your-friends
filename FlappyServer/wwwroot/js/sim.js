@@ -71,14 +71,29 @@ export class Sim {
 
   // Catch the world up toward the server's authoritative timeline (MP position
   // sync): steps the sim WITHOUT bird physics and WITHOUT death checks, so
-  // pipes, distance and score advance to match the server while the bird holds
-  // position — the caller re-aims the bird's altitude from the server snapshot
-  // right after. Deaths stay the server's call (its ghost says who is dead).
-  fastForward(ticks) {
+  // pipes, distance and score advance to match the server while the bird
+  // follows `track` (optional) — the caller re-aims the bird's altitude from
+  // the server snapshot right after. Deaths stay the server's call (its ghost
+  // says who is dead).
+  //
+  // `track(frame)` optionally returns { y, v } — the server bird's altitude at
+  // that sim frame, interpolated from the ghost snapshot buffer. Without it
+  // the bird FREEZES mid-catch-up while the world scrolls, which (a) looks
+  // like hanging in the air and then swooping, and (b) can drop it back into
+  // a pipe it already cleared — an instant, invisible death the moment
+  // collisions resume. Riding the recorded path keeps bird and world on the
+  // server's timeline together, so collisions after catch-up are fair.
+  fastForward(ticks, track) {
     if (ticks <= 0) return;
     this.reconcile = true;
     try {
-      for (let i = 0; i < ticks; i++) this.step();
+      for (let i = 0; i < ticks; i++) {
+        if (track) {
+          const s = track(this.frame + 1);
+          if (s) { this.birdY = s.y; this.birdV = s.v; }
+        }
+        this.step();
+      }
     } finally {
       this.reconcile = false;
     }

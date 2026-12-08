@@ -167,6 +167,52 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         "masking a seed to 32 bits loses nothing — identical course");
 }
 
+// ============ 1c. flap alignment: snap on catch-up jumps, EMA on drift ============
+// The server maps each client flap (which carries the CLIENT's sim frame) onto
+// its authoritative timeline with a tracked offset. The offset is a constant
+// (round-start skew + latency) PLUS jumps whenever the client catches its
+// world up — a fast-forward or a hidden-tab catch-up burst shifts the client's
+// frame numbers mid-round. The old 0.3-gain EMA needed ~10 flaps to re-converge
+// after a jump, so flaps landed up to ~1.75 s early in the meantime and the
+// server killed birds the players had flown cleanly (the 7-player playtest
+// desync). A jump bigger than the snap threshold must re-anchor at once.
+{
+    long? a = FlapAlignTracker.Step(null, 24);                 // first sample bootstraps
+    Check(a == 24, "flap align bootstraps from the first sample");
+
+    a = FlapAlignTracker.Step(a, 30);                          // small drift: gentle EMA
+    Check(a == 25, "small drift folds in with a gentle EMA (24 -> 25 on +6)");
+
+    a = FlapAlignTracker.Step(a, 26);                          // noise around the estimate stays put
+    Check(Math.Abs(a!.Value - 25) <= 1, "jitter around the estimate does not move it much");
+
+    a = FlapAlignTracker.Step(a, 425);                         // client caught up: frames jumped
+    Check(a == 425, "a jump above the snap threshold re-anchors instantly (not over ~10 flaps)");
+
+    a = FlapAlignTracker.Step(a, 27);                          // ...and snaps back when the client re-aligns
+    Check(a == 27, "the offset snaps back after the client's catch-up completes");
+
+    Check(FlapAlignTracker.Step(null, 999_999) == FlapAlignTracker.ClampTicks
+        && FlapAlignTracker.Step(null, -999_999) == -FlapAlignTracker.ClampTicks,
+        "bogus frame numbers clamp to +/-2 s — they can't steer flaps further out");
+
+    // The playtest shape: steady play, a stall that leaves the client behind
+    // (implied offset climbs), flaps while lagging, then the catch-up burst
+    // lands the client's frames back on the server's timeline — the offset
+    // must snap back at once, not glide over ~10 flaps (the glide is what
+    // misapplied flaps and killed cleanly-flown birds).
+    long? b = FlapAlignTracker.Step(null, 12);
+    for (int i = 0; i < 50; i++) b = FlapAlignTracker.Step(b, 12 + (i % 3) - 1);   // steady play
+    Check(b == 12, "steady play holds the offset at its healthy value");
+    b = FlapAlignTracker.Step(b, 412);                         // client falls 400 ticks behind
+    Check(b == 412, "a lag jump above the snap threshold re-anchors instantly");
+    for (int i = 0; i < 5; i++) b = FlapAlignTracker.Step(b, 400 + (i % 3) - 1);   // flapping while lagging
+    b = FlapAlignTracker.Step(b, 14);                          // catch-up burst: client frames jump back
+    Check(b == 14, "the offset snaps back the moment the client's frames catch up");
+    b = FlapAlignTracker.Step(b, 16);
+    Check(Math.Abs(b!.Value - 14) <= 1, "tracking resumes smoothly after the snap");
+}
+
 // ============ 2. soundtrack assets ============
 
 {
@@ -579,6 +625,48 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         "join-next player counts in the following round's standings");
 
     spec.Dispose(); pilot.Dispose(); joiner.Dispose();
+    await app.StopAsync();
+    File.Delete(lbPath);
+    File.Delete(chatPath);
+    File.Delete(accountsPath);
+}
+
+// ============ 3d. latency probe + bogus flap frames can't wedge a round ============
+{
+    var lbPath = Path.Combine(Path.GetTempPath(), $"flappy-lb-test-{Guid.NewGuid():N}.json");
+    var chatPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-test-{Guid.NewGuid():N}.json");
+    var accountsPath = Path.Combine(Path.GetTempPath(), $"flappy-acc-test-{Guid.NewGuid():N}.json");
+    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(lbPath), chat: new Chat(chatPath), accounts: new Accounts(accountsPath));
+    await app.StartAsync();
+    var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+    var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
+
+    // Ping/pong: the client measures the one-way delay (ghost staleness) with
+    // it. The server must echo the id verbatim and keep the round flow intact.
+    var a = new WsClient();
+    await a.Connect(wsUrl);
+    await a.Send(new Protocol.JoinMsg { Name = "Pinger" });
+    await a.RecvType("joined");
+    await a.Send(new Protocol.PingMsg { T = 42 });
+    var pong = await a.RecvType("pong");
+    Check(pong.GetProperty("t").GetInt64() == 42, "ping is echoed back verbatim as pong");
+
+    // Bogus flap frames (a stalled/glitchy client): the align tracker clamps
+    // them, the authoritative sim keeps running, and the round still settles.
+    await a.Send(new Protocol.ReadyMsg { Ready = true });
+    var rs = await a.RecvType("roundStart");
+    Check(rs.TryGetProperty("seed", out _), "round starts for the glitchy client");
+    await a.Send(new Protocol.FlapMsg { F = 999_999_999_999 });
+    await a.Send(new Protocol.FlapMsg { F = -999_999_999_999 });
+    await a.Send(new Protocol.FlapMsg { F = long.MinValue });
+    // ...and the bird still flies its honest course: no valid flaps, it drops.
+    var res = await a.RecvType("roundResult", 30000);
+    var standings = res.GetProperty("standings").EnumerateArray().ToList();
+    Check(standings.Count == 1 && standings[0].GetProperty("name").GetString() == "Pinger"
+        && standings[0].GetProperty("score").GetInt32() == 0,
+        "bogus flap frames clamp instead of wedging the round");
+
+    a.Dispose();
     await app.StopAsync();
     File.Delete(lbPath);
     File.Delete(chatPath);

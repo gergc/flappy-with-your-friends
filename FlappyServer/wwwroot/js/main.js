@@ -39,12 +39,34 @@ const SYNC_MAX_CATCHUP = 600;     // hard cap per snapshot: ~2.5 s of world, no 
 const SYNC_Y_THRESHOLD = 70;      // px of altitude error before we correct (above the
                                   // flap-prediction lead so normal play never fights it)
 const SYNC_Y_RELEASE = 35;        // px: below this the correction disengages (hysteresis)
-const SYNC_STALENESS_MS = 110;    // avg age of a snapshot on arrival, for Y extrapolation
+const SYNC_STALENESS_FALLBACK_MS = 110; // assumed snapshot age until the first pong
 let syncBaseline = null;          // EMA of (serverFrame - ourFrame) when healthy
 let syncCatchUp = 0;              // world ticks queued for fast-forward
 let syncY = null;                 // { velY, targetY, atMs } active altitude correction
 function resetPositionSync() {
   syncBaseline = null; syncCatchUp = 0; syncY = null;
+}
+
+// ---- latency probe ----
+// Ghost snapshots are only as fresh as the network path: they're captured at
+// send time, so their age on arrival IS the one-way delay. Extrapolating the
+// server's altitude to "now" needs that number — a fixed guess under-corrects
+// high-latency players, whose bird then gets yanked toward a stale position
+// (the "fell out of the sky" swoop). A ping/pong every 2 s measures the round
+// trip; half of it estimates the one-way delay.
+let pingLagMs = null;             // EMA of one-way latency estimates (ms)
+let pingSeq = 0;
+let nextPingAt = 0;
+const pendingPings = new Map();   // id -> sent-at ms
+function pingTick(now) {
+  if (!mp || !ws || ws.readyState !== 1) { nextPingAt = 0; return; }
+  for (const [id, at] of pendingPings) if (now - at > 5000) pendingPings.delete(id);
+  if (now >= nextPingAt) {
+    nextPingAt = now + 2000;
+    const id = ++pingSeq;
+    pendingPings.set(id, now);
+    send({ type: 'ping', t: id });
+  }
 }
 let lastLobbyPlayers = [];        // latest lobby snapshot, for live score merging
 let rosterDirty = false;          // new ghost scores landed; repaint next frame
@@ -579,7 +601,10 @@ function handleMessage(m) {
         g = { Name: m.name, Skin: m.skin || 'default', Dead: m.dead, Score: m.score, buf: [] };
         ghosts.set(m.name, g);
       }
-      g.buf.push({ x: m.x, y: m.y, t, f: m.frame });
+      // `lf` = our own sim frame when the snapshot landed: pairs each server
+      // frame with a client frame so ownGhostTrack() can map local frames
+      // onto the server's recorded path during a catch-up fast-forward.
+      g.buf.push({ x: m.x, y: m.y, t, f: m.frame, lf: sim ? sim.frame : 0 });
       if (g.buf.length > GHOST_BUF_MAX) g.buf.shift();
       g.Dead = m.dead;
       g.Score = m.score;
@@ -598,6 +623,18 @@ function handleMessage(m) {
     case 'flap':
       audio.quack();   // hear every player's quack
       break;
+    case 'pong': {
+      // Latency probe answered: half the round trip is the one-way delay —
+      // i.e. how stale a ghost snapshot is when it lands. Drives the Y
+      // correction's extrapolation (see reconcileOwn).
+      const sent = pendingPings.get(m.t);
+      if (sent != null) {
+        pendingPings.delete(m.t);
+        const lag = (performance.now() - sent) / 2;
+        pingLagMs = pingLagMs == null ? lag : pingLagMs + 0.2 * (lag - pingLagMs);
+      }
+      break;
+    }
     case 'roundResult': {
       // The server ended the round. If the local sim is somehow still flying
       // (server/client drift), end it now — nobody keeps playing behind the
@@ -896,14 +933,25 @@ function flapInput() {
   }
   if (sim.state === PHASE.Dead) { startSP(); return; }   // SP retry
 
+  // A tap during the 3-2-1 countdown is a no-op HERE (sim.flap ignores
+  // Countdown) — so it must never reach the server either. The server's sim
+  // runs a few ticks AHEAD of ours (round-start skew + latency), so a flap
+  // aimed at our last countdown frames lands AFTER its GO: the server's bird
+  // gets a flap ours never did, and the round opens diverged — everyone's
+  // first pipe already fights the correction. Block at the source.
+  if (sim.state === PHASE.Countdown) return;
+
   if (mp) {
-    // Mirror the server's 20-flaps-per-second cap locally: a flap the server
-    // would drop must ALSO be dropped here, or the two sims diverge — the
-    // server's bird dies while ours lives on ("round over… but I kept
-    // playing"). Same cap, same drops, no drift.
+    // Mirror the server's flap cap locally, but STRICTER (18/s vs the
+    // server's 20/s): a flap the server would drop must also be dropped
+    // here, or the two sims diverge — the server's bird dies while ours
+    // lives on ("round over… but I kept playing"). With the predictor
+    // strictly stricter, window-edge disagreements between the two machines'
+    // clocks can never make the server drop a flap we flew: the local cap is
+    // always the binding one. Same drops, no drift.
     const nowMs = performance.now();
     while (recentFlaps.length && nowMs - recentFlaps[0] >= 1000) recentFlaps.shift();
-    if (recentFlaps.length >= 20) return;
+    if (recentFlaps.length >= 18) return;
     recentFlaps.push(nowMs);
   }
 
@@ -1011,14 +1059,18 @@ function ghostRenderPos(g, nowMs) {
 //  round-start skew and network latency; we learn that baseline as an EMA.
 //  Anything ABOVE the baseline is real lag (a stuttering tab, dropped ticks),
 //  so we queue that many world ticks to fast-forward. fastForward() advances
-//  pipes/distance/score to match the server while the bird holds position.
+//  pipes/distance/score to match the server while the bird rides the
+//  server's recorded path (ownGhostTrack) — the queue is SET to the latest
+//  measured lag, never accumulated above it, so it can't overshoot. (The
+//  client loop also catches its full wall-clock backlog up on its own after a
+//  stall — this fast-forward is only the safety net for the remainder.)
 //
 //  Y / altitude — compare the server's altitude (extrapolated to "now" using
-//  its recent vertical speed, to cancel snapshot staleness) with ours. Past a
-//  threshold set above the natural flap-prediction lead, glide our bird AND
-//  its velocity back onto the server's track. Hysteresis keeps it from
-//  chattering on/off. Deaths are NOT ours to decide — the server's dead flag
-//  (handled in the ghost case) ends the run.
+//  its recent vertical speed, over the ping-measured snapshot staleness) with
+//  ours. Past a threshold set above the natural flap-prediction lead, glide
+//  our bird AND its velocity back onto the server's track. Hysteresis keeps
+//  it from chattering on/off. Deaths are NOT ours to decide — the server's
+//  dead flag (handled in the ghost case) ends the run.
 function reconcileOwn(m) {
   if (!sim || mySpectating) return;
   const playing = sim.state === PHASE.Playing;
@@ -1034,8 +1086,14 @@ function reconcileOwn(m) {
       if (delta < syncBaseline + SYNC_CATCHUP_TICKS)
         syncBaseline += 0.1 * (delta - syncBaseline);
       const lag = delta - syncBaseline;
-      if (lag > SYNC_CATCHUP_TICKS)
-        syncCatchUp = Math.min(SYNC_MAX_CATCHUP, Math.max(syncCatchUp, Math.round(lag)));
+      // SET the queue to the latest measured lag — never accumulate above
+      // it. The drain runs faster than the lag shrinks, so an accumulated
+      // queue overshoots the server's world (pipes desync by the overshoot)
+      // instead of landing on it; and once healthy, drop whatever is queued
+      // (it's stale — the world already caught up on its own).
+      syncCatchUp = lag > SYNC_CATCHUP_TICKS
+        ? Math.min(SYNC_MAX_CATCHUP, Math.round(lag))
+        : 0;
     }
   }
 
@@ -1052,7 +1110,12 @@ function reconcileOwn(m) {
     if (dtSec > 0) velY = (b.y - a.y) / dtSec;
   }
   // Extrapolate the server's altitude to "now" to cancel snapshot staleness.
-  const targetY = m.y + velY * (SYNC_STALENESS_MS / 1000);
+  // Staleness = the one-way delay (snapshots are captured at send time),
+  // measured by ping/pong; fall back to the old fixed guess until the first
+  // pong lands. A fixed guess under-corrects high-latency players — their
+  // bird gets dragged toward a stale, lower position.
+  const stalenessMs = Math.min(500, pingLagMs ?? SYNC_STALENESS_FALLBACK_MS);
+  const targetY = m.y + velY * (stalenessMs / 1000);
   const errY = targetY - sim.birdY;
   if (Math.abs(errY) > SYNC_Y_THRESHOLD) {
     // baseY = the server's altitude predicted at atMs; it keeps drifting with
@@ -1063,16 +1126,46 @@ function reconcileOwn(m) {
   }
 }
 
+// Map a LOCAL sim frame onto the server's recorded bird path (our own ghost
+// snapshot buffer, stamped with server frames). Returns { y, v } at that
+// frame, or null when the buffer can't say (no snapshots yet). Used to ride
+// the bird along the server's timeline during a catch-up fast-forward, so it
+// never freezes mid-air while the world scrolls and drops back into pipes.
+function ownGhostTrack(localFrame) {
+  const g = ghosts.get(myName);
+  if (!g || g.buf.length < 2) return null;
+  const buf = g.buf;
+  const last = buf[buf.length - 1];
+  if (last.lf == null || last.f == null) return null;
+  // Local frame L corresponds to server frame L + Δ, where Δ is the offset
+  // between the newest snapshot's server frame and our frame when it landed.
+  const target = localFrame + (last.f - last.lf);
+  let i = buf.length - 1;
+  while (i > 0 && buf[i - 1].f > target) i--;
+  if (i === 0) return { y: buf[0].y, v: 0 };          // before the buffer: hold
+  const b = buf[i], a = buf[i - 1];
+  if (b.f <= a.f) return null;
+  const v = Math.max(-450, Math.min(450, (b.y - a.y) / ((b.f - a.f) / 240)));
+  if (target >= b.f) {                                 // past the buffer: extrapolate
+    const dt = (target - b.f) / 240;
+    return { y: b.y + v * dt, v };
+  }
+  const f = (target - a.f) / (b.f - a.f);
+  return { y: a.y + (b.y - a.y) * f, v };
+}
+
 // Per-frame application of the queued corrections (called from loop()).
 function applyPositionSync(dtMs) {
   if (!sim || mySpectating || sim.state !== PHASE.Playing) return;
 
   // X: drain the queued world fast-forward, spread over frames at up to 3x
   // normal speed so the catch-up reads as a brief fast-forward, not a teleport.
+  // The bird rides the server's recorded path (ownGhostTrack) instead of
+  // freezing, so collisions after catch-up stay fair.
   if (syncCatchUp > 0) {
     const normal = Math.max(1, Math.round(dtMs / (1000 / 240)));
     const chunk = Math.min(syncCatchUp, Math.max(2, normal * 3));
-    sim.fastForward(chunk);
+    sim.fastForward(chunk, ownGhostTrack);
     syncCatchUp -= chunk;
   }
 
@@ -1080,12 +1173,20 @@ function applyPositionSync(dtMs) {
   // server's track. The target keeps moving with the server's vertical speed.
   if (syncY) {
     const ageSec = (performance.now() - syncY.atMs) / 1000;
-    const targetY = syncY.baseY + syncY.velY * ageSec;
-    const errY = targetY - sim.birdY;
-    if (Math.abs(errY) > 2) {
-      const k = Math.min(1, 6 * dtMs / 1000);
-      sim.birdY += errY * k;
-      sim.birdV += (syncY.velY - sim.birdV) * Math.min(1, 3 * dtMs / 1000);
+    if (ageSec > 0.6) {
+      // Stale extrapolation (a stall or a dropped snapshot stream): the
+      // longer it lives, the more baseY + velY·age flies apart from reality
+      // — a wild yank. Drop it; the next snapshot re-establishes it if the
+      // error is still there.
+      syncY = null;
+    } else {
+      const targetY = syncY.baseY + syncY.velY * ageSec;
+      const errY = targetY - sim.birdY;
+      if (Math.abs(errY) > 2) {
+        const k = Math.min(1, 6 * dtMs / 1000);
+        sim.birdY += errY * k;
+        sim.birdV += (syncY.velY - sim.birdV) * Math.min(1, 3 * dtMs / 1000);
+      }
     }
   }
 }
@@ -1093,15 +1194,35 @@ function applyPositionSync(dtMs) {
 function loop(now) {
   requestAnimationFrame(loop);
   animateMenu(now);
+  let dtMs = now - last; last = now;
   if (!sim || screen !== 'game') return;
 
-  let dtMs = now - last; last = now;
-  if (dtMs > 250) dtMs = 250;
+  // A hidden tab (or a struggling device) can freeze requestAnimationFrame
+  // for seconds. The old 250 ms cap DISCARDED the backlog, so the client sim
+  // fell permanently behind the server's — and every sync mechanism (flap
+  // alignment, catch-up, Y correction) assumes client frame ≈ server frame
+  // minus a constant. Catch the FULL backlog up instead: stepping is cheap
+  // (µs per tick), so the one-off burst on resume is a few ms — and a world
+  // that fast-forwards through the missed seconds reads far better than a
+  // sim that stays diverged for the rest of the round.
+  if (dtMs > 60000) dtMs = 60000;   // hidden >60 s: let ghost sync clean up the rest
+  const stalled = dtMs > 500;       // a real stall: any queued sync state is stale
   acc += dtMs;
   const stepMs = 1000 / 240;
   let steps = 0;
-  while (acc >= stepMs && steps < 120) { sim.step(); acc -= stepMs; steps++; }
-  if (steps === 120) acc = 0;   // tab was hidden a long time: skip the backlog
+  while (acc >= stepMs && steps < 14400) { sim.step(); acc -= stepMs; steps++; }
+  if (steps === 14400) acc = 0;     // >60 s backlog: the remainder is the server's to arbitrate
+  if (stalled) {
+    // Queued fast-forwards were measured against a frame count that just
+    // jumped by thousands of ticks — draining them now would double-correct
+    // the world past the server. A stale syncY would extrapolate velY over
+    // the whole stall and yank the bird out of the sky. Both are stale; drop
+    // them. The next ghost snapshot re-measures from a clean slate.
+    syncCatchUp = 0;
+    syncY = null;
+  }
+
+  pingTick(now);
 
   // MP: keep our predictor bird on the server's authoritative track — drain any
   // queued world fast-forward (we fell behind on ticks) and glide our altitude
