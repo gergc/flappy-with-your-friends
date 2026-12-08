@@ -831,20 +831,49 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     // non-admins 403, and an admin's clear wipes the transcript for everyone.
     // (Norm was promoted above, so the non-admin check needs a fresh account.)
     using (var guestChat = new HttpClient { BaseAddress = new Uri(url) })
+    {
         Check((await guestChat.PostAsync("/api/chat/clear", null)).StatusCode == HttpStatusCode.Unauthorized,
             "clearing the chat rejects guests");
+        Check((await guestChat.PostAsync("/api/chat/delete",
+            new StringContent("""{"id":1}""", Encoding.UTF8, "application/json"))).StatusCode == HttpStatusCode.Unauthorized,
+            "deleting a chat message rejects guests");
+    }
     using (var randoHttp = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(url) })
     {
         await randoHttp.PostAsync("/api/auth/signup",
             new StringContent("""{"name":"Rando","password":"hunter2"}""", Encoding.UTF8, "application/json"));
         Check((await randoHttp.PostAsync("/api/chat/clear", null)).StatusCode == HttpStatusCode.Forbidden,
             "clearing the chat rejects signed-in non-admins");
+        Check((await randoHttp.PostAsync("/api/chat/delete",
+            new StringContent("""{"id":1}""", Encoding.UTF8, "application/json"))).StatusCode == HttpStatusCode.Forbidden,
+            "deleting a chat message rejects signed-in non-admins");
     }
     Check((await http.PostAsync("/api/chat",
         new StringContent("""{"text":"moderate me"}""", Encoding.UTF8, "application/json"))).IsSuccessStatusCode,
         "an admin can post to chat for the clear test");
     Check((await http.GetStringAsync("/api/chat")).Contains("moderate me"),
         "the posted message lands in the transcript");
+
+    // Deleting one message (the red ✕): the served id is the handle, and a
+    // delete removes exactly that message — the rest of the transcript stays.
+    Check((await http.PostAsync("/api/chat",
+        new StringContent("""{"text":"delete me too"}""", Encoding.UTF8, "application/json"))).IsSuccessStatusCode,
+        "posted a second message for the delete test");
+    int delId;
+    using (var delDoc = JsonDocument.Parse(await http.GetStringAsync("/api/chat")))
+        delId = delDoc.RootElement.GetProperty("messages").EnumerateArray()
+            .Single(m => m.GetProperty("text").GetString() == "delete me too").GetProperty("id").GetInt32();
+    Check(delId > 0, "chat messages serve an id the client can delete by");
+    Check((await http.PostAsync("/api/chat/delete",
+        new StringContent("{\"id\":" + delId + "}", Encoding.UTF8, "application/json"))).IsSuccessStatusCode,
+        "an admin can delete a single chat message by id");
+    var afterDelete = await http.GetStringAsync("/api/chat");
+    Check(!afterDelete.Contains("delete me too") && afterDelete.Contains("moderate me"),
+        "deleting one message leaves the rest of the transcript intact");
+    Check((await http.PostAsync("/api/chat/delete",
+        new StringContent("""{"id":999999}""", Encoding.UTF8, "application/json"))).StatusCode == HttpStatusCode.NotFound,
+        "deleting an unknown message id is a 404");
+
     Check((await http.PostAsync("/api/chat/clear", null)).IsSuccessStatusCode,
         "an admin can clear the chat history");
     Check(!(await http.GetStringAsync("/api/chat")).Contains("moderate me"),
@@ -1046,6 +1075,43 @@ await MultiplayerTimingTests.CheckEndurance(Check);
 
     var reloaded = new Chat(path);
     Check(reloaded.History().Count == Chat.MaxHistory, "chat persists across restarts");
+
+    // Message ids: assigned at post time, unique and increasing, stable
+    // across a restart, and the handle admins use to delete one message.
+    var idPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-ids-{Guid.NewGuid():N}.json");
+    {
+        var chatI = new Chat(idPath);
+        var first = chatI.Post("Ann", "first")!;
+        var second = chatI.Post("Bob", "second")!;
+        Check(first.Id > 0 && second.Id > first.Id, "chat messages carry unique increasing ids");
+        Check(chatI.Delete(first.Id) && chatI.History().Single().Text == "second",
+            "deleting a message by id removes exactly that message");
+        Check(!chatI.Delete(first.Id), "deleting the same id twice fails the second time");
+        Check(!chatI.Delete(999999), "deleting an unknown id fails");
+        var reloadI = new Chat(idPath);
+        var survivor = reloadI.History().Single();
+        Check(survivor.Id == second.Id && survivor.Text == "second",
+            "message ids survive a server restart");
+        var third = reloadI.Post("Cal", "third")!;
+        Check(third.Id > second.Id, "ids keep climbing after a restart (no collisions)");
+    }
+    File.Delete(idPath);
+
+    // Logs written before ids existed carry none: loading must hand out
+    // fresh sequential ones so every stored message is deletable.
+    var legacyPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-legacy-{Guid.NewGuid():N}.json");
+    {
+        File.WriteAllText(legacyPath,
+            """[{"Name":"Old","Text":"no id here","WhenUtc":"2026-01-01T00:00:00Z","Level":null}]""");
+        var chatLegacy = new Chat(legacyPath);
+        var loaded = chatLegacy.History().Single();
+        Check(loaded.Id > 0, "legacy messages without ids get fresh ids on load");
+        Check(chatLegacy.Delete(loaded.Id) && chatLegacy.History().Count == 0,
+            "a legacy message is deletable by its fresh id");
+        var fresh = chatLegacy.Post("New", "after legacy")!;
+        Check(fresh.Id > loaded.Id, "new posts after a legacy load never reuse an id");
+    }
+    File.Delete(legacyPath);
 
     // Admin moderation: clearing empties the transcript — and the empty state
     // persists, so a restart can't resurrect the wiped history.

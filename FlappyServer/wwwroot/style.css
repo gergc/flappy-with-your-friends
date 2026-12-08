@@ -177,9 +177,23 @@ body { background: #123; }
   color: rgba(91,60,16,.8); font-style: italic; font-size: 13px;
 }
 #chat-log .meta { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
-#chat-log .who { font: 800 12px "Segoe UI", sans-serif; color: #7a4a12; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* flex:1 lets the name take the leftover width, so the timestamp and the
+   admin delete button stay pinned to the right edge. */
+#chat-log .who { font: 800 12px "Segoe UI", sans-serif; color: #7a4a12; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 #chat-log .when { font: 600 10px "Segoe UI", sans-serif; color: #5f4310; flex: none; }
 #chat-log .txt { font: 600 13px "Segoe UI", sans-serif; color: #3a2a10; overflow-wrap: anywhere; }
+/* Admin moderation: the little red ✕ that deletes one message. Only
+   rendered for admins (see renderChat), so no visibility logic here. */
+#chat-log .chat-del {
+  flex: none; align-self: center;
+  width: 18px; height: 18px; line-height: 1; padding: 0;
+  font: 800 11px "Segoe UI", sans-serif; color: #fff;
+  background: linear-gradient(#ff6b5e, #e03131);
+  border: 2px solid #a81f1f; border-radius: 50%; cursor: pointer;
+  box-shadow: 0 2px 0 #a81f1f;
+}
+#chat-log .chat-del:hover { filter: brightness(1.12); }
+#chat-log .chat-del:active { transform: translateY(1px); box-shadow: 0 1px 0 #a81f1f; }
 
 #chat-form {
   display: flex; gap: 8px; padding: 9px 10px;
@@ -608,8 +622,9 @@ body { background: #123; }
 .settings-box label { text-align: right; white-space: nowrap; }
 .settings-box input[type="range"] { width: 100%; accent-color: #ff9d2e; cursor: pointer; }
 .settings-box span { min-width: 34px; text-align: right; color: #ffd27d; }
-/* FPS-counter and live-scores toggles: compact pills centered in the control column */
-#fps-toggle, #live-toggle { justify-self: center; padding: 9px 26px; font-size: 14px; border-radius: 10px; }
+/* FPS-counter, live-scores and flap-sounds toggles: compact pills centered
+   in the control column */
+#fps-toggle, #live-toggle, #flap-toggle { justify-self: center; padding: 9px 26px; font-size: 14px; border-radius: 10px; }
 #btn-ready.on, #btn-readyup.on {
   background: #4fc45e;
   border-color: #1e5c33;

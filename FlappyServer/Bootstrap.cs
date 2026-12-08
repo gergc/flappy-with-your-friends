@@ -149,6 +149,25 @@ public static class Bootstrap
             return Results.Ok();
         });
 
+        // Admins-only moderation: delete one message by id — the little red
+        // ✕ in the chat log. Same auth shape as the clear above, and the
+        // delete bumps the chat version, so every open client's transcript
+        // repaints without the message for free.
+        app.MapPost("/api/chat/delete", (Func<HttpContext, Task<IResult>>)(async ctx =>
+        {
+            var name = ResolveAccountName(ctx, accounts);
+            if (name is null) return Results.Unauthorized();
+            if (!accounts.IsAdmin(name)) return Results.Json(new { error = "Admins only." }, statusCode: StatusCodes.Status403Forbidden);
+            ChatDeletePost? post;
+            try { post = await ctx.Request.ReadFromJsonAsync<ChatDeletePost>(); }
+            catch { return Results.BadRequest(); }
+            if (post?.Id is null || post.Id <= 0)
+                return Results.BadRequest(new { error = "Missing message id." });
+            return chat.Delete(post.Id.Value)
+                ? Results.Ok()
+                : Results.NotFound(new { error = "No message with that id." });
+        }));
+
         // Live chat push (server-sent events): a friend's message reaches every
         // open client the moment it lands, instead of waiting for the next
         // poll. The client keeps a slow polling fallback for networks that
@@ -418,6 +437,7 @@ public static class Bootstrap
     /// </summary>
     private static object ChatView(Chat.Message m, Accounts accounts) => new
     {
+        id = m.Id,
         name = m.Name,
         text = m.Text,
         whenUtc = m.WhenUtc,
@@ -426,6 +446,7 @@ public static class Bootstrap
 
     private sealed record ScorePost(string? Name, int Score, int? Flaps, string? Difficulty);
     private sealed record ChatPost(string? Name, string? Text);
+    private sealed record ChatDeletePost(int? Id);
     private sealed record AuthPost(string? Name, string? Password);
     private sealed record SkinPost(string? Skin);
     private sealed record AdminPost(string? Name);

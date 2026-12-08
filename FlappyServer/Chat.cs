@@ -18,6 +18,13 @@ public class Chat
 
     public sealed class Message
     {
+        /// <summary>
+        /// Stable id assigned at post time (monotonic for the server's
+        /// lifetime), served to clients so admins can delete one message
+        /// (POST /api/chat/delete) without matching on text. Logs written
+        /// before ids existed load without one and get fresh ids assigned.
+        /// </summary>
+        public int Id { get; set; }
         public string Name { get; set; } = "";
         public string Text { get; set; } = "";
         public DateTime WhenUtc { get; set; }
@@ -34,6 +41,7 @@ public class Chat
     private readonly string _path;
     private readonly object _lock = new();
     private readonly List<Message> _messages = new();
+    private int _nextId;   // last id handed out; seeded from the log on load
 
     /// <summary>
     /// Bumped on every stored message. Live-chat streams (GET /api/chat/stream)
@@ -61,7 +69,7 @@ public class Chat
 
         lock (_lock)
         {
-            var msg = new Message { Name = name, Text = text, WhenUtc = DateTime.UtcNow, Level = level };
+            var msg = new Message { Id = ++_nextId, Name = name, Text = text, WhenUtc = DateTime.UtcNow, Level = level };
             _messages.Add(msg);
             if (_messages.Count > MaxHistory)
                 _messages.RemoveRange(0, _messages.Count - MaxHistory);
@@ -76,6 +84,22 @@ public class Chat
     {
         lock (_lock)
             return _messages.Skip(Math.Max(0, _messages.Count - n)).ToList();
+    }
+
+    /// <summary>Delete a single message by id (admin-only moderation).
+    /// Returns false when no message carries that id. A successful delete
+    /// bumps the version too, so every live stream repaints without it.</summary>
+    public bool Delete(int id)
+    {
+        lock (_lock)
+        {
+            var msg = _messages.Find(m => m.Id == id);
+            if (msg is null) return false;
+            _messages.Remove(msg);
+            Version++;
+            Save();
+            return true;
+        }
     }
 
     /// <summary>Drop the entire transcript (admin-only moderation). The
@@ -113,6 +137,10 @@ public class Chat
                 if (name.Length == 0 || text.Length == 0) continue;
                 _messages.Add(new Message
                 {
+                    // Logs written before ids existed carry none: hand out
+                    // fresh sequential ones so every stored message is
+                    // deletable, and keep any ids that are already there.
+                    Id = m.Id > 0 ? m.Id : ++_nextId,
                     Name = name.Length > MaxNameLength ? name[..MaxNameLength] : name,
                     Text = text.Length > MaxTextLength ? text[..MaxTextLength] : text,
                     WhenUtc = m.WhenUtc == default ? DateTime.UtcNow : m.WhenUtc,
@@ -124,6 +152,10 @@ public class Chat
             }
             if (_messages.Count > MaxHistory)
                 _messages.RemoveRange(0, _messages.Count - MaxHistory);
+            // Seed the counter past the highest surviving id so new posts can
+            // never collide with a message still in the log.
+            if (_messages.Count > 0)
+                _nextId = Math.Max(_nextId, _messages.Max(m => m.Id));
         }
         catch { /* corrupt or unreadable file: start fresh rather than crash */ }
     }

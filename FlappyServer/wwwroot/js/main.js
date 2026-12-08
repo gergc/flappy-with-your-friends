@@ -61,6 +61,10 @@ function setCookie(name, value) {
   document.cookie = `${name}=${encodeURIComponent(value)};path=/;max-age=31536000;SameSite=Lax`;
 }
 function rememberedName() { return getCookie(NAME_COOKIE).slice(0, 16); }
+// Guest name suggestion: "Bird" + 5 random digits (e.g. Bird48213). Five
+// digits keep two random guests from colliding on the leaderboards and in
+// chat — the old 3-digit range handed out duplicates constantly.
+function randomBirdName() { return 'Bird' + Math.floor(Math.random() * 90000 + 10000); }
 
 // ---------- account (username + password, server-side sessions) ----------
 // Signed-in players are identified by their account everywhere (multiplayer
@@ -620,6 +624,18 @@ function renderChat(messages) {
       : t.toLocaleDateString([], { month: 'numeric', day: 'numeric', year: 'numeric' })
         + ', ' + t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     meta.append(who, when);
+    // Admin moderation: a little red ✕ on every message deletes it for
+    // everyone (the server re-checks adminship; the chat stream repaints
+    // the transcript). Regular players never see the button.
+    if (myAdmin && m.id != null) {
+      const del = document.createElement('button');
+      del.className = 'chat-del';
+      del.textContent = '✕';
+      del.title = `Delete ${m.name}'s message (admin)`;
+      del.setAttribute('aria-label', `Delete ${m.name}'s message`);
+      del.addEventListener('click', () => deleteChatMessage(m.id));
+      meta.append(del);
+    }
     const txt = document.createElement('div');
     txt.className = 'txt';
     txt.textContent = m.text;   // textContent, never innerHTML — user input
@@ -654,6 +670,23 @@ async function postChat() {
     if (res.ok) await refreshChat();   // pull the transcript back, newest last
     else if (res.status === 401) showToast('Log in to chat.');
   } catch { /* ignore: the next poll repaints the transcript */ }
+}
+
+// Delete one chat message (admins only — the server re-checks). A success
+// bumps the server's chat version, so the open stream repaints for everyone;
+// the explicit refresh just makes it instant for the admin who clicked.
+async function deleteChatMessage(id) {
+  try {
+    const res = await fetch('/api/chat/delete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    });
+    if (res.ok) await refreshChat();
+    else showToast(res.status === 401 || res.status === 403
+      ? 'Sign in as an admin to delete messages.'
+      : 'Could not delete that message.');
+  } catch { showToast('Could not reach the server.'); }
 }
 
 $('chat-form').addEventListener('submit', e => { e.preventDefault(); postChat(); });
@@ -1224,7 +1257,7 @@ function submitSpScore() {
   if (!sim) return;
   let name = accountName || rememberedName();
   const beforeLevel = account?.level ?? 0;
-  if (!name) { name = 'Bird' + Math.floor(Math.random() * 900 + 100); setCookie(NAME_COOKIE, name); }
+  if (!name) { name = randomBirdName(); setCookie(NAME_COOKIE, name); }
   fetch('/api/score', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1550,7 +1583,7 @@ $('btn-mp').addEventListener('click', () => {
   }
   $('join-err').textContent = '';
   // Prefill with the remembered name (cookie) so returning players keep it.
-  $('name').value = rememberedName() || 'Bird' + Math.floor(Math.random() * 900 + 100);
+  $('name').value = rememberedName() || randomBirdName();
   show('join');
   $('name').focus();
   $('name').select();
@@ -1687,6 +1720,23 @@ $('live-toggle').addEventListener('click', () => {
   applyLiveSetting();
 });
 applyLiveSetting();
+
+// ---------- settings: bird flap sounds on/off ----------
+// Silences just the flap quack — music and the other sfx keep playing.
+// Persisted like the FPS setting; the gate lives in AudioEngine.quack().
+const FLAP_KEY = 'fwyf-flap-sounds';
+let flapSoundsEnabled = true;
+try { flapSoundsEnabled = localStorage.getItem(FLAP_KEY) !== '0'; } catch { }
+function applyFlapSetting() {
+  $('flap-toggle').textContent = flapSoundsEnabled ? 'On' : 'Off';
+  audio.setFlapMuted(!flapSoundsEnabled);
+}
+$('flap-toggle').addEventListener('click', () => {
+  flapSoundsEnabled = !flapSoundsEnabled;
+  try { localStorage.setItem(FLAP_KEY, flapSoundsEnabled ? '1' : '0'); } catch { }
+  applyFlapSetting();
+});
+applyFlapSetting();
 
 // ---------- main-screen name editor ----------
 // The cookie is the single source of truth: the join screen prefills from it
