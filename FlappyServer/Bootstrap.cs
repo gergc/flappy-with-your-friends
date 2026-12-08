@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using System.Text.Json;
+using FlappyCore;
 
 namespace FlappyServer;
 
@@ -18,7 +20,7 @@ public static class Bootstrap
 
     public static WebApplication Create(Action<string>? log = null, string? url = null,
         Leaderboard? leaderboard = null, Chat? chat = null, Accounts? accounts = null, CrewRecords? records = null,
-        Stats? stats = null, Settings? settings = null)
+        Stats? stats = null, Settings? settings = null, GameplaySettings? gameplay = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -32,8 +34,9 @@ public static class Bootstrap
         records ??= new CrewRecords();
         stats ??= new Stats();
         settings ??= new Settings();
+        gameplay ??= new GameplaySettings();
         app.Lifetime.ApplicationStopped.Register(stats.Dispose);
-        var hub = new GameHub(log ?? (msg => ServerLog.Info($"[flappy] {msg}")), leaderboard, accounts, records, stats, ResolveVersion());
+        var hub = new GameHub(log ?? (msg => ServerLog.Info($"[flappy] {msg}")), leaderboard, accounts, records, stats, ResolveVersion(), gameplay);
 
         // Users online right now: one open chat stream per browser tab (the
         // stream rides along with the page through menu and game), with the
@@ -104,7 +107,7 @@ public static class Bootstrap
             var name = ResolveAccountName(ctx, accounts);
             if (name is null) return Results.Unauthorized();
             var p = accounts.GetProfile(name)!;
-            return Results.Json(new { name = p.Name, level = p.Level, xp = p.Xp, xpIntoLevel = p.XpIntoLevel, xpForNextLevel = p.XpForNextLevel, skin = p.Skin, admin = p.Admin });
+            return Results.Json(p);
         });
 
         // Bird-skin catalog (public): id + display name + unlock level.
@@ -121,6 +124,7 @@ public static class Bootstrap
             catch { return Results.BadRequest(); }
             if (!accounts.SetSkin(name, post?.Skin))
                 return Results.BadRequest(new { error = "That skin is not available at your level." });
+            hub.RefreshAppearance(name);
             var p = accounts.GetProfile(name)!;
             return Results.Json(new { skin = p.Skin });
         }));
@@ -177,7 +181,6 @@ public static class Bootstrap
             chat.Clear();
             return Results.Ok();
         });
-
         // Admins-only moderation: delete one message by id — the little red
         // ✕ in the chat log. Same auth shape as the clear above, and the
         // delete bumps the chat version, so every open client's transcript
@@ -332,6 +335,7 @@ public static class Bootstrap
                 xpForNextLevel = profile?.XpForNextLevel,
                 skin = profile?.Skin ?? Skins.DefaultId,
                 admin = profile?.Admin == true,
+                accessories = profile?.Accessories ?? BirdAccessory.None,
                 flaps = user?.Flaps ?? 0,
                 rounds = user?.Rounds ?? 0,
                 wins = user?.Wins ?? 0,
@@ -362,11 +366,67 @@ public static class Bootstrap
             try { post = await ctx.Request.ReadFromJsonAsync<AdminPost>(); }
             catch { return Results.BadRequest(); }
             var (ok, promoted, error) = accounts.AddAdmin(post?.Name);
-            if (ok) hub.RefreshAdmin(promoted);
+            if (ok) hub.RefreshAppearance(promoted);
             return ok
                 ? Results.Json(new { name = promoted })
                 : Results.BadRequest(new { error = error ?? "Could not add that admin." });
         }));
+
+        app.MapGet("/api/admin/users", (HttpContext ctx, string? q, int? page) =>
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            return Results.Json(accounts.FindUsers(q, page ?? 1));
+        });
+
+        app.MapPut("/api/admin/users", async (HttpContext ctx) =>
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            UserEdit? edit;
+            try { edit = await ctx.Request.ReadFromJsonAsync<UserEdit>(); }
+            catch { return Results.BadRequest(); }
+            if (edit?.Accessories is not { } accessories || (accessories & ~Accounts.AvailableAccessories) != 0)
+                return Results.BadRequest(new { error = "Choose accessories from the available options." });
+            try
+            {
+                var updated = accounts.UpdateUser(edit.Name, edit.GrantAdmin, accessories);
+                if (updated is null) return Results.NotFound();
+                hub.RefreshAppearance(updated.Name);
+                return Results.Json(updated);
+            }
+            catch (IOException)
+            {
+                return Results.Problem("Could not save changes to the account.");
+            }
+        });
+
+        app.MapGet("/api/gameplay", () => Results.Json(new { modes = gameplay.Snapshot() }));
+        app.MapGet("/api/admin/gameplay", (HttpContext ctx) =>
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            return Results.Json(new { modes = gameplay.Snapshot(), defaults = GameplaySettings.DefaultProfiles, fields = GameplaySettings.Fields });
+        });
+        app.MapPut("/api/admin/gameplay/{mode}", async (HttpContext ctx, string mode) =>
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            GameplayTuning? tuning;
+            try
+            {
+                var json = await ctx.Request.ReadFromJsonAsync<JsonElement>();
+                if (json.ValueKind != JsonValueKind.Object || GameplaySettings.Fields.Any(f => !json.TryGetProperty(f.Key, out _)))
+                    return Results.BadRequest(new { error = "Enter a value for every setting." });
+                tuning = json.Deserialize<GameplayTuning>(WebJson);
+            }
+            catch { return Results.BadRequest(new { error = "Settings must be valid numbers." }); }
+            if (tuning is null) return Results.BadRequest();
+            if (GameplaySettings.Validate(mode, tuning) is { } error)
+                return Results.BadRequest(new { error });
+            try { gameplay.Save(mode, tuning); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return Results.Problem("Could not persist the gameplay settings.");
+            }
+            return Results.Json(tuning);
+        });
 
         app.MapGet("/health", () => Results.Json(new { ok = true, players = hub.PlayerCount() }));
 
@@ -483,6 +543,13 @@ public static class Bootstrap
     private static string? ResolveAccountName(HttpContext ctx, Accounts accounts) =>
         accounts.ResolveSession(ctx.Request.Cookies[Accounts.CookieName]);
 
+    private static IResult? RequireAdmin(HttpContext ctx, Accounts accounts)
+    {
+        var name = ResolveAccountName(ctx, accounts);
+        if (name is null) return Results.Unauthorized();
+        return accounts.IsAdmin(name) ? null : Results.Json(new { error = "Admins only." }, statusCode: 403);
+    }
+
     /// <summary>
     /// One chat message as served to clients. The level shown beside a name is
     /// the account's CURRENT level, resolved at serve time — a message posted
@@ -505,4 +572,5 @@ public static class Bootstrap
     private sealed record AuthPost(string? Name, string? Password);
     private sealed record SkinPost(string? Skin);
     private sealed record AdminPost(string? Name);
+    private sealed record UserEdit(string? Name, bool GrantAdmin, BirdAccessory? Accessories);
 }

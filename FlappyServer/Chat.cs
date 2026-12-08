@@ -130,6 +130,7 @@ public class Chat
             if (!File.Exists(_path)) return;
             var list = JsonSerializer.Deserialize<List<Message>>(File.ReadAllText(_path));
             if (list is null) return;
+            bool assigned = false;
             foreach (var m in list)
             {
                 var name = Clean(m.Name).Trim();
@@ -149,6 +150,7 @@ public class Chat
                     // appeared on messages posted during the current uptime.
                     Level = m.Level,
                 });
+                if (m.Id <= 0) assigned = true;   // fresh id handed out: persist it right away
             }
             if (_messages.Count > MaxHistory)
                 _messages.RemoveRange(0, _messages.Count - MaxHistory);
@@ -156,11 +158,17 @@ public class Chat
             // never collide with a message still in the log.
             if (_messages.Count > 0)
                 _nextId = Math.Max(_nextId, _messages.Max(m => m.Id));
+            // Persist freshly assigned ids at load time (PR #6's migration
+            // idea, adapted to the sequential scheme): they used to survive
+            // only in memory until the next post saved, so a restart re-handed
+            // out different ids and a delete could miss a message still on
+            // screen.
+            if (assigned) Save();
         }
         catch { /* corrupt or unreadable file: start fresh rather than crash */ }
     }
 
-    private void Save()
+    private bool Save()
     {
         try
         {
@@ -169,7 +177,8 @@ public class Chat
             var tmp = _path + ".tmp";
             File.WriteAllText(tmp, json);
             File.Move(tmp, _path, overwrite: true);
+            return true;
         }
-        catch { /* best effort — never crash the server over the chat */ }
+        catch { return false; }
     }
 }

@@ -255,7 +255,7 @@ export class WorldRenderer {
     this.paint(width);
   }
 
-  game(sim, width, cameraX, skin, ghosts, { admin = false, animateSun = true, wing = 0 } = {}) {
+  game(sim, width, cameraX, skin, ghosts, { admin = false, accessories = 0, animateSun = true, wing = 0 } = {}) {
     const time = sim.timeSeconds();
     this.landscape(width, cameraX, time, animateSun ? time : 0);
     const cloudPath = width + 200;
@@ -264,16 +264,17 @@ export class WorldRenderer {
       this.add(cloud, slide - 90, 138 + (i % 3) * 48, -175 - i * 14, 0.88 + i * 0.08, 0.72, 0.82);
     }
     const shift = sim.distance - cameraX;
+    const pipeWidth = sim.tuning.pipeWidth, pipeScale = pipeWidth / PIPE_W;
     for (const pipe of sim.pipes) {
-      const x = pipe.X + shift + PIPE_W / 2, top = pipe.GapY, bottom = top + pipe.Gap;
-      if (x + 34 < 0 || x - 34 > width) continue;
+      const x = pipe.X + shift + pipeWidth / 2, top = pipe.GapY, bottom = top + pipe.Gap;
+      if (x + 34 * pipeScale < 0 || x - 34 * pipeScale > width) continue;
       // End each tube inside its rim so the two end caps never overlap.
-      this.add(tube, x, -25, 0, 1, top + 25 - TUBE_INSET);
-      this.add(rim, x, top - RIM_HEIGHT, 0, 1, RIM_HEIGHT);
-      this.add(band, x, top - 22, 0, 1, 4);
-      this.add(tube, x, bottom + TUBE_INSET, 0, 1, FLOOR - bottom + 21 - TUBE_INSET);
-      this.add(rim, x, bottom, 0, 1, RIM_HEIGHT);
-      this.add(band, x, bottom + 18, 0, 1, 4);
+      this.add(tube, x, -25, 0, pipeScale, top + 25 - TUBE_INSET);
+      this.add(rim, x, top - RIM_HEIGHT, 0, pipeScale, RIM_HEIGHT);
+      this.add(band, x, top - 22, 0, pipeScale, 4);
+      this.add(tube, x, bottom + TUBE_INSET, 0, pipeScale, FLOOR - bottom + 21 - TUBE_INSET);
+      this.add(rim, x, bottom, 0, pipeScale, RIM_HEIGHT);
+      this.add(band, x, bottom + 18, 0, pipeScale, 4);
     }
 
     if (!sim.hideBird) {
@@ -281,13 +282,13 @@ export class WorldRenderer {
       const x = worldX == null ? width - (W - sim.birdX) : worldX - cameraX;
       const y = sim.renderY ?? sim.birdY;
       const visibleY = sim.multiplayer && sim.state === PHASE.Playing ? Math.max(-BIRD_R, Math.min(FLOOR - BIRD_R, y)) : y;
-      this.add(birdModel(skin, admin, wing), x, visibleY - 28 * DEPTH_Y, 28, 1, 1, 1, clampBirdAngle(sim.renderAngle ?? sim.birdAngle));
+      this.add(birdModel(skin, admin, wing, accessories), x, visibleY - 28 * DEPTH_Y, 28, 1, 1, 1, clampBirdAngle(sim.renderAngle ?? sim.birdAngle));
     }
     for (const ghost of ghosts) {
       // Rivals are solid birds, not translucent ghosts — and they sit well
       // behind the local bird (player z=28) so overlaps read as depth,
       // never as "am I in front of myself?" confusion.
-      this.add(birdModel(ghost.Skin, ghost.Admin, ghost.Wing), ghost.ScreenX, ghost.Y - 12 * DEPTH_Y, 12, 1, 1, 1, ghost.Angle);
+      this.add(birdModel(ghost.Skin, ghost.Admin, ghost.Wing, ghost.Accessories), ghost.ScreenX, ghost.Y - 12 * DEPTH_Y, 12, 1, 1, 1, ghost.Angle);
     }
     this.paint(width);
   }

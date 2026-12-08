@@ -1,6 +1,6 @@
 import { Sim, PHASE, TICK, COUNTDOWN } from './sim.js';
 
-export const MULTIPLAYER_VERSION = 4;
+export const MULTIPLAYER_VERSION = 5;
 export const ENDURANCE = 'endurance';
 const TICKS_PER_MS = TICK / 1000;
 const SNAPSHOT_MS = 50;
@@ -45,10 +45,9 @@ export class RoundPrediction {
     this.endurance = start.mode === ENDURANCE;
     this.team = null;
     this.clock = clock;
-    this.sim = new Sim(start.seed);
+    this.sim = new Sim(start.seed, { tuning: start.tuning, startYOffset: start.startYOffset });
     this.sim.multiplayer = true;
     this.sim.fixedDifficulty = this.endurance;
-    this.sim.startYOffset = start.startYOffset;
     this.sim.reset();
     this.sim.state = PHASE.Countdown;
 
@@ -220,6 +219,7 @@ export function updateGhosts(ghosts, state) {
       ghosts.set(player.playerId, ghost);
     }
     ghost.skin = player.skin;
+    ghost.accessories = player.accessories ?? 0;
     ghost.admin = !!player.admin;
     ghost.dead = player.deathFrame != null;
     ghost.score = player.score;

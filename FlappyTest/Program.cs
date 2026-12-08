@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Net.WebSockets;
 using System.Reflection;
 using System.Text;
@@ -953,6 +954,107 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     File.Delete(accountsPath);
     File.Delete(recordsPath);
     File.Delete(flapsPath);
+}
+
+// ============ Admin tuning, account editing, and single-message moderation ============
+{
+    var dir = Directory.CreateTempSubdirectory("flappy-admin-settings");
+    string TestFile(string name) => Path.Combine(dir.FullName, name);
+    var accounts = new Accounts(TestFile("accounts.json"));
+    var settings = new GameplaySettings(TestFile("gameplay.json"));
+    await File.WriteAllTextAsync(TestFile("chat.json"), """[{"Name":"Matt","Text":"legacy message"}]""");
+    var chat = new Chat(TestFile("chat.json"));
+    var legacyId = chat.History().Single().Id;
+    Check(legacyId > 0 && new Chat(TestFile("chat.json")).History().Single().Id == legacyId,
+        "legacy chat history receives stable message IDs");
+    await using var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(TestFile("scores.json")),
+        accounts: accounts, chat: chat, records: new CrewRecords(TestFile("crews.json")), stats: new Stats(TestFile("flaps.json")),
+        gameplay: settings);
+    await app.StartAsync();
+    var uri = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
+    var adminCookies = new CookieContainer();
+    using var admin = new HttpClient(new HttpClientHandler { CookieContainer = adminCookies }) { BaseAddress = uri };
+    using var member = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri };
+    await admin.PostAsJsonAsync("/api/auth/signup", new { name = "Matt", password = "fixture-password" });
+    await member.PostAsJsonAsync("/api/auth/signup", new { name = "Example/User", password = "fixture-password" });
+    for (int i = 0; i < 10; i++) accounts.Signup($"Player{i:00}", "fixture-password");
+    var firstPage = await admin.GetFromJsonAsync<Accounts.UserPage>("/api/admin/users");
+    var secondPage = await admin.GetFromJsonAsync<Accounts.UserPage>("/api/admin/users?page=2");
+    var search = await admin.GetFromJsonAsync<Accounts.UserPage>("/api/admin/users?q=EXAMPLE");
+    Check(firstPage?.Users.Count == 10 && firstPage.Total == 12 && secondPage?.Users.Count == 2 &&
+        search?.Users.Single().Name == "Example/User", "admin user list is paginated and searchable without case sensitivity");
+    Check((await member.GetAsync("/api/admin/users")).StatusCode == HttpStatusCode.Forbidden &&
+        (await member.GetAsync("/api/admin/gameplay")).StatusCode == HttpStatusCode.Forbidden &&
+        (await member.PutAsJsonAsync("/api/admin/users", new { name = "Example/User", grantAdmin = true, accessories = 3 }))
+            .StatusCode == HttpStatusCode.Forbidden, "non-admins cannot list or edit accounts");
+    var changes = new { name = "Example/User", grantAdmin = true, accessories = 3 };
+    Check((await admin.PutAsJsonAsync("/api/admin/users", new { name = "Example/User", accessories = 4 }))
+        .StatusCode == HttpStatusCode.BadRequest, "admin users cannot assign an unknown accessory");
+    Check((await admin.PutAsJsonAsync("/api/admin/users", changes)).IsSuccessStatusCode &&
+        new Accounts(TestFile("accounts.json")).GetProfile("Example/User") is { Admin: true, Accessories: Accounts.AvailableAccessories },
+        "admin grants and both accessories persist");
+
+    Check((await member.PutAsJsonAsync("/api/admin/gameplay/race", GameplayTuning.Race)).IsSuccessStatusCode,
+        "granted admin can edit gameplay settings");
+    var easy = GameplayTuning.Easy with { StartSpeed = 198 };
+    var hard = GameplayTuning.Hard with { StartGap = 174 };
+    var race = GameplayTuning.Race with { StartSpeed = 225, PipeWidth = 56, MaxGapShift = 70 };
+    var endurance = GameplayTuning.Endurance with { StartSpeed = 185, StartSpacing = 475, StartGap = 180 };
+    Check((await admin.PutAsJsonAsync("/api/admin/gameplay/race", race with { StartSpeed = 500, MaxSpeed = 430 }))
+        .StatusCode == HttpStatusCode.BadRequest, "gameplay settings validate related speed limits");
+    Check((await admin.PutAsJsonAsync("/api/admin/gameplay/race", race with { PipeWidth = 120.1 }))
+        .StatusCode == HttpStatusCode.BadRequest, "gameplay settings reject fractional values beyond field bounds");
+    foreach (var (mode, tuning) in new[] { ("easy", easy), ("hard", hard), (Protocol.Race, race), (Protocol.Endurance, endurance) })
+        Check((await admin.PutAsJsonAsync("/api/admin/gameplay/" + mode, tuning)).IsSuccessStatusCode, $"admin can tune {mode}");
+    var reloaded = new GameplaySettings(TestFile("gameplay.json")).Snapshot();
+    Check(reloaded["easy"] == easy && reloaded["hard"] == hard && reloaded[Protocol.Race] == race &&
+        reloaded[Protocol.Endurance] == endurance, "all four tuning profiles persist independently");
+
+    chat.Post("Matt", "keep me");
+    var duplicateOne = chat.Post("Matt", "same message")!;
+    var duplicateTwo = chat.Post("Matt", "same message")!;
+    using var guest = new HttpClient { BaseAddress = uri };
+    await member.PostAsJsonAsync("/api/auth/login", new { name = "Player00", password = "fixture-password" });
+    Check((await guest.PostAsJsonAsync("/api/chat/delete", new { id = duplicateOne.Id })).StatusCode == HttpStatusCode.Unauthorized &&
+        (await member.PostAsJsonAsync("/api/chat/delete", new { id = duplicateOne.Id })).StatusCode == HttpStatusCode.Forbidden,
+        "guests and regular users cannot delete a chat message");
+    long chatVersion = chat.Version;
+    Check((await admin.PostAsJsonAsync("/api/chat/delete", new { id = duplicateOne.Id })).IsSuccessStatusCode &&
+        chat.Version == chatVersion + 1 && new Chat(TestFile("chat.json")).History().Select(m => m.Id).Contains(duplicateTwo.Id) &&
+        chat.History().All(m => m.Id != duplicateOne.Id),
+        "single-message deletion removes exactly the selected message and bumps live chat");
+
+    var cookie = adminCookies.GetCookies(uri).Single(c => c.Name == Accounts.CookieName).ToString();
+    using var racer = new WsClient();
+    await racer.Connect(new UriBuilder(uri) { Scheme = "ws", Path = "/ws" }.Uri, cookie);
+    await racer.Send(new Protocol.JoinMsg { Name = "Matt", Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion() });
+    await racer.RecvType("joined");
+    await admin.PutAsJsonAsync("/api/admin/users", new { name = "Matt", accessories = 3 });
+    await racer.Send(new Protocol.AdminStartMsg());
+    var raceStart = await racer.RecvType("roundStart");
+    var webJson = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+    Check(raceStart.GetProperty("tuning").Deserialize<GameplayTuning>(webJson) == race, "Race sends the exact starting tuning to clients");
+    await admin.PutAsJsonAsync("/api/admin/gameplay/race", race with { StartSpeed = 260 });
+    var raceState = await racer.RecvType("roundState");
+    while (raceState.GetProperty("frame").GetInt32() < GameSim.CountdownTicks + 30)
+        raceState = await racer.RecvType("roundState");
+    var raceTicks = raceState.GetProperty("frame").GetInt32() - GameSim.CountdownTicks;
+    var distance = raceState.GetProperty("course").GetProperty("distance").GetDouble();
+    Check(Math.Abs(distance - raceTicks * race.StartSpeed * GameSim.Dt) < 1e-6,
+        "changing Race settings does not change the running round");
+    Check(raceState.GetProperty("players")[0].GetProperty("accessories").GetInt32() == 3,
+        "admin-assigned accessories reach an already-connected player in authoritative snapshots");
+    await racer.RecvType("roundResult");
+    await racer.Send(new Protocol.SetModeMsg { Mode = Protocol.Endurance });
+    var lobby = await racer.RecvType("lobby");
+    while (lobby.GetProperty("mode").GetString() != Protocol.Endurance) lobby = await racer.RecvType("lobby");
+    await racer.Send(new Protocol.AdminStartMsg());
+    var coOp = await racer.RecvType("roundStart");
+    Check(coOp.GetProperty("tuning").Deserialize<GameplayTuning>(webJson) == endurance,
+        "Endurance sends its independent settings to clients");
+    racer.Dispose();
+    await app.StopAsync();
+    dir.Delete(recursive: true);
 }
 
 // ============ 3d. latency probe + bogus flap frames can't wedge a round ============

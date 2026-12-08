@@ -8,7 +8,7 @@ public static class Protocol
 {
     public const int MaxPlayers = 8;
     public const int MinPlayers = 2;
-    public const int MultiplayerVersion = 4;
+    public const int MultiplayerVersion = 5;
     public const string Race = "race";
     public const string Endurance = "endurance";
 
@@ -140,7 +140,7 @@ public static class Protocol
     public sealed record PipeState(double X, double GapY, double Gap);
     public sealed record BirdState(int PlayerId, string Name, string Skin, double X, double Y,
         double V, double Angle, int Score, int? DeathFrame, int InputAck, ImpactState? Impact = null, bool Admin = false,
-        int? FlapFrame = null);
+        int? FlapFrame = null, BirdAccessory Accessories = BirdAccessory.None);
     public sealed record ImpactState(string Surface, double X, double Y, double EdgeY, double? PipeX = null);
     public sealed record TeamState(int PilotId, int ControlEpoch, int[] PlayerIds, int BestScore = 0);
 
@@ -162,6 +162,7 @@ public static class Protocol
         public override string Type => "roundStart";
         public int RoundId { get; set; }
         public string Mode { get; set; } = Race;
+        public GameplayTuning? Tuning { get; set; }
         /// <summary>
         /// Shared round seed. MUST stay within 32 bits (>= 0): the browser
         /// parses JSON numbers as float64, which only represents integers up
@@ -235,6 +236,7 @@ public static class Protocol
         /// <summary>Equipped bird skin id (default when unset/guest).</summary>
         public string? Skin { get; set; }
         public bool Admin { get; set; }
+        public BirdAccessory Accessories { get; set; }
         /// <summary>True = watching, not playing: no ready-up required and
         /// doesn't block round start.</summary>
         public bool Spectator { get; set; }

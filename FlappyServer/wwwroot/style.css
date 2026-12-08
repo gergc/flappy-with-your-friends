@@ -340,44 +340,77 @@ body { background: #123; }
   border-color: #4d5a63; box-shadow: 0 3px 0 #4d5a63; cursor: default;
 }
 
-/* ---------- admin menu (admins only, reached by the red button) ---------- */
-/* Same sky backdrop and cream panels as every other full screen; the admin
-   chips and the promote button wear the danger red so the whole page reads
-   as an admin-only space. */
-#admin { background: linear-gradient(#8ed6df, #c9eef2 70%, #dfe8c8 100%); padding: 16px; }
-/* Dark burnt-orange like the byline — the plain .foot grey washes out on the
-   pale sky. */
-#admin > .foot { max-width: min(88vw, 560px); text-align: center; margin-top: 2vmin; color: #8a4a12; }
-#admin-list {
-  margin-top: 2.5vmin; z-index: 1;
-  display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
-  max-width: min(92vw, 560px);
+/* ---------- admin menu ---------- */
+#admin {
+  justify-content: flex-start; overflow-y: auto; padding: clamp(14px, 4vw, 32px) 14px;
+  color: #17313c; background: linear-gradient(#8ed6df, #dceef0 60%, #e2edce);
 }
-.admin-chip {
-  font: 800 13px "Segoe UI", sans-serif; letter-spacing: .5px; color: #fff;
-  text-shadow: 0 1px 2px rgba(0,0,0,.4);
-  background: #e2543e; border: 2px solid #8f2a1a; border-radius: 999px; padding: 5px 14px;
-  box-shadow: 0 3px 0 #8f2a1a;
+.admin-shell { width: min(100%, 960px); }
+.admin-header, .admin-nav, .admin-toolbar, .admin-actions, .admin-pagination {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 9px;
 }
-.admin-chip.empty {
-  background: none; border: none; box-shadow: none; color: rgba(91,60,16,.7);
-  font-style: italic; font-weight: 600; text-shadow: none;
+.admin-header { justify-content: space-between; margin-bottom: 12px; }
+.admin-header h1 { font-size: clamp(30px, 5vw, 46px); line-height: 1.15; }
+.admin-nav { padding-block: 6px; border-bottom: 1px solid #7fa3a8; }
+.admin-nav .admin-danger { margin-inline-start: auto; }
+.admin-button {
+  min-height: 42px; padding: 7px 13px; font: 700 14px "Segoe UI", sans-serif;
+  border: 1px solid #426a77; border-radius: 8px; background: #f0fbfb; color: #143745; cursor: pointer;
 }
-#admin-form {
-  margin-top: 3vmin; z-index: 1;
-  display: flex; gap: 10px; align-items: center; justify-content: center; flex-wrap: wrap;
+.admin-button:hover:not(:disabled) { filter: brightness(.94); }
+.admin-button:disabled { opacity: .55; cursor: default; }
+.admin-button[aria-pressed="true"], .admin-primary { background: #184451; color: #fff; }
+.admin-danger { background: #953b30; color: #fff; border-color: #742d23; }
+.admin-status { min-height: 2.3em; display: flex; align-items: center; color: #55381c; font-weight: 600; }
+.admin-card { padding: clamp(12px, 2.5vw, 22px); background: #f8fcfb; border: 1px solid #7fa3a8; border-radius: 13px; }
+.admin-toolbar { justify-content: space-between; margin-bottom: 16px; }
+.admin-toolbar p, .admin-edit p { color: #375b62; font-size: 14px; }
+.admin-actions { align-items: flex-end; }
+.admin-control { display: grid; gap: 3px; font-size: 13px; font-weight: 650; }
+.admin-control input, .admin-control select {
+  min-height: 38px; min-width: 0; max-width: 100%; padding: 6px 8px;
+  border: 1px solid #668b91; border-radius: 7px; background: #fff; color: #143745; font: inherit;
 }
-#admin-name {
-  font: 600 16px "Segoe UI", sans-serif;
-  padding: 10px 14px; border-radius: 10px; border: 3px solid #a85a10;
-  background: #fffbe8; color: #5b3c10; outline: none; text-align: center; width: min(60vw, 240px);
+#admin-gameplay-fields {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 12px;
+  margin-bottom: 14px;
 }
-#admin-name:focus { border-color: #ff9d2e; }
-#admin-name::placeholder { color: rgba(91, 60, 16, .45); }
-#admin-form .glossy { padding: 10px 22px; font-size: 16px; border-radius: 12px; }
-#admin-form .glossy:active { transform: translateY(2px); box-shadow: 0 1px 0 #8f2a1a, 0 2px 6px rgba(0,0,0,.25); }
-#admin-err { min-height: 18px; text-align: center; }
-#admin .menu-buttons { margin-top: 3vmin; }
+#admin-gameplay-fields fieldset, .admin-accessories {
+  min-width: 0; display: grid; align-content: start; gap: 9px; padding: 9px 10px 10px;
+  border: 1px solid #a0bdbe; border-radius: 9px;
+}
+#admin-gameplay-fields legend, .admin-accessories legend { padding-inline: 4px; font-weight: 750; }
+#admin-gameplay-form > .admin-actions {
+  position: sticky; bottom: 0; z-index: 1; padding-block: 8px;
+  border-top: 1px solid #a0bdbe; background: #f8fcfb;
+}
+.admin-users { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+#admin-search-name { width: 100%; }
+#admin-user-list { display: grid; gap: 4px; margin-block: 12px; list-style: none; }
+#admin-user-list button {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%;
+  min-height: 40px; padding: 6px 9px; border: 1px solid #95b8ba; border-radius: 7px;
+  text-align: left; color: #153b45; background: #edf8f7; font: inherit; cursor: pointer;
+}
+#admin-user-list button[aria-pressed="true"] { background: #c6e9eb; border-color: #2e6674; }
+#admin-user-list button span, .admin-pagination { font-size: 13px; }
+.admin-pagination { justify-content: space-between; }
+.admin-user-preview, .admin-grant { display: flex; align-items: center; gap: 8px; }
+.admin-user-preview canvas { width: 104px; height: 85px; }
+.admin-grant { min-height: 42px; font-weight: 700; }
+.admin-edit input[type="checkbox"] { accent-color: #184451; }
+#admin-accessory-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+#admin-accessory-choices label {
+  padding: 5px; min-height: 72px; border: 1px solid #95b8ba; border-radius: 8px;
+  background: #edf8f7; text-align: center; font-weight: 650; font-size: 13px; cursor: pointer;
+}
+#admin-accessory-choices label:has(input:checked) { border-color: #2e6674; background: #c6e9eb; }
+#admin-accessory-choices canvas { display: block; width: 82px; height: 64px; margin-inline: auto; }
+#admin-accessory-choices input { margin-inline-end: 4px; }
+#admin-user-form .admin-actions { margin-top: 12px; }
+@media (max-width: 680px) {
+  .admin-users { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* ---------- player profile (opens from any clickable name) ---------- */
 /* Same sky as the skins/admin screens; the card and stat rows wear the

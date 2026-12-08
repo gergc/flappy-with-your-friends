@@ -1,0 +1,9 @@
+namespace FlappyCore;
+
+[Flags]
+public enum BirdAccessory
+{
+    None = 0,
+    DetroitCap = 1,
+    MagicWand = 2,
+}
