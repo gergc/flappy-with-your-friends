@@ -5,7 +5,7 @@ using FlappyCore;
 namespace FlappyServer;
 
 /// <summary>Runs the authoritative simulation for the multiplayer lobby.</summary>
-public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Accounts accounts, CrewRecords? records = null)
+public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Accounts accounts, CrewRecords? records = null, Stats? stats = null)
 {
     private const int CountdownLeadMs = 600;
     private const int ReadyGraceMs = 250;
@@ -18,6 +18,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private readonly object _gate = new();
     private readonly List<Client> _clients = new();
     private readonly CrewRecords _records = records ?? new();
+    private readonly Stats? _stats = stats;
     private int _nextPlayerId;
     private int _nextRoundId;
     private Round? _round;
@@ -36,6 +37,9 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         public bool Ready;
         public int Score;
         public bool Finished;
+        /// <summary>Stamped server-side from the session account at join —
+        /// never trusted from the client (gates the force-start button).</summary>
+        public bool IsAdmin;
 
         public Protocol.PlayerInfo Info() => new()
         {
@@ -118,6 +122,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                         Spectator = _round is not null,
                         Level = profile?.Level,
                         Skin = profile?.Skin ?? Skins.DefaultId,
+                        IsAdmin = accountName is not null && accounts.IsAdmin(accountName),
                     };
                     _clients.Add(client);
                     Send(client, new Protocol.JoinedMsg { PlayerId = client.Id, Version = Protocol.MultiplayerVersion });
@@ -147,6 +152,9 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                     {
                         case Protocol.StartRoundMsg:
                             TryStartRound();
+                            break;
+                        case Protocol.AdminStartMsg:
+                            ForceStartRound(client);
                             break;
                         case Protocol.ReadyMsg ready:
                             if (!ready.Spectate || _round is null)
@@ -211,6 +219,23 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         _ = StartAfterReadyWindowAsync();
     }
 
+    /// <summary>
+    /// Admin override of the round start: fires immediately, regardless of
+    /// ready state and the minimum player count — an admin alone in an empty
+    /// lobby starts a solo race. IsAdmin is stamped server-side from the
+    /// session account at join, so a forged adminStart from anyone else is a
+    /// no-op (the red button is a convenience, not the gate).
+    /// </summary>
+    private void ForceStartRound(Client client)
+    {
+        if (!client.IsAdmin || _round is not null) return;
+        client.Spectator = false;   // an admin pressing start is always a player
+        client.Ready = true;
+        _startScheduled = false;    // skip the ready grace window: admins mean it now
+        BroadcastLobby();
+        StartRoundIfReady(force: true);
+    }
+
     private async Task StartAfterReadyWindowAsync()
     {
         // Ready and Join Next arrive on different sockets. Give in-flight
@@ -223,11 +248,15 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         }
     }
 
-    private void StartRoundIfReady()
+    private void StartRoundIfReady(bool force = false)
     {
         if (_round is not null) return;
         var players = _clients.Where(c => !c.Spectator).ToArray();
-        if (players.Length < MinimumPlayers || players.Any(c => !c.Ready)) return;
+        // The force path is the admin override (see ForceStartRound): ready
+        // state and the minimum player count do not apply. An admin alone in
+        // an empty lobby starts a solo race.
+        if (!force && (players.Length < MinimumPlayers || players.Any(c => !c.Ready))) return;
+        if (players.Length == 0) return;   // nobody to fly — even an admin can't start nothing
 
         var round = new Round(++_nextRoundId, (uint)Random.Shared.NextInt64(),
             Environment.TickCount64 + CountdownLeadMs, _mode);
@@ -312,6 +341,9 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         racer.LastScheduledFrame = frame;
         racer.Recent.Enqueue(frame);
         racer.Pending.Enqueue(new Input(flap.Seq, frame));
+        // The all-time flap counter (main-menu plate): one per flap the
+        // authoritative sim accepts. Rejected inputs above never count.
+        _stats?.AddFlaps();
     }
 
     private void ReceivePass(Client client, Protocol.PassControlMsg pass)

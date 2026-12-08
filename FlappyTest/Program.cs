@@ -252,7 +252,8 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var lbPath = Path.Combine(Path.GetTempPath(), $"flappy-lb-test-{Guid.NewGuid():N}.json");
     var chatPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-test-{Guid.NewGuid():N}.json");
     var accountsPath = Path.Combine(Path.GetTempPath(), $"flappy-acc-test-{Guid.NewGuid():N}.json");
-    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(lbPath), chat: new Chat(chatPath), accounts: new Accounts(accountsPath));
+    var flapsPath = Path.Combine(Path.GetTempPath(), $"flappy-flaps-test-{Guid.NewGuid():N}.json");
+    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(lbPath), chat: new Chat(chatPath), accounts: new Accounts(accountsPath), stats: new Stats(flapsPath));
     await app.StartAsync();
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
@@ -347,6 +348,15 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         var bad = await http.PostAsync("/api/score",
             new StringContent("""{"name":"","score":5}""", Encoding.UTF8, "application/json"));
         Check(!bad.IsSuccessStatusCode, "leaderboard rejects a blank name");
+
+        // Live server stats (the main-menu plates): flaps flown over real
+        // WebSockets land on the all-time counter, and the online counter
+        // sees the clients attached right now.
+        var statsDoc = JsonDocument.Parse(await http.GetStringAsync("/api/stats")).RootElement;
+        Check(statsDoc.GetProperty("flaps").GetInt64() > 0,
+            "flaps flown over WebSockets land on the all-time counter");
+        Check(statsDoc.GetProperty("players").GetInt32() >= 1,
+            "the online counter sees attached clients");
 
         var man = await http.GetStringAsync("/api/music");
         using var manDoc = JsonDocument.Parse(man);
@@ -476,6 +486,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     File.Delete(lbPath);
     File.Delete(chatPath);
     File.Delete(accountsPath);
+    File.Delete(flapsPath);
 }
 
 // ============ 3b. MP rounds credit XP to signed-in accounts ============
@@ -608,6 +619,129 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     File.Delete(lbPath);
     File.Delete(chatPath);
     File.Delete(accountsPath);
+}
+
+// ============ 3c2. admin override: force-start rounds + the admin menu ============
+// Matt and Greg are admins by default. An admin can start a round at any
+// time — an empty lobby or before everyone is ready — via the red Force
+// Start button. The server re-checks adminship from the session account, so
+// a non-admin's adminStart is a no-op (the button is presentation, not the
+// gate). The Admin menu endpoints are admins-only too.
+
+{
+    var lbPath = Path.Combine(Path.GetTempPath(), $"flappy-lb-admin-{Guid.NewGuid():N}.json");
+    var chatPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-admin-{Guid.NewGuid():N}.json");
+    var accountsPath = Path.Combine(Path.GetTempPath(), $"flappy-acc-admin-{Guid.NewGuid():N}.json");
+    var recordsPath = Path.Combine(Path.GetTempPath(), $"flappy-records-admin-{Guid.NewGuid():N}.json");
+    var flapsPath = Path.Combine(Path.GetTempPath(), $"flappy-flaps-admin-{Guid.NewGuid():N}.json");
+    var accounts = new Accounts(accountsPath);
+    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(lbPath), chat: new Chat(chatPath),
+        accounts: accounts, records: new CrewRecords(recordsPath), stats: new Stats(flapsPath));
+    await app.StartAsync();
+    var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+    var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
+
+    // Matt is a default admin: signup grants the flag and /api/auth/me serves it.
+    var cookies = new CookieContainer();
+    using var http = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
+    var up = await http.PostAsync("/api/auth/signup",
+        new StringContent("""{"name":"Matt","password":"hunter2"}""", Encoding.UTF8, "application/json"));
+    Check(up.IsSuccessStatusCode, "admin test: signup succeeds");
+    var meDoc = JsonDocument.Parse(await http.GetStringAsync("/api/auth/me")).RootElement;
+    Check(meDoc.GetProperty("admin").GetBoolean(), "default admin Matt carries the admin flag");
+    var cookie = cookies.GetCookies(new Uri(url)).Single(c => c.Name == Accounts.CookieName).ToString();
+
+    // The admin menu is admins-only over HTTP: guests get 401, signed-in
+    // non-admins get 403 (and cannot promote anyone).
+    using (var guestHttp = new HttpClient { BaseAddress = new Uri(url) })
+        Check((await guestHttp.GetAsync("/api/admin/admins")).StatusCode == HttpStatusCode.Unauthorized,
+            "the admin list rejects guests");
+    await http.PostAsync("/api/auth/signup",
+        new StringContent("""{"name":"Norm","password":"hunter2"}""", Encoding.UTF8, "application/json"));
+    Check((await http.GetAsync("/api/admin/admins")).StatusCode == HttpStatusCode.Forbidden,
+        "the admin list rejects signed-in non-admins");
+    var promoteAsNorm = await http.PostAsync("/api/admin/admins",
+        new StringContent("""{"name":"Norm"}""", Encoding.UTF8, "application/json"));
+    Check(promoteAsNorm.StatusCode == HttpStatusCode.Forbidden, "promoting is rejected for non-admins");
+
+    // Matt signs back in and promotes Norm through the menu; the promotions
+    // are validated server-side (unknown name, already-admin, blank).
+    await http.PostAsync("/api/auth/login",
+        new StringContent("""{"name":"Matt","password":"hunter2"}""", Encoding.UTF8, "application/json"));
+    var add = await http.PostAsync("/api/admin/admins",
+        new StringContent("""{"name":"Norm"}""", Encoding.UTF8, "application/json"));
+    var addDoc = JsonDocument.Parse(await add.Content.ReadAsStringAsync()).RootElement;
+    Check(add.IsSuccessStatusCode && addDoc.GetProperty("name").GetString() == "Norm",
+        "an admin can promote an existing account");
+    var listDoc = JsonDocument.Parse(await http.GetStringAsync("/api/admin/admins")).RootElement;
+    var admins = listDoc.GetProperty("admins").EnumerateArray().Select(a => a.GetString()).ToList();
+    Check(admins.Contains("Matt") && admins.Contains("Norm"), "the promoted admin shows up in the list");
+    Check(!(await http.PostAsync("/api/admin/admins",
+        new StringContent("""{"name":"Norm"}""", Encoding.UTF8, "application/json"))).IsSuccessStatusCode,
+        "promoting an existing admin fails with a message");
+    Check(!(await http.PostAsync("/api/admin/admins",
+        new StringContent("""{"name":"Ghost"}""", Encoding.UTF8, "application/json"))).IsSuccessStatusCode,
+        "promoting a nonexistent account fails");
+
+    // ---- over WebSockets ----
+    // Matt (signed in via the handshake cookie) joins alone: an "empty" lobby.
+    var admin = new WsClient();
+    await admin.Connect(wsUrl, cookie);
+    await admin.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Matt" });
+    await admin.RecvType("joined");
+    await admin.RecvType("lobby");
+
+    // A non-admin peer, joined and NOT ready.
+    var norm = new WsClient();
+    await norm.Connect(wsUrl);
+    await norm.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Norm" });
+    await norm.RecvType("joined");
+
+    // Their adminStart must be ignored. An observer proves
+    // the silence: it waits for the lobby broadcast showing Matt ready (the
+    // sync point — everything sent before it, including Norm's adminStart,
+    // has been processed by then), then confirms no roundStart follows. The
+    // timed-out receive aborts the observer's socket (a ClientWebSocket
+    // quirk), so the observer is disposable by design — the real clients
+    // never see a timeout.
+    var obs = new WsClient();
+    await obs.Connect(wsUrl);
+    await obs.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Obs" });
+    await obs.RecvType("joined");
+    await norm.Send(new Protocol.AdminStartMsg());
+    await admin.Send(new Protocol.ReadyMsg { Ready = true });
+    await obs.RecvType("lobby", predicate: m => m.GetProperty("players").EnumerateArray()
+        .Any(p => p.GetProperty("name").GetString() == "Matt" && p.GetProperty("ready").GetBoolean()));
+    var nonAdminStarted = false;
+    try { await obs.RecvType("roundStart", 700); nonAdminStarted = true; }
+    catch (TimeoutException) { /* the expected silence */ }
+    Check(!nonAdminStarted, "a non-admin's adminStart never starts a round");
+    obs.Dispose();
+
+    // The admin force-starts with Norm not ready: the round begins for both.
+    await admin.Send(new Protocol.AdminStartMsg());
+    var rsA = await admin.RecvType("roundStart", 5000);
+    var rsN = await norm.RecvType("roundStart", 5000);
+    Check(rsA.GetProperty("roundId").GetInt32() == rsN.GetProperty("roundId").GetInt32(),
+        "an admin starts the round even when not everyone is ready");
+    await admin.RecvType("roundResult", 30000);   // nobody flies: both birds drop
+
+    // Empty lobby: with Norm gone, the admin alone still starts a solo race.
+    norm.Dispose();
+    await Task.Delay(300);   // let the leave + lobby broadcast settle
+    await admin.Send(new Protocol.AdminStartMsg());
+    var rsSolo = await admin.RecvType("roundStart", 5000);
+    Check(rsSolo.GetProperty("roundId").GetInt32() > 0,
+        "an admin starts a round with an empty lobby (solo race)");
+    await admin.RecvType("roundResult", 30000);
+
+    admin.Dispose();
+    await app.StopAsync();
+    File.Delete(lbPath);
+    File.Delete(chatPath);
+    File.Delete(accountsPath);
+    File.Delete(recordsPath);
+    File.Delete(flapsPath);
 }
 
 // ============ 3d. latency probe + bogus flap frames can't wedge a round ============
@@ -809,6 +943,56 @@ await MultiplayerTimingTests.CheckEndurance(Check);
     Check(p is { Level: >= 10, Skin: "pigeon" } && p.Xp == reloaded.GetProfile("zed")!.Xp,
         "XP and equipped skin persist across restarts");
     Check(reloaded.GetProfile("Nobody") is null, "unknown accounts have no profile");
+    File.Delete(path);
+}
+
+// ---- admins: Matt and Greg are admins by default; more come via AddAdmin ----
+{
+    var path = Path.Combine(Path.GetTempPath(), $"flappy-admin-test-{Guid.NewGuid():N}.json");
+    var acc = new Accounts(path);
+    Check(acc.Signup("Matt", "pw").Error is null && acc.Signup("Greg", "pw").Error is null,
+        "default admin signups succeed");
+    acc.Signup("Norm", "pw");
+    Check(acc.IsAdmin("Matt") && acc.IsAdmin("GREG"),
+        "Matt and Greg are admins out of the box (case-insensitive)");
+    Check(!acc.IsAdmin("Norm") && !acc.IsAdmin(null), "ordinary accounts (and guests) are not admins");
+    Check(acc.AddAdmin("norm") is { Ok: true, Name: "Norm" }, "an existing account can be promoted");
+    Check(acc.IsAdmin("NORM"), "the promotion sticks (case-insensitive lookup)");
+    Check(!acc.AddAdmin("Norm").Ok, "promoting an existing admin reports it");
+    Check(!acc.AddAdmin("Ghost").Ok, "promoting a nonexistent account is rejected");
+    Check(!acc.AddAdmin("  ").Ok, "promoting a blank name is rejected");
+    Check(acc.AdminNames().SequenceEqual(new[] { "Greg", "Matt", "Norm" }),
+        "AdminNames lists every admin, alphabetical");
+    Check(acc.GetProfile("Matt") is { Admin: true } && acc.GetProfile("Norm") is { Admin: true },
+        "the profile carries the admin flag");
+
+    // "Server restart": the flags survive.
+    var reloaded = new Accounts(path);
+    Check(reloaded.IsAdmin("Matt") && reloaded.IsAdmin("Norm") && !reloaded.IsAdmin("Ghost"),
+        "admin flags survive a restart");
+
+    // A hand-edited or restored file that lost the flag gets it back on load.
+    var seedPath = Path.Combine(Path.GetTempPath(), $"flappy-admin-seed-{Guid.NewGuid():N}.json");
+    File.WriteAllText(seedPath, """[{"Name":"Matt","PasswordHash":"x","Admin":false}]""");
+    Check(new Accounts(seedPath).IsAdmin("Matt"),
+        "a file that lost the flag re-grants default admins on load");
+    File.Delete(seedPath);
+    File.Delete(path);
+}
+
+// ---- flap counter: accumulates in memory and persists through restarts ----
+{
+    var path = Path.Combine(Path.GetTempPath(), $"flappy-stats-test-{Guid.NewGuid():N}.json");
+    using (var stats = new Stats(path))
+    {
+        Check(stats.Flaps == 0, "a fresh flap counter starts at zero");
+        stats.AddFlaps();
+        stats.AddFlaps(4);
+        Check(stats.Flaps == 5, "flaps accumulate");
+        stats.Flush();
+    }
+    using (var reloaded = new Stats(path))
+        Check(reloaded.Flaps == 5, "the flap total survives a restart");
     File.Delete(path);
 }
 

@@ -17,6 +17,7 @@ let ws = null;
 let myName = '';
 let myPlayerId = null;
 let accountName = '';         // signed-in account name (empty for guests)
+let myAdmin = false;          // signed-in account carries the admin flag (server-verified)
 let roundStarted = false;
 let myReady = false;
 // True while I'm in the spectator slot: watching the round live, no ready-up,
@@ -75,6 +76,10 @@ function applyAccountUI() {
   $('account-name').hidden = !signedIn;
   $('btn-logout').hidden = !signedIn;
   $('level-plate').hidden = !signedIn;
+  // The Admin button (and the in-lobby Force Start buttons) are admins-only.
+  // The server re-checks adminship on every admin action, so this is about
+  // not showing controls regular players should never see — not a gate.
+  $('btn-admin').hidden = !myAdmin;
   // The global chat is signed-in only: guests can read the transcript, but
   // the composer is locked until they log in (the server rejects guest posts).
   chatInput.disabled = !signedIn;
@@ -104,6 +109,7 @@ async function refreshAccount() {
     if (res.ok) {
       const d = await res.json();
       accountName = d.name || '';
+      myAdmin = !!d.admin;
       account = accountName ? {
         name: d.name,
         level: d.level || 0,
@@ -112,8 +118,8 @@ async function refreshAccount() {
         xpForNextLevel: d.xpForNextLevel || 0,
         skin: d.skin || 'default',
       } : null;
-    } else { accountName = ''; account = null; }
-  } catch { accountName = ''; account = null; }
+    } else { accountName = ''; account = null; myAdmin = false; }
+  } catch { accountName = ''; account = null; myAdmin = false; }
   applyAccountUI();
 }
 
@@ -164,6 +170,7 @@ $('btn-logout').addEventListener('click', async () => {
   try { await fetch('/api/auth/logout', { method: 'POST' }); } catch { }
   accountName = '';
   account = null;
+  myAdmin = false;
   myName = '';
   applyAccountUI();
 });
@@ -237,6 +244,7 @@ function show(name) {
   $('join').hidden = name !== 'join';
   $('leaderboard').hidden = name !== 'leaderboard';
   $('skins').hidden = name !== 'skins';
+  $('admin').hidden = name !== 'admin';
   if (name === 'menu') { $('results').hidden = true; $('sidebar').hidden = true; $('readyup').hidden = true; syncMenuName(); refreshChat(); }
 }
 
@@ -319,6 +327,75 @@ async function showSkins() {
     list.append(card);
   }
 }
+
+// ---------- admin menu (red button, admins only) ----------
+// Who is admin + promote more admins. The server re-checks the session's
+// admin flag on every call, so a stale/hidden button can't do anything.
+async function showAdmin() {
+  show('admin');
+  $('admin-err').textContent = '';
+  $('admin-name').value = '';
+  await refreshAdminList();
+  $('admin-name').focus();
+}
+
+async function refreshAdminList() {
+  const list = $('admin-list');
+  list.textContent = '';
+  let admins = [];
+  try {
+    const res = await fetch('/api/admin/admins');
+    if (res.status === 401 || res.status === 403) {
+      showToast('Admins only.');
+      show('menu');
+      return;
+    }
+    admins = (await res.json()).admins || [];
+  } catch { /* fall through: show the empty state below */ }
+  if (!admins.length) {
+    const empty = document.createElement('span');
+    empty.className = 'admin-chip empty';
+    empty.textContent = 'No admins found.';
+    list.append(empty);
+    return;
+  }
+  for (const name of admins) {
+    const chip = document.createElement('span');
+    chip.className = 'admin-chip';
+    chip.textContent = name;
+    list.append(chip);
+  }
+}
+
+async function addAdmin() {
+  const name = $('admin-name').value.trim();
+  $('admin-err').textContent = '';
+  if (!name) { $('admin-err').textContent = 'Enter a username to promote.'; return; }
+  const btn = $('btn-admin-add');
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/admin/admins', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok) {
+      showToast(`${d.name} is now an admin`);
+      $('admin-name').value = '';
+      await refreshAdminList();
+    } else {
+      $('admin-err').textContent = d.error || 'Could not add that admin.';
+    }
+  } catch {
+    $('admin-err').textContent = 'Could not reach the server.';
+  }
+  btn.disabled = false;
+}
+
+$('btn-admin').addEventListener('click', showAdmin);
+$('btn-admin-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
+$('admin-form').addEventListener('submit', e => { e.preventDefault(); addAdmin(); });
 
 // ---------- leaderboard ----------
 const leaderboardButtons = [...$('lb-categories').querySelectorAll('button')];
@@ -479,6 +556,38 @@ openChatStream();
 setInterval(() => {
   if (!$('menu').hidden && Date.now() - lastChatPush > 10000) refreshChat();
 }, 4000);
+
+// ---------- main-menu plates: users online + all-time flap count ----------
+// Near-real time over server-sent events (the same pattern as chat): the
+// stream pushes the moment either number changes. A slow poll remains as a
+// fallback for networks that can't hold the stream open, and it only runs
+// while the menu is up and the stream has been quiet.
+function paintStats(d) {
+  $('stat-online-count').textContent = Number(d.players || 0).toLocaleString();
+  $('stat-flap-count').textContent = Number(d.flaps || 0).toLocaleString();
+}
+let lastStatsPush = 0;
+function openStatsStream() {
+  try {
+    const es = new EventSource('/api/stats/stream');
+    es.onmessage = e => {
+      lastStatsPush = Date.now();
+      try { paintStats(JSON.parse(e.data)); } catch { }
+    };
+    // On error the browser reconnects on its own; nothing to do here.
+  } catch { /* no EventSource: the fallback poll below covers the plates */ }
+}
+async function refreshStats() {
+  try {
+    const res = await fetch('/api/stats');
+    if (res.ok) paintStats(await res.json());
+  } catch { /* server unreachable: keep whatever is on screen */ }
+}
+openStatsStream();
+refreshStats();
+setInterval(() => {
+  if (!$('menu').hidden && Date.now() - lastStatsPush > 10000) refreshStats();
+}, 5000);
 
 function startSP() {
   mp = false;
@@ -758,6 +867,9 @@ function refreshReadyup() {
   $('btn-readyup').hidden = mySpectating;
   $('btn-spectate').hidden = mySpectating;
   $('btn-join-next-ru').hidden = !mySpectating;
+  // Admins keep the red Force Start button whatever their slot: pressing it
+  // pulls them into the round and starts it for everyone.
+  $('btn-force-start-ru').hidden = !myAdmin;
   $('readyup-hint').textContent = mySpectating
     ? 'You’re spectating — hit “Join next game” to fly the next round.'
     : lobbyMode === ENDURANCE
@@ -856,6 +968,8 @@ function renderResults(standings) {
   // "Join next game" button instead.
   $('btn-ready').hidden = mySpectating;
   $('btn-join-next-rs').hidden = !mySpectating;
+  // Admins get the red Force Start button on the results screen too.
+  $('btn-force-start-rs').hidden = !myAdmin;
   $('results').hidden = false;
   stampResultsReady();
 }
@@ -1031,6 +1145,14 @@ function joinNextGame() {
 $('btn-join-next').addEventListener('click', joinNextGame);
 $('btn-join-next-ru').addEventListener('click', joinNextGame);
 $('btn-join-next-rs').addEventListener('click', joinNextGame);
+
+// Admin force start (red button): start the round right now — empty lobby or
+// not-yet-ready players included. The server re-checks adminship from the
+// session account and ignores this from anyone else, so hiding the button is
+// presentation, not the gate.
+function forceStart() { send({ type: 'adminStart' }); }
+$('btn-force-start-ru').addEventListener('click', forceStart);
+$('btn-force-start-rs').addEventListener('click', forceStart);
 
 // ---------- game loop ----------
 // Rendering runs on requestAnimationFrame, i.e. vsync: the game draws once

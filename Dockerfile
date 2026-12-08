@@ -20,5 +20,7 @@ ENV LEADERBOARD_FILE=/app/data/leaderboard.json
 ENV CHAT_FILE=/app/data/chat.json
 # Player accounts (hashed passwords + session tokens) in the same volume.
 ENV ACCOUNTS_FILE=/app/data/accounts.json
+# All-time flap counter (main-menu plate) in the same volume.
+ENV FLAPS_FILE=/app/data/flaps.json
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "FlappyServer.dll"]

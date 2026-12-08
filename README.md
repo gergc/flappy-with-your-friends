@@ -66,6 +66,12 @@ WebSocket upgrade support — ready-made Caddy/nginx configs are in
   + `/api/chat` (set `CHAT_FILE` to relocate the chat history file)
   + `/api/auth/*` accounts (set `ACCOUNTS_FILE` to relocate the accounts
   file; passwords stored as PBKDF2 hashes).
+  + `/api/stats` (set `FLAPS_FILE` to relocate the all-time flap counter;
+  it persists through restarts and streams live to the main menu).
+  Matt and Greg are admins by default (re-granted on every load); admins get
+  the red Admin menu (promote more via `/api/admin/admins`) and red Force
+  Start buttons that begin a multiplayer round at any time — an empty lobby
+  or before everyone is ready included.
   Render audio assets with `dotnet run -- --render-assets <wwwroot>`.
 - `FlappyTest` — test suite, including a live two-client WebSocket lobby test.
 - `Dockerfile` — multi-stage build; `PORT` env overrides 8080.

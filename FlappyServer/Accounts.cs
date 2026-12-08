@@ -34,7 +34,21 @@ public class Accounts
         public long Xp { get; set; }
         /// <summary>Id of the equipped bird skin (see Skins.cs).</summary>
         public string Skin { get; set; } = Skins.DefaultId;
+        /// <summary>
+        /// Admins get the red force-start buttons and the Admin menu. Seeded
+        /// for the default admins below (on load AND signup) and granted to
+        /// more through the Admin menu; persisted with the account.
+        /// </summary>
+        public bool Admin { get; set; }
     }
+
+    /// <summary>
+    /// Accounts that are admins out of the box, matched case-insensitively on
+    /// every load and signup — the owners keep their keys even if the flag is
+    /// ever lost from accounts.json. More admins are added through the Admin
+    /// menu (POST /api/admin/admins).
+    /// </summary>
+    public static readonly string[] DefaultAdmins = ["Matt", "Greg"];
 
     public sealed class Session
     {
@@ -46,7 +60,7 @@ public class Accounts
     public sealed record AuthResult(string? Name, string Token, string? Error);
 
     /// <summary>Level/skin snapshot for one account (what /api/auth/me serves).</summary>
-    public sealed record Profile(string Name, int Level, long Xp, long XpIntoLevel, long XpForNextLevel, string Skin);
+    public sealed record Profile(string Name, int Level, long Xp, long XpIntoLevel, long XpForNextLevel, string Skin, bool Admin);
     public sealed record LevelEntry(string Name, int Level, long Xp);
 
     /// <summary>Result of crediting one run's XP to an account.</summary>
@@ -112,7 +126,7 @@ public class Accounts
         {
             if (_accounts.ContainsKey(name))
                 return new AuthResult(null, "", "That username is taken.");
-            var acc = new Account { Name = name, PasswordHash = HashPassword(password) };
+            var acc = new Account { Name = name, PasswordHash = HashPassword(password), Admin = IsDefaultAdmin(name) };
             var token = NewToken();
             acc.Sessions.Add(new Session { TokenHash = HashToken(token), CreatedUtc = DateTime.UtcNow });
             _accounts[name] = acc;
@@ -198,6 +212,52 @@ public class Accounts
         }
     }
 
+    // ---- admins ----
+
+    private static bool IsDefaultAdmin(string name) =>
+        DefaultAdmins.Any(d => string.Equals(name, d, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>True when the account exists and carries the admin flag.</summary>
+    public bool IsAdmin(string? name)
+    {
+        name = CleanName(name);
+        if (name.Length == 0) return false;
+        lock (_lock) return _accounts.TryGetValue(name, out var acc) && acc.Admin;
+    }
+
+    /// <summary>Every admin's account name, alphabetical (for the Admin menu).</summary>
+    public List<string> AdminNames()
+    {
+        lock (_lock)
+        {
+            return _accounts.Values.Where(a => a.Admin)
+                .Select(a => a.Name)
+                .OrderBy(n => n, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        }
+    }
+
+    /// <summary>
+    /// Promote an existing account to admin (the Admin menu's "add admin").
+    /// The target must already have an account — you can't promote a name
+    /// nobody has signed up with yet.
+    /// </summary>
+    public (bool Ok, string Name, string? Error) AddAdmin(string? name)
+    {
+        name = CleanName(name);
+        if (name.Length == 0) return (false, "", "Pick a username to promote.");
+        lock (_lock)
+        {
+            if (!_accounts.TryGetValue(name, out var acc))
+                return (false, name, $"No account named '{name}' yet — they need to sign up first.");
+            if (acc.Admin)
+                return (false, acc.Name, $"{acc.Name} is already an admin.");
+            acc.Admin = true;
+            Save();
+            return (true, acc.Name, null);
+        }
+    }
+
     /// <summary>
     /// Credit a completed run to the account (server-authoritative: only ever
     /// called with the session-resolved name). Returns null for guests.
@@ -244,7 +304,8 @@ public class Accounts
         return new Profile(acc.Name, level, acc.Xp,
             acc.Xp - XpForLevel(level),
             level >= MaxLevel ? 0 : XpToNext(level),
-            Skins.Find(acc.Skin) is null ? Skins.DefaultId : acc.Skin);
+            Skins.Find(acc.Skin) is null ? Skins.DefaultId : acc.Skin,
+            acc.Admin);
     }
 
     private void TrimSessions(Account acc)
@@ -296,10 +357,15 @@ public class Accounts
             if (!File.Exists(_path)) return;
             var list = JsonSerializer.Deserialize<List<Account>>(File.ReadAllText(_path));
             if (list is null) return;
+            bool seeded = false;
             foreach (var acc in list)
             {
                 var name = CleanName(acc.Name);
                 if (name.Length == 0 || string.IsNullOrEmpty(acc.PasswordHash)) continue;
+                // Default admins keep their powers even if accounts.json was
+                // hand-edited or restored from an older backup.
+                var admin = acc.Admin || IsDefaultAdmin(name);
+                seeded |= admin && !acc.Admin;
                 _accounts[name] = new Account
                 {
                     Name = name,
@@ -307,9 +373,11 @@ public class Accounts
                     Sessions = acc.Sessions?.Where(s => !string.IsNullOrEmpty(s.TokenHash)).ToList() ?? new List<Session>(),
                     Xp = Math.Max(0, acc.Xp),
                     Skin = Skins.Find(acc.Skin)?.Id ?? Skins.DefaultId,
+                    Admin = admin,
                 };
                 TrimSessions(_accounts[name]);
             }
+            if (seeded) Save();
         }
         catch { /* corrupt or unreadable file: start fresh rather than crash */ }
     }

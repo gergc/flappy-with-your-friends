@@ -17,7 +17,8 @@ public static class Bootstrap
         new(System.Text.Json.JsonSerializerDefaults.Web);
 
     public static WebApplication Create(Action<string>? log = null, string? url = null,
-        Leaderboard? leaderboard = null, Chat? chat = null, Accounts? accounts = null, CrewRecords? records = null)
+        Leaderboard? leaderboard = null, Chat? chat = null, Accounts? accounts = null, CrewRecords? records = null,
+        Stats? stats = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -29,7 +30,14 @@ public static class Bootstrap
         chat ??= new Chat();
         accounts ??= new Accounts();
         records ??= new CrewRecords();
-        var hub = new GameHub(log ?? (msg => Console.WriteLine($"[flappy] {msg}")), leaderboard, accounts, records);
+        stats ??= new Stats();
+        var hub = new GameHub(log ?? (msg => Console.WriteLine($"[flappy] {msg}")), leaderboard, accounts, records, stats);
+
+        // Users online right now: one open chat stream per browser tab (the
+        // stream rides along with the page through menu and game), with the
+        // live WebSocket roster as a fallback for networks where the stream
+        // never opened. The max avoids double-counting the players in a lobby.
+        int OnlinePlayers() => Math.Max(stats.Viewers, hub.PlayerCount());
 
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
         app.UseDefaultFiles();
@@ -64,7 +72,7 @@ public static class Bootstrap
             var name = ResolveAccountName(ctx, accounts);
             if (name is null) return Results.Unauthorized();
             var p = accounts.GetProfile(name)!;
-            return Results.Json(new { name = p.Name, level = p.Level, xp = p.Xp, xpIntoLevel = p.XpIntoLevel, xpForNextLevel = p.XpForNextLevel, skin = p.Skin });
+            return Results.Json(new { name = p.Name, level = p.Level, xp = p.Xp, xpIntoLevel = p.XpIntoLevel, xpForNextLevel = p.XpForNextLevel, skin = p.Skin, admin = p.Admin });
         });
 
         // Bird-skin catalog (public): id + display name + unlock level.
@@ -120,9 +128,10 @@ public static class Bootstrap
         // closing an idle connection.
         app.MapGet("/api/chat/stream", async (HttpContext ctx, CancellationToken ct) =>
         {
-            ctx.Response.ContentType = "text/event-stream";
-            ctx.Response.Headers.CacheControl = "no-cache";
-            ctx.Response.Headers["X-Accel-Buffering"] = "no";   // no proxy buffering
+            // Every open stream is one user attached to the game right now
+            // (the stream rides along with the page). The online counter on
+            // the main menu reads this.
+            stats.AddViewers(1);
             long sent = -1;
             try
             {
@@ -144,7 +153,70 @@ public static class Bootstrap
                 }
             }
             catch { /* client went away */ }
+            finally { stats.AddViewers(-1); }
         });
+
+        // ---- live server stats (main-menu plates, top left) ----
+        // users online + the all-time flap total. GET for the polling
+        // fallback; the SSE stream pushes changes the moment they happen so
+        // the plates tick in near-real time while the menu is up.
+        app.MapGet("/api/stats", () => Results.Json(new { players = OnlinePlayers(), flaps = stats.Flaps }));
+
+        app.MapGet("/api/stats/stream", async (HttpContext ctx, CancellationToken ct) =>
+        {
+            ctx.Response.ContentType = "text/event-stream";
+            ctx.Response.Headers.CacheControl = "no-cache";
+            ctx.Response.Headers["X-Accel-Buffering"] = "no";   // no proxy buffering
+            long sentPlayers = -1, sentFlaps = -1;
+            try
+            {
+                while (!ct.IsCancellationRequested)
+                {
+                    var players = OnlinePlayers();
+                    var flaps = stats.Flaps;
+                    if (players != sentPlayers || flaps != sentFlaps)
+                    {
+                        sentPlayers = players;
+                        sentFlaps = flaps;
+                        var json = System.Text.Json.JsonSerializer.Serialize(new { players, flaps }, WebJson);
+                        await ctx.Response.WriteAsync($"data: {json}\n\n", ct);
+                    }
+                    else
+                    {
+                        await ctx.Response.WriteAsync(": ping\n\n", ct);
+                    }
+                    await ctx.Response.Body.FlushAsync(ct);
+                    await Task.Delay(400, ct);
+                }
+            }
+            catch { /* client went away */ }
+        });
+
+        // ---- admin menu: who is admin, promote more ----
+        // Both endpoints are admins-only: the session cookie must resolve to
+        // an account carrying the admin flag. Guests get 401, signed-in
+        // non-admins get 403.
+        app.MapGet("/api/admin/admins", (HttpContext ctx) =>
+        {
+            var name = ResolveAccountName(ctx, accounts);
+            if (name is null) return Results.Unauthorized();
+            if (!accounts.IsAdmin(name)) return Results.Json(new { error = "Admins only." }, statusCode: StatusCodes.Status403Forbidden);
+            return Results.Json(new { admins = accounts.AdminNames() });
+        });
+
+        app.MapPost("/api/admin/admins", (Func<HttpContext, Task<IResult>>)(async ctx =>
+        {
+            var name = ResolveAccountName(ctx, accounts);
+            if (name is null) return Results.Unauthorized();
+            if (!accounts.IsAdmin(name)) return Results.Json(new { error = "Admins only." }, statusCode: StatusCodes.Status403Forbidden);
+            AdminPost? post;
+            try { post = await ctx.Request.ReadFromJsonAsync<AdminPost>(); }
+            catch { return Results.BadRequest(); }
+            var (ok, promoted, error) = accounts.AddAdmin(post?.Name);
+            return ok
+                ? Results.Json(new { name = promoted })
+                : Results.BadRequest(new { error = error ?? "Could not add that admin." });
+        }));
 
         app.MapGet("/health", () => Results.Json(new { ok = true, players = hub.PlayerCount() }));
 
@@ -250,4 +322,5 @@ public static class Bootstrap
     private sealed record ChatPost(string? Name, string? Text);
     private sealed record AuthPost(string? Name, string? Password);
     private sealed record SkinPost(string? Skin);
+    private sealed record AdminPost(string? Name);
 }

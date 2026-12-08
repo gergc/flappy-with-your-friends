@@ -20,6 +20,13 @@
       <button id="btn-logout" class="glossy alt small" hidden>Log out</button>
     </div>
 
+    <!-- live server plates, top left: users online + the all-time flap count
+         (near-real time via /api/stats/stream, polled as a fallback) -->
+    <div id="menu-stats">
+      <div class="stat-plate" title="Users online right now">👥 <span id="stat-online-count">…</span> online</div>
+      <div class="stat-plate" title="Flaps registered on this server, all time">🐦 <span id="stat-flap-count">…</span> flaps</div>
+    </div>
+
     <h1 class="title">FLAPPY WITH<br>YOUR FRIENDS</h1>
     <p class="byline">a game by matt and greg</p>
     <!-- level + XP plate (signed-in accounts only; level is account-bound) -->
@@ -35,6 +42,8 @@
       <button id="btn-skins" class="glossy alt">Skins</button>
       <button id="btn-lb" class="glossy alt">Leaderboard</button>
       <button id="btn-settings" class="glossy alt">Settings</button>
+      <!-- admins only: red so it reads as an admin-only control -->
+      <button id="btn-admin" class="glossy danger" hidden>Admin</button>
     </div>
     <button id="btn-mute" class="glossy alt" title="Mute" aria-label="Mute">🔊</button>
     <div id="app-version"></div>
@@ -88,6 +97,9 @@
             <option value="race">Race</option>
             <option value="endurance">Endurance Co-op</option>
           </select></label>
+          <!-- admins only (red): start the round now, even before everyone is ready -->
+          <button id="btn-force-start-rs" class="glossy danger" hidden
+            title="Admin: start the round now, regardless of ready state">Force Start</button>
           <button id="btn-join-next-rs" class="glossy alt" hidden>Join next game</button>
           <button id="btn-ready" class="glossy">Run it back</button>
           <div class="results-subrow">
@@ -109,6 +121,10 @@
             <option value="race">Race</option>
             <option value="endurance">Endurance Co-op</option>
           </select></label>
+          <!-- admins only (red): start the round now — empty lobby or
+               not-yet-ready players included -->
+          <button id="btn-force-start-ru" class="glossy danger" hidden
+            title="Admin: start the round now, regardless of ready state">Force Start</button>
           <button id="btn-join-next-ru" class="glossy alt" hidden>Join next game</button>
           <button id="btn-readyup" class="glossy alt">Not Ready</button>
           <button id="btn-spectate" class="glossy">Spectate</button>
@@ -161,6 +177,21 @@
     <div id="skin-list"></div>
     <div class="menu-buttons">
       <button id="btn-skins-back" class="glossy">Back</button>
+    </div>
+  </div>
+
+  <!-- ============ admin menu (admins only — the red button on the main screen) ============ -->
+  <div id="admin" class="screen" hidden>
+    <h1 class="title small">ADMIN</h1>
+    <p class="foot">Admins can start multiplayer rounds at any time — an empty lobby or before everyone is ready included. The Force Start button is red so it always reads as an admin-only control.</p>
+    <div id="admin-list" aria-label="Current admins"></div>
+    <form id="admin-form" autocomplete="off">
+      <input id="admin-name" maxlength="16" placeholder="Username to promote" aria-label="Username to promote" spellcheck="false">
+      <button id="btn-admin-add" class="glossy danger" type="submit">Add Admin</button>
+    </form>
+    <p id="admin-err" class="err" role="alert"></p>
+    <div class="menu-buttons">
+      <button id="btn-admin-back" class="glossy">Back</button>
     </div>
   </div>
 

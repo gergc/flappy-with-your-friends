@@ -33,6 +33,7 @@ public static class Protocol
                 "passControl" => JsonSerializer.Deserialize<PassControlMsg>(line, Json),
                 "score" => JsonSerializer.Deserialize<ScoreMsg>(line, Json),
                 "startRound" => new StartRoundMsg(),
+                "adminStart" => new AdminStartMsg(),
                 "ready" => JsonSerializer.Deserialize<ReadyMsg>(line, Json),
                 "roundState" => JsonSerializer.Deserialize<RoundStateMsg>(line, Json),
                 "flapSound" => JsonSerializer.Deserialize<FlapSoundMsg>(line, Json),
@@ -96,6 +97,13 @@ public static class Protocol
         public bool Finished { get; set; }
     }
     public class StartRoundMsg : Message { public override string Type => "startRound"; }
+    /// <summary>
+    /// Client -&gt; server: an ADMIN asks for the round to start right now,
+    /// regardless of ready state and the minimum player count. The server
+    /// re-checks adminship from the session account and ignores the message
+    /// from anyone else — the red button is a convenience, not the gate.
+    /// </summary>
+    public class AdminStartMsg : Message { public override string Type => "adminStart"; }
     /// <summary>Client -> server: player toggles ready in the waiting room.</summary>
     public class ReadyMsg : Message
     {

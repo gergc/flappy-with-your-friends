@@ -22,9 +22,9 @@ docker run -d --name flappy --restart unless-stopped -p 8080:8080 \
   -v /mnt/user/appdata/flappy:/app/data flappy:latest
 ```
 
-(The volume keeps the leaderboard, the global chat history, and player
-accounts across container rebuilds — see `LEADERBOARD_FILE` / `CHAT_FILE` /
-`ACCOUNTS_FILE` in the Dockerfile.)
+(The volume keeps the leaderboard, the global chat history, player accounts,
+and the all-time flap counter across container rebuilds — see `LEADERBOARD_FILE`
+/ `CHAT_FILE` / `ACCOUNTS_FILE` / `FLAPS_FILE` in the Dockerfile.)
 
 Or in the unRAID UI: Docker tab → Add Container →
 - Repository: `flappy:latest` (after building on the box, or push to a registry)
