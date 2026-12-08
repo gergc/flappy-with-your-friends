@@ -567,6 +567,30 @@ test('A run can start directly at the fastest recorded music phase', () => {
   assert.deepEqual(clips, [['entry', 4, 0], ['entry', 0, 0]]);
 });
 
+test('Title loop timing starts on the first repeat of the decoded audio', () => {
+  const audio = new AudioEngine();
+  const duration = 11.375;
+  audio.buf.title = { duration };
+  audio.mode = 'track';
+  audio.cur = { name: 'title' };
+  audio._titleStartAt = 2;
+  audio.ctx = { state: 'running', currentTime: 1.75 };
+  assert.equal(audio.titleLoopAge(), null);
+  audio.ctx.currentTime = 2 + duration - 0.01;
+  assert.equal(audio.titleLoopAge(), null);
+  audio.ctx.currentTime = 2 + duration;
+  assert.equal(audio.titleLoopAge(), 0);
+  audio.ctx.currentTime = 2 + duration + 0.25;
+  assert.equal(audio.titleLoopAge(), 0.25);
+  audio.ctx.currentTime = 2 + 2 * duration + 0.5;
+  assert.equal(audio.titleLoopAge(), 0.5);
+  audio.ctx.state = 'suspended';
+  assert.equal(audio.titleLoopAge(), null);
+  audio.ctx.state = 'running';
+  audio.cur.name = 'lobby';
+  assert.equal(audio.titleLoopAge(), null);
+});
+
 function orderedDelay(pattern) {
   const queue = [];
   let n = 0, through = 0;

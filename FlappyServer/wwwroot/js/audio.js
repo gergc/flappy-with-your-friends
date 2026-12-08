@@ -104,15 +104,24 @@ export class AudioEngine {
 
   resume() { if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); }
 
-  // ---- title beat clock (menu logo pulses to the music) ----
-  // Returns fractional beats elapsed since the title track started, using the
-  // AudioContext clock (sample-accurate); null when the title isn't the
-  // current track or audio hasn't started.
+  // The beat pulse and the loop effect both follow the decoded title track.
+  titleElapsed() {
+    if (this.ctx?.state !== 'running' || this._titleStartAt == null) return null;
+    if (this.mode !== 'track' || this.cur?.name !== 'title') return null;
+    return Math.max(0, this.ctx.currentTime - this._titleStartAt);
+  }
+
   titleBeats() {
-    if (!this.ctx || this._titleStartAt == null) return null;
-    if (this.mode !== 'track' || !this.cur || this.cur.name !== 'title') return null;
-    if (this.ctx.state !== 'running') return null;
-    return Math.max(0, (this.ctx.currentTime - this._titleStartAt) * TITLE_BPM / 60);
+    const elapsed = this.titleElapsed();
+    return elapsed == null ? null : elapsed * TITLE_BPM / 60;
+  }
+
+  // Null on the original pass. Subsequent passes start at the actual loop
+  // boundary, including any difference between the BPM and the sample length.
+  titleLoopAge() {
+    const elapsed = this.titleElapsed();
+    const duration = this.buf.title?.duration;
+    return elapsed != null && duration > 0 && elapsed >= duration ? elapsed % duration : null;
   }
 
   // ---- master mute ----

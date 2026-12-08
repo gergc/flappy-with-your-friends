@@ -24,6 +24,10 @@ body { background: #123; }
   z-index: 1;
 }
 .title.small { font-size: clamp(32px, 8vmin, 64px); }
+#menu .title.loop-colors {
+  -webkit-text-stroke-color: #183e59;
+  text-shadow: 0 4px 0 #183e59, 0 0 16px rgba(121,230,255,.5), 0 8px 18px rgba(0,0,0,.35);
+}
 
 /* "a game by matt and greg" — small credit under the main title, echoing the
    title's tilt and warm palette. Dark burnt-orange text (the title's own
@@ -37,6 +41,13 @@ body { background: #123; }
   color: #8a4a12;
   text-shadow: 0 1px 0 rgba(255,251,232,.65), 0 2px 6px rgba(0,0,0,.18);
   transform: rotate(-2deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .byline { animation: byline-rock 2.4s ease-in-out infinite alternate; }
+}
+@keyframes byline-rock {
+  from { transform: rotate(-2deg); }
+  to { transform: rotate(2deg); }
 }
 
 .menu-buttons { display: flex; flex-direction: column; gap: 14px; margin-top: 6vmin; z-index: 1; }
@@ -529,14 +540,11 @@ body { background: #123; }
   gap: 10px; padding-bottom: 5px;
 }
 .round-panel .game-actions {
-  display: flex; justify-content: center; gap: clamp(4px, 1.4vw, 10px);
-  width: min(100%, 540px);
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px;
+  width: min(100%, 220px);
 }
 .game-actions .glossy, .round-admin {
   min-width: 0; min-height: 44px; padding: 7px 10px; border-radius: 10px; font-size: 15px;
-}
-.round-panel .game-actions .glossy {
-  flex: 1; max-width: 132px; padding-inline: 4px; font-size: clamp(12px, 3.8vw, 15px);
 }
 .game-actions button:focus-visible, .round-admin:focus-visible {
   outline: 2px solid #fff1ce; outline-offset: 3px;
@@ -692,4 +700,8 @@ body { background: #123; }
   .round-panel .ru-score { grid-area: 3 / 2; }
   .round-panel .ru-flaps { grid-area: 3 / 3; justify-self: end; }
   .round-panel > :is(#standings, #readyup-players) { width: min(100%, 294px); }
+}
+
+@media (max-width: 719px) and (max-height: 620px) {
+  .round-screen { position: fixed; }
 }

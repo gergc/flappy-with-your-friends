@@ -1564,21 +1564,47 @@ $('btn-skins-back').addEventListener('click', () => { show('menu'); if (audio.ct
 $('btn-lb').addEventListener('click', showLeaderboard);
 $('btn-lb-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
 
-// ---------- menu: logo pulses to the title track's beat ----------
+// ---------- menu: beat pulse and title loop colors ----------
 // The title.wav is a four-on-the-floor anthem at TITLE_BPM; while the main
 // menu is up, the logo punches on every beat, phase-locked to the audio
 // clock when the music is running (free-running the same tempo before the
 // first user gesture unlocks audio).
 const menuTitle = document.querySelector('#menu .title');
+const titleLetters = [];
+for (const text of [...menuTitle.childNodes]) {
+  if (text.nodeType !== Node.TEXT_NODE) continue;
+  const letters = Array.from(text.textContent, character => {
+    if (!character.trim()) return character;
+    const letter = document.createElement('span');
+    letter.textContent = character;
+    titleLetters.push(letter);
+    return letter;
+  });
+  text.replaceWith(...letters);
+}
+const TITLE_LOOP_COLORS = ['#8aeaff', '#c8abff', '#96f5d0', '#9dbfff'];
 const motionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 let menuTitleTransform = '';
+let titleColorStep = -1;
+function updateTitleColors(step) {
+  if (step === titleColorStep) return;
+  titleColorStep = step;
+  menuTitle.classList.toggle('loop-colors', step >= 0);
+  const colors = TITLE_LOOP_COLORS;
+  titleLetters.forEach((letter, i) => {
+    letter.style.color = step < 0 ? '' : colors[(i + step) % colors.length];
+  });
+}
+
 function animateMenu(nowMs) {
-  if (!menuTitle) return;
   const hidden = $('menu').hidden || motionPreference?.matches;
   if (hidden) {
     if (menuTitleTransform) { menuTitle.style.transform = ''; menuTitleTransform = ''; }
+    updateTitleColors(-1);
     return;
   }
+  const loopAge = audio.titleLoopAge();
+  updateTitleColors(loopAge != null && loopAge < 1 ? Math.floor(loopAge * TITLE_LOOP_COLORS.length) : -1);
   let beats = audio.titleBeats();
   if (beats == null) beats = (nowMs / 1000) * TITLE_BPM / 60;   // pre-gesture free-run
   const punch = Math.pow(1 - (beats % 1), 3);   // sharp hit on the beat, fast decay

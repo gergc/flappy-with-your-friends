@@ -28,7 +28,7 @@
       <div class="stat-plate" title="Flaps registered on this server, all time">🐦 <span id="stat-flap-count">…</span> flaps</div>
     </div>
 
-    <h1 class="title">FLAPPY WITH<br>YOUR FRIENDS</h1>
+    <h1 class="title" aria-label="Flappy With Your Friends">FLAPPY WITH<br>YOUR FRIENDS</h1>
     <p class="byline">a game by matt and greg</p>
     <!-- level + XP plate (signed-in accounts only; level is account-bound) -->
     <div id="level-plate" hidden>
@@ -97,8 +97,7 @@
            copy of it instead (this one hides while an overlay is up). -->
       <button id="btn-join-next" class="glossy alt join-float" hidden>Join next game</button>
 
-      <!-- round results: lives inside the field so it centers on the play area,
-           not the whole window (the sidebar sits outside field-wrap) -->
+      <!-- Round results center over the playfield on larger viewports. -->
       <div id="results" class="screen round-screen" hidden>
         <div class="round-panel">
           <h1 class="title small">ROUND OVER</h1>
