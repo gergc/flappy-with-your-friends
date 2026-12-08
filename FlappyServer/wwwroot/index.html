@@ -62,9 +62,10 @@
       <button id="btn-menu" class="corner" title="Back to menu">Menu</button>
       <div id="coop-controls" hidden>
         <span id="coop-status" aria-live="polite"></span>
+        <span id="crew-best"></span>
         <div id="coop-pass" hidden>
           <select id="coop-target" aria-label="Teammate to receive control"></select>
-          <button id="btn-pass-control" class="glossy alt">Pass control</button>
+          <button id="btn-pass-control" class="glossy alt" aria-keyshortcuts="P">Pass <kbd>P</kbd></button>
         </div>
       </div>
       <!-- spectator slot control: visible only while spectating a LIVE round,
@@ -88,7 +89,7 @@
             <option value="endurance">Endurance Co-op</option>
           </select></label>
           <button id="btn-join-next-rs" class="glossy alt" hidden>Join next game</button>
-          <button id="btn-ready" class="glossy alt">Not Ready</button>
+          <button id="btn-ready" class="glossy">Run it back</button>
           <div class="results-subrow">
             <button id="btn-settings-rs" class="results-menu-btn" title="Settings">⚙ Settings</button>
             <button id="btn-results-menu" class="results-menu-btn">Main Menu</button>
@@ -156,7 +157,7 @@
   </div>
 
   <!-- transient notification (XP earned / level up), floats above everything -->
-  <div id="toast" hidden></div>
+  <div id="toast" role="status" hidden></div>
 
   <!-- ============ settings overlay ============ -->
   <div id="settings" class="overlay" hidden>

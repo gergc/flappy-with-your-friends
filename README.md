@@ -16,9 +16,11 @@ controls and collision geometry.
 
 In multiplayer, the lobby host chooses **Race** or **Endurance Co-op** before
 readying up. Endurance starts with at least two players and gives everyone
-one bird and one score. The pilot can select a teammate and use **Pass
-control** at any time before a crash. The course stays at its starting speed,
-gap and spacing for the entire run. Team runs have their own round result.
+one bird and one score. The pilot can select a teammate and pass control
+with **P** or the **Pass** button. The course stays at its starting speed,
+gap and spacing for the entire run. Each starting crew has a saved best
+score, separate from the Race leaderboard. Use **Run it back** in the
+results to ready up for a rematch.
 
 One Docker container is the whole game: an ASP.NET Core app serving the web
 client (WebGL + WebAudio) and the WebSocket lobby server on a single port.

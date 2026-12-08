@@ -318,6 +318,7 @@ body { background: #123; }
   from { opacity: 0; transform: translateX(-50%) translateY(-12px); }
   to   { opacity: 1; transform: translateX(-50%) translateY(0); }
 }
+@media (prefers-reduced-motion: reduce) { #toast { animation: none; } }
 
 /* ---------- game ---------- */
 #game { flex-direction: row; background: #0b2530; gap: 0; }
@@ -333,6 +334,12 @@ body { background: #123; }
 }
 #coop-pass { display: flex; align-items: center; gap: 6px; }
 #coop-pass .glossy { padding: 6px 10px; min-width: 0; font-size: 14px; }
+#crew-best { color: #aee3df; white-space: nowrap; }
+#coop-pass kbd {
+  margin-inline-start: 3px; padding: 0 4px; border-radius: 3px;
+  font: inherit; color: #132c35; background: #d8f4ef;
+}
+@media (pointer: coarse) { #coop-pass kbd { display: none; } }
 #coop-target, [data-round-mode] {
   max-width: 100%; padding: 5px 8px; border-radius: 7px; border: 1px solid #71919c;
   color: #f3fbff; background: #193f4b; font: inherit;

@@ -103,7 +103,16 @@ internal static class MultiplayerTimingTests
         using var spectator = new TestSocket();
         var store = Directory.CreateTempSubdirectory("flappy-endurance-");
         var leaderboard = new Leaderboard(Path.Combine(store.FullName, "scores.json"));
-        var hub = new GameHub(_ => { }, leaderboard, new Accounts(Path.Combine(store.FullName, "accounts.json")));
+        var recordsPath = Path.Combine(store.FullName, "endurance.json");
+        var records = new CrewRecords(recordsPath);
+        var crew = CrewRecords.Key([(null, "Pilot"), (null, "Crew")]);
+        check(crew == CrewRecords.Key([(null, "crew"), (null, "PILOT")])
+            && crew != CrewRecords.Key([("pilot", "Pilot"), (null, "Crew")]),
+            "crew records normalize join order and case and distinguish accounts from guests");
+        records.Submit(crew, 4);
+        records.Submit(crew, 3);
+        check(new CrewRecords(recordsPath).Best(crew) == 4, "the higher crew best survives reopening the store");
+        var hub = new GameHub(_ => { }, leaderboard, new Accounts(Path.Combine(store.FullName, "accounts.json")), records);
         var sessions = new[] { hub.HandleAsync(first), hub.HandleAsync(second), hub.HandleAsync(spectator) };
         async Task<int> Join(TestSocket socket, string name)
         {
@@ -139,6 +148,8 @@ internal static class MultiplayerTimingTests
             check(start.GetProperty("mode").GetString() == Protocol.Endurance && watch.GetProperty("spectating").GetBoolean()
                 && Pilot(initial) == firstId && Epoch(initial) == 1 && initial.GetProperty("players").GetArrayLength() == 1,
                 "Endurance has one shared bird, an initial pilot, and a spectator slot");
+            check(initial.GetProperty("team").GetProperty("bestScore").GetInt32() == 4,
+                "Endurance loads the starting crew's best without including spectators");
 
             first.Input(new Protocol.PassControlMsg { RoundId = roundId, ControlEpoch = 1, PlayerId = spectatorId });
             second.Input(new Protocol.PassControlMsg { RoundId = roundId, ControlEpoch = 1, PlayerId = firstId });
@@ -179,8 +190,23 @@ internal static class MultiplayerTimingTests
                 && Frame(takeover) >= Frame(flown), "pilot disconnect hands off without restarting the run");
             var result = await spectator.Receive("roundResult", token);
             var state = result.GetProperty("state");
+            var crashed = Bird(state, firstId);
+            var impact = crashed.GetProperty("impact");
+            double edge = impact.GetProperty("edgeY").GetDouble();
+            double y = impact.GetProperty("y").GetDouble();
+            bool matchesCollision = impact.GetProperty("surface").GetString() switch
+            {
+                "ground" => edge == GameSim.WorldHeight - GameSim.GroundHeight && y + GameSim.BirdRadius >= edge,
+                "ceiling" => edge == 0 && y + GameSim.BirdRadius < edge,
+                "upperPipe" => impact.TryGetProperty("pipeX", out _) && y - GameSim.BirdRadius < edge,
+                "lowerPipe" => impact.TryGetProperty("pipeX", out _) && y + GameSim.BirdRadius > edge,
+                _ => false,
+            };
+            check(matchesCollision && impact.GetProperty("x").GetDouble() == crashed.GetProperty("x").GetDouble()
+                && state.GetProperty("team").GetProperty("bestScore").GetInt32() == 4 && records.Best(crew) == 4,
+                "the authoritative team crash includes the impact and preserves the starting crew's best");
             check(state.GetProperty("players").GetArrayLength() == 1
-                && Bird(state, firstId).TryGetProperty("deathFrame", out _)
+                && crashed.TryGetProperty("deathFrame", out _)
                 && result.GetProperty("standings").EnumerateArray().Select(p => p.GetProperty("playerId").GetInt32())
                     .SequenceEqual(new[] { secondId })
                 && leaderboard.Top(10).Count == 0, "one crash ends the team run and leaves the Race leaderboard alone");

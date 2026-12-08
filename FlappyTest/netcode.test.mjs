@@ -102,12 +102,14 @@ test('a suspended client resumes from the new course and only confirmed death en
   while (server.frame < round.sim.frame) server.step();
   assert.deepEqual(capture(round.sim).course, capture(server).course);
   assert.ok(round.flap(at(server.frame)));
-  const death = capture(server, { deathFrame: server.frame - 4, y: 65, angle: 0.25, score: 4 });
+  const impact = { surface: 'upperPipe', x: server.worldX(), y: 65, edgeY: 77, pipeX: server.worldX() - 8 };
+  const death = capture(server, { deathFrame: server.frame - 4, y: 65, angle: 0.25, score: 4, impact });
   assert.ok(round.reconcile(death, at(server.frame), true));
   assert.equal(round.sim.state, PHASE.Dead);
   assert.equal(round.sim.deathWorldX, death.players[0].x);
   assert.equal(round.sim.birdY, 65);
   assert.equal(round.sim.birdAngle, 0.25, 'the final pose comes from the server');
+  assert.deepEqual(round.sim.impact, impact, 'the collision marker uses the server impact');
   assert.equal(round.sim.score, 4);
   assert.equal(round.flap(at(server.frame + 1)), null);
 });
@@ -164,7 +166,7 @@ test('Endurance prediction uses a single score and discards commands when pilot 
   course.fixedDifficulty = true;
   course.birdY = 230;
   course.setBirdVelocity(0);
-  const state = { ...capture(course, { score: 7 }), team: { pilotId: 1, controlEpoch: 1, playerIds: [1, 2] } };
+  const state = { ...capture(course, { score: 7 }), team: { pilotId: 1, controlEpoch: 1, playerIds: [1, 2], bestScore: 9 } };
   for (const client of [a, b, observer]) {
     assert.ok(client.reconcile(state, at(820)));
     assert.equal(client.sim.score, 7);
@@ -183,6 +185,22 @@ test('Endurance prediction uses a single score and discards commands when pilot 
   assert.equal(a.reconcile(state, at(821)), false);
   assert.deepEqual(b.flap(at(821)), { type: 'flap', roundId: start.roundId, seq: 1, frame: b.sim.frame, controlEpoch: 2 });
   assert.equal(b.sim.score, 7);
+  assert.equal(b.team.bestScore, 9);
+});
+
+test('the solo crash marker identifies the pipe edge that hit the original bird radius', () => {
+  const sim = new Sim(42);
+  sim.state = PHASE.Playing;
+  sim.birdY = 300 + BIRD_R - 1;
+  sim.pipes = [{ X: BIRD_X, GapY: 300, Gap: 160, passed: false }];
+  sim.step();
+  assert.equal(sim.state, PHASE.Dead);
+  assert.deepEqual(sim.impact, {
+    surface: 'upperPipe', x: sim.worldX(), y: sim.birdY, edgeY: 300, pipeX: BIRD_X,
+  });
+  const impact = sim.impact;
+  sim.step();
+  assert.equal(sim.impact, impact);
 });
 
 test('each equipped species has a distinct finite 3D mesh', () => {
