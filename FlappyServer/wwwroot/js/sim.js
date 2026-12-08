@@ -20,6 +20,10 @@ export class Sim {
     this.seed = BigInt.asUintN(32, BigInt(seed));
     this.startYOffset = 0;
     this.multiplayer = false;
+    // Visible world width in world px. Widescreen views (main.js fit()) are
+    // wider than W, so SP pipe culling must keep pipes until they leave the
+    // wider view instead of the 360-wide play column.
+    this.viewW = W;
     this.reset();
   }
 
@@ -118,7 +122,13 @@ export class Sim {
         this.score++;
       }
     }
-    const cullAt = this.multiplayer ? -MULTIPLAYER_PIPE_HISTORY : -10;
+    // SP: a pipe stays in the list until it is fully off the LEFT edge of the
+    // view. Widescreen renders the world shifted right by (viewW - W)
+    // (render.js drawPipes: x = p.X + (viewW - W)), so the left edge in sim
+    // coordinates is W - viewW, not 0. Culling at a fixed -10 deleted pipes
+    // while they were still visible on wide screens; MP keeps a long history
+    // instead because the spectate camera can pan back over flown course.
+    const cullAt = this.multiplayer ? -MULTIPLAYER_PIPE_HISTORY : (W - this.viewW) - 10;
     this.pipes = this.pipes.filter(p => p.X + PIPE_W >= cullAt);
 
     // Multiplayer only predicts motion. The server decides collisions and score.

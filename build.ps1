@@ -1,5 +1,5 @@
 param(
-    [string]$Version = "1.9.8",
+    [string]$Version = "1.9.9",
     [switch]$SkipDocker
 )
 $ErrorActionPreference = "Stop"

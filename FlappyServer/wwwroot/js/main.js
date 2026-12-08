@@ -928,6 +928,10 @@ function loop(now) {
 
   // Snapshots make recovery from a suspended tab independent of wall-clock backlog.
   dtMs = Math.max(0, dtMs);
+  // SP pipe culling must know the visible world width: widescreen views are
+  // wider than W, and pipes drawn in the extra margin must not be deleted
+  // while still on screen (fit() updates viewW on resize).
+  sim.viewW = viewW;
   if (round) {
     round.advance(now);
     sim.roundFrame = round.timeline(now);
