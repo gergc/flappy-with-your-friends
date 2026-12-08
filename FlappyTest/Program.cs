@@ -279,9 +279,9 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var a = new WsClient(); var b = new WsClient();
     await a.Connect(wsUrl, annCookie); await b.Connect(wsUrl, bobCookie);
 
-    await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Ann" });
+    await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Ann" });
     var aId = (await a.RecvType("joined")).GetProperty("playerId").GetInt32();
-    await b.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Bob" });
+    await b.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Bob" });
     var bId = (await b.RecvType("joined")).GetProperty("playerId").GetInt32();
     Check(aId != bId, "joined clients get stable distinct IDs");
     var lobby0 = await a.RecvType("lobby");
@@ -311,7 +311,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     // used to hang everyone on the "round over" screen forever.
     var c = new WsClient();
     await c.Connect(wsUrl);
-    await c.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Late" });
+    await c.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Late" });
     await c.RecvType("joined");
 
     var state = await b.RecvType("roundState");
@@ -586,15 +586,15 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var d = new WsClient(); var e = new WsClient();
     using var departingPeer = new WsClient();
     await d.Connect(wsUrl); await e.Connect(wsUrl);
-    await d.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Dana" });
+    await d.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Dana" });
     await d.RecvType("joined");
     await d.Send(new Protocol.ReadyMsg { Ready = true });
     await departingPeer.Connect(wsUrl);
-    await departingPeer.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Departing" });
+    await departingPeer.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Departing" });
     await departingPeer.RecvType("joined");
     await departingPeer.Send(new Protocol.ReadyMsg { Ready = true });
     var interrupted = await d.RecvType("roundStart");
-    await e.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Eli" });
+    await e.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Eli" });
     await e.RecvType("joined");
     d.Dispose();
     departingPeer.Dispose();
@@ -604,7 +604,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await e.Send(new Protocol.ReadyMsg { Ready = true });
     using var replacement = new WsClient();
     await replacement.Connect(wsUrl);
-    await replacement.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Replacement" });
+    await replacement.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Replacement" });
     await replacement.RecvType("joined");
     await replacement.Send(new Protocol.ReadyMsg { Ready = true });
     var rd2 = await e.RecvType("roundStart", 15000);
@@ -643,12 +643,12 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var a = new WsClient();
     await a.Connect(wsUrl, cookie);
     // The join message claims a guest name; the handshake cookie must win.
-    await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Impostor" });
+    await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Impostor" });
     await a.RecvType("joined");
     await a.Send(new Protocol.ReadyMsg { Ready = true });
     using var wing = new WsClient();
     await wing.Connect(wsUrl);
-    await wing.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Wing" });
+    await wing.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Wing" });
     await wing.RecvType("joined");
     await wing.Send(new Protocol.ReadyMsg { Ready = true });
     var ra = await a.RecvType("roundStart");
@@ -692,12 +692,12 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 
     var spec = new WsClient();
     await spec.Connect(wsUrl);
-    await spec.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Spec" });
+    await spec.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Spec" });
     await spec.RecvType("joined");
 
     var pilot = new WsClient();
     await pilot.Connect(wsUrl);
-    await pilot.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Pilot" });
+    await pilot.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Pilot" });
     await pilot.RecvType("joined");
 
     // Spec opts into the spectator slot (the waiting room's "Spectate"
@@ -708,7 +708,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await pilot.Send(new Protocol.ReadyMsg { Ready = true });
     using var wing = new WsClient();
     await wing.Connect(wsUrl);
-    await wing.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Wing" });
+    await wing.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Wing" });
     await wing.RecvType("joined");
     await wing.Send(new Protocol.ReadyMsg { Ready = true });
     var rs1 = await pilot.RecvType("roundStart", 15000);
@@ -723,7 +723,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await Task.Delay(900);
     var joiner = new WsClient();
     await joiner.Connect(wsUrl);
-    await joiner.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Late2" });
+    await joiner.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Late2" });
     await joiner.RecvType("joined");
     var lobbyJ = await joiner.RecvType("lobby", 5000);
     var lateMe = lobbyJ.GetProperty("players").EnumerateArray()
@@ -883,14 +883,14 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     // Matt (signed in via the handshake cookie) joins alone: an "empty" lobby.
     var admin = new WsClient();
     await admin.Connect(wsUrl, cookie);
-    await admin.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Matt" });
+    await admin.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Matt" });
     await admin.RecvType("joined");
     await admin.RecvType("lobby");
 
     // A non-admin peer, joined and NOT ready.
     var norm = new WsClient();
     await norm.Connect(wsUrl);
-    await norm.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Norm" });
+    await norm.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Norm" });
     await norm.RecvType("joined");
     var crownLobby = await norm.RecvType("lobby");
     Check(crownLobby.GetProperty("players").EnumerateArray().All(p =>
@@ -906,7 +906,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     // never see a timeout.
     var obs = new WsClient();
     await obs.Connect(wsUrl);
-    await obs.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Obs" });
+    await obs.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Obs" });
     await obs.RecvType("joined");
     await norm.Send(new Protocol.AdminStartMsg());
     await admin.Send(new Protocol.ReadyMsg { Ready = true });
@@ -966,9 +966,32 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         Check(error.GetProperty("reason").GetString()!.Contains("Reload"), "an old client is prompted to reload");
     }
 
+    // Stale release builds are refused too: correct protocol version but an
+    // outdated Build stamp means the tab is running old code, so the join is
+    // rejected until the player reloads.
+    using (var stale = new WsClient())
+    {
+        await stale.Connect(wsUrl);
+        await stale.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = "0.0.0", Name = "Stale" });
+        var error = await stale.RecvType("error");
+        Check(error.GetProperty("reason").GetString()!.Contains("Reload"), "a stale release build is refused until it reloads");
+    }
+
+    // The served index.html stamps the current release onto the client's asset
+    // URLs, so a version bump changes every URL and browsers/proxies pull the
+    // fresh bundle on the next page open. (Skipped when the test host has no
+    // wwwroot — the production container always does.)
+    if (File.Exists(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "index.html")))
+    {
+        using var http = new HttpClient { BaseAddress = new Uri(url) };
+        var page = await http.GetStringAsync("/");
+        Check(page.Contains($"js/main.js?v={Uri.EscapeDataString(Bootstrap.ResolveVersion())}"),
+            "index.html cache-busts the client bundle with the current version");
+    }
+
     using var a = new WsClient();
     await a.Connect(wsUrl);
-    await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Pinger" });
+    await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Pinger" });
     await a.RecvType("joined");
     await a.Send(new Protocol.PingMsg { T = 42 });
     var pong = await a.RecvType("pong");
@@ -979,7 +1002,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await a.Send(new Protocol.ReadyMsg { Ready = true });
     using var peer = new WsClient();
     await peer.Connect(wsUrl);
-    await peer.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Peer" });
+    await peer.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Peer" });
     await peer.RecvType("joined");
     await peer.Send(new Protocol.ReadyMsg { Ready = true });
     var rs = await a.RecvType("roundStart");

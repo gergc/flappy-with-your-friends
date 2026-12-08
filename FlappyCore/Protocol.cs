@@ -69,6 +69,12 @@ public static class Protocol
         public override string Type => "join";
         public string Name { get; set; } = "";
         public int Version { get; set; }
+        /// <summary>Release build the client was served with. The server stamps
+        /// its current version onto the client's script URL (js/main.js?v=X.Y.Z)
+        /// and the client reads it back from its own URL; the hub refuses joins
+        /// from stale or missing builds so an outdated bundle can't play against
+        /// new server code.</summary>
+        public string Build { get; set; } = "";
     }
     public class FlapMsg : Message
     {

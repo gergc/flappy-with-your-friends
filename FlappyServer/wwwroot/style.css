@@ -711,3 +711,20 @@ body { background: #123; }
 @media (max-width: 719px) and (max-height: 620px) {
   .round-screen { position: fixed; }
 }
+
+/* ---------- force-update overlay (blocks play until the player reloads) ---------- */
+#update-gate {
+  position: fixed; inset: 0; z-index: 100;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(8, 14, 22, .88);
+  backdrop-filter: blur(2px);
+}
+.update-gate-card {
+  max-width: 420px; margin: 20px; padding: 28px 30px;
+  text-align: center; color: #eef3f7;
+  background: #16222e; border: 1px solid #2c3e50; border-radius: 16px;
+  box-shadow: 0 18px 50px rgba(0,0,0,.5);
+}
+.update-gate-card h2 { margin: 0 0 10px; font-size: 24px; }
+.update-gate-card p { margin: 0 0 20px; line-height: 1.5; color: #b9c7d4; }
+.update-gate-card .glossy { padding: 10px 26px; font-size: 16px; border-radius: 12px; }

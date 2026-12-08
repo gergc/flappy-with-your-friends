@@ -33,7 +33,7 @@ public static class Bootstrap
         stats ??= new Stats();
         settings ??= new Settings();
         app.Lifetime.ApplicationStopped.Register(stats.Dispose);
-        var hub = new GameHub(log ?? (msg => ServerLog.Info($"[flappy] {msg}")), leaderboard, accounts, records, stats);
+        var hub = new GameHub(log ?? (msg => ServerLog.Info($"[flappy] {msg}")), leaderboard, accounts, records, stats, ResolveVersion());
 
         // Users online right now: one open chat stream per browser tab (the
         // stream rides along with the page through menu and game), with the
@@ -43,6 +43,34 @@ public static class Bootstrap
         int OnlinePlayers() => Math.Max(stats.Viewers, Math.Max(hub.PlayerCount(), stats.Pollers()));
 
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
+
+        // Serve index.html with this deploy's version stamped onto its asset
+        // URLs (js/main.js?v=X.Y.Z). index.html is no-store, so every page open
+        // sees the current stamp; when the version changes, the asset URLs change
+        // with it, so browsers AND caching proxies fetch the fresh client instead
+        // of serving yesterday's bundle — no hard reload needed. main.js reads the
+        // stamp back from its own URL to notice a stale tab (and reports it on
+        // join, where the hub refuses outdated builds).
+        app.Use(async (ctx, next) =>
+        {
+            var path = ctx.Request.Path;
+            if (!path.Equals("/", StringComparison.Ordinal)
+                && !path.Equals("/index.html", StringComparison.OrdinalIgnoreCase))
+            {
+                await next();
+                return;
+            }
+            var file = Path.Combine(app.Environment.ContentRootPath, "wwwroot", "index.html");
+            if (!File.Exists(file)) { await next(); return; }
+            var v = Uri.EscapeDataString(ResolveVersion());
+            var html = (await File.ReadAllTextAsync(file))
+                .Replace("href=\"style.css\"", $"href=\"style.css?v={v}\"")
+                .Replace("src=\"js/main.js\"", $"src=\"js/main.js?v={v}\"");
+            ctx.Response.ContentType = "text/html; charset=utf-8";
+            ctx.Response.Headers.CacheControl = "no-store";
+            await ctx.Response.WriteAsync(html);
+        });
+
         app.UseDefaultFiles();
         // no-cache: browsers must revalidate on every load (ETag/Last-Modified
         // still allow cheap 304s). Without this they heuristically cache the
@@ -355,7 +383,10 @@ public static class Bootstrap
         return app;
     }
 
-    private static string ResolveVersion()
+    /// <summary>The release build players must be on: APP_VERSION override, else
+    /// the assembly's informational version. Public so the test harness can stamp
+    /// matching builds onto its simulated joins.</summary>
+    public static string ResolveVersion()
     {
         var env = Environment.GetEnvironmentVariable("APP_VERSION");
         if (!string.IsNullOrWhiteSpace(env)) return env.Trim();

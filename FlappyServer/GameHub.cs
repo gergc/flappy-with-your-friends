@@ -5,7 +5,7 @@ using FlappyCore;
 namespace FlappyServer;
 
 /// <summary>Runs the authoritative simulation for the multiplayer lobby.</summary>
-public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Accounts accounts, CrewRecords? records = null, Stats? stats = null)
+public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Accounts accounts, CrewRecords? records = null, Stats? stats = null, string? serverVersion = null)
 {
     private const int CountdownLeadMs = 600;
     private const int ReadyGraceMs = 250;
@@ -117,6 +117,16 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             if (join.Version != Protocol.MultiplayerVersion)
             {
                 await SendErrorAsync(socket, "Multiplayer updated. Reload the page to join.");
+                return;
+            }
+            // Release-version gate: the client reports the build it was served
+            // (stamped onto its script URL by the server). A stale or missing
+            // build means outdated client code, so refuse the join and make the
+            // player reload before they can play. serverVersion null = check off
+            // (used by the test harness when it wants to exercise joins freely).
+            if (serverVersion is not null && join.Build != serverVersion)
+            {
+                await SendErrorAsync(socket, "New version available. Reload the page to play.");
                 return;
             }
 

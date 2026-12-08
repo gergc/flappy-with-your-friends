@@ -8,6 +8,12 @@ import { AudioEngine, MUSIC_MAX_LEVEL, TITLE_BPM } from './audio.js';
 
 const $ = id => document.getElementById(id);
 const audio = new AudioEngine();
+
+// The release build this page was served with. Bootstrap stamps every deploy's
+// version onto the script URL (js/main.js?v=X.Y.Z), so reading it back from our
+// own URL tells us whether the bundle running in this tab is current. Empty when
+// the page wasn't served through the server's index (direct/dev access).
+const MY_BUILD = new URL(import.meta.url).searchParams.get('v') || '';
 const soloResults = $('solo-results');
 
 // ---------- state ----------
@@ -824,7 +830,7 @@ function connect() {
   const socket = ws = new WebSocket(proto + location.host + '/ws');
   socket.onopen = () => {
     if (ws !== socket) return;
-    send({ type: 'join', name: myName, version: MULTIPLAYER_VERSION });
+    send({ type: 'join', name: myName, version: MULTIPLAYER_VERSION, build: MY_BUILD });
     pingTick(performance.now());
   };
   socket.onmessage = e => {
@@ -1832,11 +1838,43 @@ $('account-name').addEventListener('click', () => openProfile(accountName));
 
 // ---------- version badge (bottom-left of the landing page) ----------
 // Numeric versions get the "v" prefix (v2.0.2); named releases like
-// "2.0 RC3" print as-is.
+// "2.0 RC3" print as-is. The same one-shot check gates play: if the server's
+// version differs from the build stamp this bundle was served with, the tab is
+// running stale code and a blocking overlay forces a reload before playing.
 fetch('api/version')
   .then(r => (r.ok ? r.json() : null))
-  .then(d => { if (d && d.version) $('app-version').textContent = /^\d+(\.\d+)*$/.test(d.version) ? 'v' + d.version : d.version; })
+  .then(d => {
+    if (!d || !d.version) return;
+    $('app-version').textContent = formatVersion(d.version);
+    if (MY_BUILD && d.version !== MY_BUILD) showUpdateGate(d.version);
+  })
   .catch(() => { });
+
+function formatVersion(v) { return /^\d+(\.\d+)*$/.test(v) ? 'v' + v : v; }
+
+// Full-screen "you must update" overlay: covers every control so nothing is
+// playable until the player reloads (the reloaded page is always served the
+// fresh bundle). The hub independently refuses the WebSocket join for stale
+// builds, so this can't be sidestepped.
+function showUpdateGate(latest) {
+  if ($('update-gate')) return;
+  const el = document.createElement('div');
+  el.id = 'update-gate';
+  const card = document.createElement('div');
+  card.className = 'update-gate-card';
+  const h = document.createElement('h2');
+  h.textContent = 'New version available';
+  const p = document.createElement('p');
+  p.textContent = `The server updated to ${formatVersion(latest)}. Reload to get the latest version before you play.`;
+  const btn = document.createElement('button');
+  btn.className = 'glossy';
+  btn.textContent = 'Reload now';
+  btn.addEventListener('click', () => location.reload());
+  card.append(h, p, btn);
+  el.appendChild(card);
+  document.body.appendChild(el);
+  btn.focus();
+}
 
 // Browsers need a gesture before audio: the first tap OR keypress starts the
 // theme. Browsers that already allow autoplay for this origin (common after
