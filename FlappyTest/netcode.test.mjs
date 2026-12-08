@@ -13,6 +13,7 @@ import { MULTIPLAYER_VERSION, ServerClock, RoundPrediction, ghostPosition, ghost
 import { drawOverlay, ScoreFeedback } from '../FlappyServer/wwwroot/js/render.js';
 import { birdModel, wingBeat } from '../FlappyServer/wwwroot/js/birds.js';
 import { DEPTH_Y, bakeMeshSprite, makeMesh } from '../FlappyServer/wwwroot/js/mesh.js';
+import { WorldRenderer } from '../FlappyServer/wwwroot/js/world3d.js';
 
 const start = { roundId: 10, seed: 1234, startAtMs: 5000, startYOffset: 0, spectating: false };
 const at = frame => frame * 1000 / TICK + 0.01;
@@ -277,6 +278,37 @@ test('a flap drives one downstroke and recovery, then returns to the resting win
   assert.equal(wingBeat(flap + TICK * 0.24, flap), 0);
   solo.reset();
   assert.equal(solo.flapFrame, null);
+});
+
+test('the title picks three to six clouds, keeps their layout stable, and animates wings more slowly', t => {
+  let random = 0.01;
+  t.mock.method(Math, 'random', () => random);
+  const canvas = { getContext: () => null };
+  const sparse = new WorldRenderer(canvas, { transparent: true });
+  random = 0.95;
+  const dense = new WorldRenderer(canvas, { transparent: true });
+  assert.equal(sparse.titleClouds.length, 3);
+  assert.equal(dense.titleClouds.length, 6);
+  assert.notEqual(sparse.titleClouds[0].y, dense.titleClouds[0].y);
+
+  const width = 320;
+  sparse.drawMenuForeground(width, 0);
+  const clouds = sparse.objects.slice(2, 5);
+  const resting = birdModel('cardinal');
+  assert.equal(sparse.objects[5].mesh, resting);
+
+  sparse.drawMenuForeground(width, 0.35);
+  assert.equal(wingBeat(TICK * 0.35, 0), 0);
+  assert.notEqual(sparse.objects[5].mesh, resting, 'the title is still recovering at 350 ms');
+  sparse.drawMenuForeground(width, 0.35, false);
+  assert.equal(sparse.objects[5].mesh, resting, 'reduced motion draws resting wings at the same phase');
+
+  sparse.drawMenuForeground(width, 2);
+  for (const [i, cloud] of sparse.objects.slice(2, 5).entries()) {
+    assert.equal(cloud.y, clouds[i].y);
+    assert.ok(cloud.x > 0 && cloud.x < width);
+    assert.ok(Math.abs(cloud.x - clouds[i].x) > 0 && Math.abs(cloud.x - clouds[i].x) < 12);
+  }
 });
 
 test('rounded meshes share lighting at their seams and retain hard edges at pipe caps', () => {

@@ -1,11 +1,12 @@
-import { BIRD_X, BIRD_R, GROUND, H, PHASE, PIPE_W, W, clampBirdAngle } from './sim.js';
-import { birdModel } from './birds.js';
+import { BIRD_X, BIRD_R, GROUND, H, PHASE, PIPE_W, TICK, W, clampBirdAngle } from './sim.js';
+import { birdModel, wingBeat } from './birds.js';
 import { DEPTH_Y, bakeMeshSprite, makeMesh } from './mesh.js';
 
 const FLOOR = H - GROUND;
 const RIM_HEIGHT = 19;
 const TUBE_INSET = 12;
 const TITLE_SKINS = ['cardinal', 'pigeon', 'albatross', 'default', 'quetzalcoatlus', 'robin'];
+const TITLE_WING_SPEED = 0.4;
 const SUN_DEPTH = -350;
 const SPRITE_VARIANTS = 12;
 const sky = new Float32Array([
@@ -51,6 +52,19 @@ const stone = makeMesh(m => m.oval(0, 0, 0, 7, 2.5, 1.5, '#b39376', 0.16, 3, 6))
 const tube = makeMesh(m => m.cylinder(30, 18, '#47ac83'));
 const rim = makeMesh(m => m.cylinder(33, 21, '#7bc792'));
 const band = makeMesh(m => m.cylinder(31, 19, '#2b806b'));
+
+function makeTitleClouds() {
+  const count = 3 + Math.floor(Math.random() * 4);
+  // Randomize within horizontal lanes so even a narrow screen gets clouds
+  // spread across the sky. Keep their drift inside those lanes.
+  return Array.from({ length: count }, (_, i) => ({
+    position: (i + 0.25 + Math.random() * 0.5) / count,
+    y: 70 + Math.random() * 160,
+    size: 0.58 + Math.random() * 0.38,
+    rate: 0.07 + Math.random() * 0.06,
+    phase: Math.random() * Math.PI * 2,
+  }));
+}
 
 function shader(gl, type, source) {
   const id = gl.createShader(type);
@@ -103,6 +117,7 @@ export class WorldRenderer {
     this.transparent = transparent;
     this.revision = 0;
     this.objects = [];
+    this.titleClouds = transparent ? makeTitleClouds() : [];
     this.gl = canvas.getContext('webgl', { alpha: transparent, depth: true, antialias: true });
     this.sprites = new Map();
     if (!this.gl) {
@@ -160,10 +175,6 @@ export class WorldRenderer {
       this.add(pine, x + 36, 505, -54, 0.7, 0.7, 0.8);
       this.add(pine, x + 101, 481, -98, 0.92, 1.18, 1);
     }
-    for (let i = 0; i < 4; i++) {
-      const slide = wrap(i * (width + 200) / 4 + time * (7 + i), width + 200);
-      this.add(cloud, slide - 90, 138 + (i % 3) * 48, -175 - i * 14, 0.88 + i * 0.08, 0.72, 0.82);
-    }
     this.add(terrain, -1, FLOOR, 0, width + 2);
     for (let x = -wrap(cameraX, 54); x < width + 12; x += 54) {
       this.add(stone, x, 562, 19);
@@ -176,15 +187,26 @@ export class WorldRenderer {
     this.paint(width);
   }
 
-  drawMenuForeground(width, time) {
+  drawMenuForeground(width, time, animate = true) {
     this.objects.length = 0;
     this.addSun(width, time, 0.87);
+    const margin = Math.min(44, width * 0.18);
+    const span = width - margin * 2;
+    const cloudDepth = -188;
+    for (const { position, y, size, rate, phase } of this.titleClouds) {
+      const drift = Math.sin(time * rate + phase) * 0.23 / this.titleClouds.length;
+      this.add(cloud, margin + span * (position + drift), y - cloudDepth * DEPTH_Y, cloudDepth,
+        size, size * 0.82, size);
+    }
     const path = width + 104;
     for (let i = 0; i < TITLE_SKINS.length; i++) {
       const x = ((time * (36 + i * 5) + i * path / TITLE_SKINS.length) % path) - 52;
       const y = 112 + (i % 3) * 118 + Math.sin(time * 1.24 + i) * 12;
       const size = i % 2 ? 0.72 : 1.04;
-      this.add(birdModel(TITLE_SKINS[i]), x, y, -16 + i * 3, size, size, size, Math.sin(time * 1.24 + i) * 0.18);
+      const cycle = (time + i * 0.41) % (1.85 + (i % 3) * 0.2);
+      const wing = animate ? wingBeat(cycle * TICK * TITLE_WING_SPEED, 0) : 0;
+      this.add(birdModel(TITLE_SKINS[i], false, wing), x, y, -16 + i * 3,
+        size, size, size, Math.sin(time * 1.24 + i) * 0.18);
     }
     this.paint(width);
   }
@@ -192,6 +214,11 @@ export class WorldRenderer {
   game(sim, width, cameraX, skin, ghosts, { admin = false, animateSun = true, wing = 0 } = {}) {
     const time = sim.timeSeconds();
     this.landscape(width, cameraX, time, animateSun ? time : 0);
+    const cloudPath = width + 200;
+    for (let i = 0; i < 4; i++) {
+      const slide = (i * cloudPath / 4 + time * (7 + i)) % cloudPath;
+      this.add(cloud, slide - 90, 138 + (i % 3) * 48, -175 - i * 14, 0.88 + i * 0.08, 0.72, 0.82);
+    }
     const shift = sim.distance - cameraX;
     for (const pipe of sim.pipes) {
       const x = pipe.X + shift + PIPE_W / 2, top = pipe.GapY, bottom = top + pipe.Gap;

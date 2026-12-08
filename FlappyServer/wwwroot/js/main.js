@@ -1445,7 +1445,7 @@ function loop(now) {
   if (now - fpsAt >= 500) { fps = Math.round(frames * 1000 / (now - fpsAt)); frames = 0; fpsAt = now; }
 }
 let menuSeconds = 3, lastMenuTick = null;
-let menuWorldFrame = '', menuBirdFrame = '';
+let menuWorldFrame = '', menuForegroundFrame = '';
 function drawMenuWorld(now) {
   const stationary = !!motionPreference?.matches;
   if (!stationary && lastMenuTick != null) {
@@ -1456,16 +1456,16 @@ function drawMenuWorld(now) {
   const width = H * menuCanvas.width / menuCanvas.height;
 
   // The title scenery is a static 3D backdrop. Avoid repainting it while
-  // the foreground birds and sun follow the display refresh.
+  // the clouds, birds and sun follow the display refresh.
   const backdrop = viewport + '/' + menuWorld.revision;
   if (menuWorldFrame !== backdrop) {
     menuWorldFrame = backdrop;
     menuWorld.drawMenuBackdrop(width, 3);
   }
-  const birds = viewport + '/' + menuBirds.revision;
-  if (!stationary || menuBirdFrame !== birds) {
-    menuBirdFrame = birds;
-    menuBirds.drawMenuForeground(width, menuSeconds);
+  const foreground = viewport + '/' + menuBirds.revision + '/' + stationary;
+  if (!stationary || menuForegroundFrame !== foreground) {
+    menuForegroundFrame = foreground;
+    menuBirds.drawMenuForeground(width, menuSeconds, !stationary);
   }
 }
 requestAnimationFrame(loop);
