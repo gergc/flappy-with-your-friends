@@ -33,7 +33,7 @@ public sealed class CrewRecords
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
-            Console.Error.WriteLine($"Unable to load Endurance crew records: {ex.Message}");
+            ServerLog.Error($"Unable to load Endurance crew records: {ex.Message}");
         }
     }
 
@@ -85,7 +85,7 @@ public sealed class CrewRecords
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                Console.Error.WriteLine($"Unable to save Endurance crew records: {ex.Message}");
+                ServerLog.Error($"Unable to save Endurance crew records: {ex.Message}");
             }
         }
     }

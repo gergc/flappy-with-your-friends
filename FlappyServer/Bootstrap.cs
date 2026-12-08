@@ -33,7 +33,7 @@ public static class Bootstrap
         stats ??= new Stats();
         settings ??= new Settings();
         app.Lifetime.ApplicationStopped.Register(stats.Dispose);
-        var hub = new GameHub(log ?? (msg => Console.WriteLine($"[flappy] {msg}")), leaderboard, accounts, records, stats);
+        var hub = new GameHub(log ?? (msg => ServerLog.Info($"[flappy] {msg}")), leaderboard, accounts, records, stats);
 
         // Users online right now: one open chat stream per browser tab (the
         // stream rides along with the page through menu and game), with the
