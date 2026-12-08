@@ -449,17 +449,36 @@ body { background: #123; }
 #btn-ready.on:active, #btn-readyup.on:active { box-shadow: 0 1px 0 #1e5c33, 0 4px 8px rgba(0,0,0,.3); }
 
 /* ---------- leaderboard ---------- */
-#leaderboard { background: linear-gradient(#8ed6df, #c9eef2 70%, #dfe8c8 100%); }
+#leaderboard {
+  background: linear-gradient(#8ed6df, #c9eef2 70%, #dfe8c8 100%);
+  padding: clamp(12px, 3vh, 28px) 12px; gap: clamp(8px, 2vh, 18px);
+  justify-content: safe center; overflow: auto;
+}
+#leaderboard .menu-buttons { margin-top: 0; }
+#leaderboard .menu-buttons, #leaderboard .title, #lb-categories { flex-shrink: 0; }
+#lb-categories { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+#lb-categories button {
+  padding: 8px 12px; border: 2px solid #4b6f74; border-radius: 10px; cursor: pointer;
+  background: #e6f6f6; color: #18383d; font: 700 14px "Segoe UI", sans-serif;
+}
+#lb-categories button[aria-pressed="true"] { background: #234d58; border-color: #18383d; color: #fff; }
+#lb-status { color: #234d58; text-align: center; }
 #lb-list {
-  margin-top: 3vmin; color: #3a2a10; font-size: 20px; font-weight: 600;
-  line-height: 1.9; text-align: left; min-width: min(70vw, 320px);
-  list-style: none;
+  width: min(100%, 560px); min-height: 0; overflow-y: auto; scrollbar-gutter: stable;
+  padding: 2px 4px; color: #3a2a10; font-size: clamp(14px, 3vmin, 18px);
+  font-weight: 600; list-style: none;
 }
 #lb-list li {
+  display: grid; grid-template-columns: 2ch minmax(0, 1fr) auto;
+  align-items: center; gap: 10px;
   background: rgba(255, 251, 232, .75); border: 2px solid #a85a10;
-  border-radius: 10px; padding: 6px 14px; margin-bottom: 8px;
+  border-radius: 10px; padding: 8px 12px; margin-block-end: 6px;
 }
 #lb-list li.me { border-color: #ff9d2e; background: #fff3d6; }
+.lb-rank { color: #77583a; }
+.lb-name { overflow-wrap: anywhere; }
+.lb-value { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.lb-value small { display: block; font-weight: 500; }
 
 #results-hint { margin-top: 4vmin; color: #ffd27d; font-size: 16px; font-weight: 600; text-align: center; padding: 0 16px; }
 

@@ -333,6 +333,16 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
             && entries.Any(e => e.GetProperty("name").GetString() == "Zed" && e.GetProperty("score").GetInt32() == 42)
             && entries[0].GetProperty("score").GetInt32() >= entries[^1].GetProperty("score").GetInt32(),
             "leaderboard endpoint returns MP + SP scores, best first");
+        using var soloDoc = JsonDocument.Parse(await http.GetStringAsync("/api/leaderboard?category=single-player"));
+        using var raceDoc = JsonDocument.Parse(await http.GetStringAsync("/api/leaderboard?category=multiplayer"));
+        var solo = soloDoc.RootElement.GetProperty("entries").EnumerateArray()
+            .Select(e => e.GetProperty("name").GetString());
+        var race = raceDoc.RootElement.GetProperty("entries").EnumerateArray()
+            .Select(e => e.GetProperty("name").GetString());
+        Check(solo.SequenceEqual(new[] { "Zed" }) && race.SequenceEqual(new[] { "Ann", "Bob" }),
+            "single-player submissions and server-confirmed Race scores go to their own boards");
+        using var unknown = await http.GetAsync("/api/leaderboard?category=unknown");
+        Check(unknown.StatusCode == HttpStatusCode.BadRequest, "unknown leaderboard categories are rejected");
 
         var bad = await http.PostAsync("/api/score",
             new StringContent("""{"name":"","score":5}""", Encoding.UTF8, "application/json"));
@@ -667,18 +677,22 @@ await MultiplayerTimingTests.CheckEndurance(Check);
 
 {
     var path = Path.Combine(Path.GetTempPath(), $"flappy-lb-unit-{Guid.NewGuid():N}.json");
+    File.WriteAllText(path, """[{"Name":"Old Bird","Score":18,"WhenUtc":"2026-01-01T00:00:00Z"}]""");
     var lb = new Leaderboard(path);
-    lb.Submit("Ann", 3);
-    lb.Submit("ann", 7);          // case-insensitive: same player, better score wins
-    lb.Submit("Bob", 10);
-    lb.Submit("Bob", 4);
+    lb.Submit("Ann", 3, Leaderboard.ScoreMode.SinglePlayer);
+    lb.Submit("ann", 7, Leaderboard.ScoreMode.SinglePlayer);
+    lb.Submit("Ann", 4, Leaderboard.ScoreMode.Multiplayer);
+    lb.Submit("Bob", 10, Leaderboard.ScoreMode.Multiplayer);
+    lb.Submit("Bob", 4, Leaderboard.ScoreMode.Multiplayer);
     var top = lb.Top(10);
-    Check(top.Count == 2 && top[0].Name == "Bob" && top[0].Score == 10
-        && top[1].Name == "ann" && top[1].Score == 7,
-        "leaderboard keeps the best score per player");
+    Check(top.Select(e => (e.Name, e.Score)).SequenceEqual(new[] { ("Old Bird", 18), ("Bob", 10), ("ann", 7) }),
+        "all-time keeps the best per player across the new modes and old unclassified scores");
 
     var reloaded = new Leaderboard(path);
-    Check(reloaded.Top(10).Count == 2, "leaderboard persists across restarts");
+    Check(reloaded.Top(10).SequenceEqual(top)
+        && reloaded.Top(10, Leaderboard.ScoreMode.SinglePlayer).Select(e => e.Score).SequenceEqual(new[] { 7 })
+        && reloaded.Top(10, Leaderboard.ScoreMode.Multiplayer).Select(e => e.Score).SequenceEqual(new[] { 10, 4 }),
+        "mode-specific scores and legacy scores persist across restarts");
     File.Delete(path);
 }
 
@@ -804,10 +818,13 @@ await MultiplayerTimingTests.CheckEndurance(Check);
     var accountsPath = Path.Combine(Path.GetTempPath(), $"flappy-xp-http-{Guid.NewGuid():N}.json");
     var lbPath = Path.Combine(Path.GetTempPath(), $"flappy-lb-xp-{Guid.NewGuid():N}.json");
     var chatPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-xp-{Guid.NewGuid():N}.json");
+    var recordsPath = Path.Combine(Path.GetTempPath(), $"flappy-crew-http-{Guid.NewGuid():N}.json");
+    var records = new CrewRecords(recordsPath);
+    records.Submit(CrewRecords.Key([("Flyer", "Flyer"), (null, "Wing")]), 6, ["Wing", "Flyer"]);
     var app = Bootstrap.Create(url: "http://127.0.0.1:0",
         leaderboard: new Leaderboard(lbPath),
         chat: new Chat(chatPath),
-        accounts: new Accounts(accountsPath));
+        accounts: new Accounts(accountsPath), records: records);
     await app.StartAsync();
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     using var http = new HttpClient { BaseAddress = new Uri(url) };
@@ -847,10 +864,34 @@ await MultiplayerTimingTests.CheckEndurance(Check);
     Check(me2.GetProperty("level").GetInt32() >= 10 && me2.GetProperty("skin").GetString() == "pigeon",
         "me reflects the new level and equipped skin");
 
+    using (var guest = new HttpClient { BaseAddress = new Uri(url) })
+    {
+        await guest.PostAsync("/api/auth/signup",
+            new StringContent("""{"name":"Other","password":"pw12345"}""", Encoding.UTF8, "application/json"));
+        await guest.PostAsync("/api/score",
+            new StringContent("""{"score":247}""", Encoding.UTF8, "application/json"));
+        await guest.PostAsync("/api/auth/logout", null);
+        await guest.PostAsync("/api/score",
+            new StringContent("""{"name":"Other","score":500}""", Encoding.UTF8, "application/json"));
+        using var levelDoc = JsonDocument.Parse(await guest.GetStringAsync("/api/leaderboard?category=level"));
+        var levels = levelDoc.RootElement.GetProperty("entries").EnumerateArray().ToArray();
+        Check(levels.Length == 2 && levels[0].GetProperty("name").GetString() == "Flyer"
+            && levels[0].GetProperty("level").GetInt32() == levels[1].GetProperty("level").GetInt32()
+            && levels[1].GetProperty("xp").GetInt64() == Accounts.XpForRun(247)
+            && !levels[0].TryGetProperty("passwordHash", out _),
+            "level rankings break ties with XP and a guest post cannot award XP to a claimed account");
+        using var enduranceDoc = JsonDocument.Parse(await guest.GetStringAsync("/api/leaderboard?category=endurance"));
+        var crews = enduranceDoc.RootElement.GetProperty("entries").EnumerateArray().ToArray();
+        Check(crews.Length == 1 && crews[0].GetProperty("score").GetInt32() == 6
+            && crews[0].GetProperty("members").EnumerateArray().Select(e => e.GetString()).SequenceEqual(new[] { "Flyer", "Wing" }),
+            "Endurance exposes the crew's shared score and roster");
+    }
+
     await app.StopAsync();
     File.Delete(accountsPath);
     File.Delete(lbPath);
     File.Delete(chatPath);
+    File.Delete(recordsPath);
 }
 
 Console.WriteLine(failures == 0 ? "ALL TESTS PASSED" : $"{failures} TEST(S) FAILED");

@@ -8,18 +8,20 @@ round on the same course, watch ghosts of the others, spectate the leader
 after you crash, and see the round standings. A global chat on the main menu
 lets everyone on the server talk (history is stored server-side). Player
 accounts (username + password) are optional: sign in to fly under your
-account name everywhere, or stay a guest with the remembered cookie name. An
-all-time leaderboard tracks the furthest flyer (single player and multiplayer
-share it), and your name is remembered in a cookie so returning players keep
-it. The side-on 3D course and species-inspired bird models use the original
-controls and collision geometry.
+account name everywhere, or stay a guest with the remembered cookie name.
+The leaderboard shows all-time personal scores, account levels (with lifetime
+XP breaking ties), Single Player scores, Multiplayer Race scores, and shared
+Endurance scores by crew. Older personal scores without a recorded mode
+remain on All-Time. The side-on 3D course and species-inspired bird models
+use the original controls and collision geometry.
 
 In multiplayer, the lobby host chooses **Race** or **Endurance Co-op** before
 readying up. Endurance starts with at least two players and gives everyone
 one bird and one score. The pilot can select a teammate and pass control
 with **P** or the **Pass** button. The course stays at its starting speed,
 gap and spacing for the entire run. Each starting crew has a saved best
-score, separate from the Race leaderboard. Use **Run it back** in the
+score on the Endurance leaderboard. Older crew bests appear there once the
+same crew finishes another run. Use **Run it back** in the
 results to ready up for a rematch.
 
 One Docker container is the whole game: an ASP.NET Core app serving the web
@@ -60,7 +62,7 @@ WebSocket upgrade support — ready-made Caddy/nginx configs are in
 
 - `FlappyCore` — deterministic game sim, protocol, and the soundtrack synth.
 - `FlappyServer` — ASP.NET Core host: static `wwwroot` web client + `/ws` lobby
-  + `/api/leaderboard` (set `LEADERBOARD_FILE` to relocate the scores file)
+  + `/api/leaderboard` (set `LEADERBOARD_FILE` or `ENDURANCE_RECORDS_FILE` to relocate the scores)
   + `/api/chat` (set `CHAT_FILE` to relocate the chat history file)
   + `/api/auth/*` accounts (set `ACCOUNTS_FILE` to relocate the accounts
   file; passwords stored as PBKDF2 hashes).

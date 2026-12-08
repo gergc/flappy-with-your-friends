@@ -321,32 +321,71 @@ async function showSkins() {
 }
 
 // ---------- leaderboard ----------
-async function showLeaderboard() {
+const leaderboardButtons = [...$('lb-categories').querySelectorAll('button')];
+const leaderboardNumber = new Intl.NumberFormat();
+let leaderboardCategory = 'all';
+let leaderboardRequest;
+
+function showLeaderboard() {
   show('leaderboard');
+  loadLeaderboard(leaderboardCategory);
+}
+
+async function loadLeaderboard(category) {
+  leaderboardCategory = category;
+  for (const button of leaderboardButtons) {
+    button.setAttribute('aria-pressed', String(button.dataset.category === category));
+  }
+  leaderboardRequest?.abort();
+  const request = new AbortController();
+  leaderboardRequest = request;
   const ol = $('lb-list');
-  ol.textContent = '';
+  const status = $('lb-status');
+  ol.replaceChildren();
+  ol.hidden = true;
+  status.hidden = false;
+  status.textContent = 'Loading rankings…';
   try {
-    const res = await fetch('/api/leaderboard');
-    const data = await res.json();
-    const entries = data.entries || [];
+    const res = await fetch('/api/leaderboard?category=' + category, { signal: request.signal });
+    if (!res.ok) throw new Error('Leaderboard request failed');
+    const { entries } = await res.json();
+    if (request.signal.aborted || screen !== 'leaderboard') return;
     if (!entries.length) {
-      const li = document.createElement('li');
-      li.textContent = 'No scores yet — go fly!';
-      ol.append(li);
+      status.textContent = category === 'level' ? 'No ranked accounts yet.'
+        : category === 'endurance' ? 'No crew scores yet.' : 'No scores yet.';
       return;
     }
-    entries.forEach((e, i) => {
-      const li = document.createElement('li');
-      if (e.name === myName || e.name === accountName || e.name === rememberedName()) li.className = 'me';
-      li.textContent = `${i + 1}. ${e.name} — ${e.score}`;
-      ol.append(li);
+    const myNames = [myName, accountName, rememberedName()].filter(Boolean).map(name => name.toUpperCase());
+    entries.forEach((entry, index) => {
+      const names = entry.members ?? [entry.name];
+      const row = document.createElement('li');
+      row.classList.toggle('me', names.some(name => myNames.includes(name.toUpperCase())));
+      const rank = document.createElement('span');
+      rank.className = 'lb-rank';
+      rank.textContent = index + 1;
+      const name = document.createElement('span');
+      name.className = 'lb-name';
+      name.textContent = names.join(' · ');
+      const value = document.createElement('strong');
+      value.className = 'lb-value';
+      value.textContent = category === 'level' ? 'Level ' + entry.level : leaderboardNumber.format(entry.score);
+      if (category === 'level') {
+        const xp = document.createElement('small');
+        xp.textContent = leaderboardNumber.format(entry.xp) + ' XP';
+        value.append(xp);
+      }
+      row.append(rank, name, value);
+      ol.append(row);
     });
+    status.hidden = true;
+    ol.hidden = false;
   } catch {
-    const li = document.createElement('li');
-    li.textContent = 'Could not load the leaderboard.';
-    ol.append(li);
+    if (!request.signal.aborted && screen === 'leaderboard')
+      status.textContent = 'Could not load the leaderboard.';
   }
 }
+for (const button of leaderboardButtons)
+  button.addEventListener('click', () => loadLeaderboard(button.dataset.category));
 
 // ---------- global chat (main menu, server-stored) ----------
 // History comes from GET /api/chat; new messages POST there too. The menu
@@ -881,7 +920,7 @@ async function creditRoundXp() {
 }
 
 function submitSpScore() {
-  // Single-player scores feed the same all-time leaderboard. SP players get a
+  // Single-player scores feed the solo and all-time leaderboards. SP players get a
   // persistent anonymous name (saved in the cookie) on their first run.
   if (!sim) return;
   let name = accountName || rememberedName();

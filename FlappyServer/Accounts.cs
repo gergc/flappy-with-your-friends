@@ -47,6 +47,7 @@ public class Accounts
 
     /// <summary>Level/skin snapshot for one account (what /api/auth/me serves).</summary>
     public sealed record Profile(string Name, int Level, long Xp, long XpIntoLevel, long XpForNextLevel, string Skin);
+    public sealed record LevelEntry(string Name, int Level, long Xp);
 
     /// <summary>Result of crediting one run's XP to an account.</summary>
     public sealed record XpAward(int Score, long XpGained, int LevelBefore, int LevelAfter, long Xp, long XpIntoLevel, long XpForNextLevel)
@@ -172,6 +173,18 @@ public class Accounts
     }
 
     public int Count { get { lock (_lock) return _accounts.Count; } }
+
+    public List<LevelEntry> TopLevels(int n)
+    {
+        lock (_lock)
+        {
+            return _accounts.Values.OrderByDescending(account => account.Xp)
+                .ThenBy(account => account.Name, StringComparer.OrdinalIgnoreCase)
+                .Take(n)
+                .Select(account => new LevelEntry(account.Name, LevelForXp(account.Xp), account.Xp))
+                .ToList();
+        }
+    }
 
     /// <summary>Level/skin snapshot for an account, or null when no such account.</summary>
     public Profile? GetProfile(string? name)

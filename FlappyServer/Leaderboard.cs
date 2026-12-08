@@ -5,53 +5,57 @@ namespace FlappyServer;
 /// <summary>
 /// All-time best-score leaderboard, persisted as a small JSON file so it
 /// survives restarts (mount a volume in Docker to keep it across containers).
-/// One entry per player name; a resubmitted lower score is ignored.
+/// One best per player and mode. Untagged scores still count toward all-time.
 /// Never throws: a scoreboard problem must not take the game down.
 /// </summary>
 public class Leaderboard
 {
     public const int MaxScore = 999_999;
 
-    public sealed class Entry
-    {
-        public string Name { get; set; } = "";
-        public int Score { get; set; }
-        public DateTime WhenUtc { get; set; }
-    }
+    public enum ScoreMode { Legacy, SinglePlayer, Multiplayer }
+    public sealed record Entry(string Name, int Score, DateTime WhenUtc);
+    private sealed record StoredEntry(string Name, int Score, DateTime WhenUtc, ScoreMode Mode = ScoreMode.Legacy);
 
     private readonly string _path;
     private readonly object _lock = new();
-    private readonly Dictionary<string, Entry> _best = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<ScoreMode, Dictionary<string, Entry>> _best =
+        Enum.GetValues<ScoreMode>().ToDictionary(mode => mode, _ => new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase));
 
     public Leaderboard(string? path = null)
     {
-        _path = path
+        _path = Path.GetFullPath(path
             ?? Environment.GetEnvironmentVariable("LEADERBOARD_FILE")
-            ?? Path.Combine(AppContext.BaseDirectory, "data", "leaderboard.json");
+            ?? Path.Combine(AppContext.BaseDirectory, "data", "leaderboard.json"));
         Load();
     }
 
     /// <summary>Record a score, keeping the best per player.</summary>
-    public void Submit(string name, int score)
+    public void Submit(string name, int score, ScoreMode mode)
     {
         name = Normalize(name);
         if (name.Length == 0 || score < 0 || score > MaxScore) return;
 
         lock (_lock)
         {
-            if (_best.TryGetValue(name, out var cur) && cur.Score >= score) return;
-            _best[name] = new Entry { Name = name, Score = score, WhenUtc = DateTime.UtcNow };
+            var board = _best[mode];
+            if (board.TryGetValue(name, out var cur) && cur.Score >= score) return;
+            board[name] = new Entry(name, score, DateTime.UtcNow);
             Save();
         }
     }
 
-    public List<Entry> Top(int n)
+    public List<Entry> Top(int n, ScoreMode? mode = null)
     {
         lock (_lock)
         {
-            return _best.Values
+            IEnumerable<Entry> entries = mode is { } category
+                ? _best[category].Values
+                : _best.Values.SelectMany(board => board.Values);
+            return entries
                 .OrderByDescending(e => e.Score)
                 .ThenBy(e => e.WhenUtc)
+                .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
+                .DistinctBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
                 .Take(n)
                 .ToList();
         }
@@ -68,18 +72,17 @@ public class Leaderboard
         try
         {
             if (!File.Exists(_path)) return;
-            var list = JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(_path));
+            var list = JsonSerializer.Deserialize<List<StoredEntry>>(File.ReadAllText(_path));
             if (list is null) return;
             foreach (var e in list)
             {
-                if (string.IsNullOrWhiteSpace(e.Name)) continue;
+                if (string.IsNullOrWhiteSpace(e.Name) || !_best.TryGetValue(e.Mode, out var board)) continue;
                 var name = Normalize(e.Name);
-                _best[name] = new Entry
-                {
-                    Name = name,
-                    Score = Math.Clamp(e.Score, 0, MaxScore),
-                    WhenUtc = e.WhenUtc == default ? DateTime.UtcNow : e.WhenUtc,
-                };
+                var entry = new Entry(name, Math.Clamp(e.Score, 0, MaxScore),
+                    e.WhenUtc == default ? DateTime.UtcNow : e.WhenUtc);
+                if (!board.TryGetValue(name, out var best) || entry.Score > best.Score ||
+                    (entry.Score == best.Score && entry.WhenUtc < best.WhenUtc))
+                    board[name] = entry;
             }
         }
         catch { /* corrupt or unreadable file: start fresh rather than crash */ }
@@ -90,9 +93,9 @@ public class Leaderboard
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            var json = JsonSerializer.Serialize(
-                _best.Values.ToList(),
-                new JsonSerializerOptions { WriteIndented = true });
+            var entries = _best.SelectMany(board => board.Value.Values
+                .Select(e => new StoredEntry(e.Name, e.Score, e.WhenUtc, board.Key)));
+            var json = JsonSerializer.Serialize(entries, new JsonSerializerOptions { WriteIndented = true });
             var tmp = _path + ".tmp";
             File.WriteAllText(tmp, json);
             File.Move(tmp, _path, overwrite: true);

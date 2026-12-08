@@ -104,14 +104,14 @@ internal static class MultiplayerTimingTests
         var store = Directory.CreateTempSubdirectory("flappy-endurance-");
         var leaderboard = new Leaderboard(Path.Combine(store.FullName, "scores.json"));
         var recordsPath = Path.Combine(store.FullName, "endurance.json");
-        var records = new CrewRecords(recordsPath);
         var crew = CrewRecords.Key([(null, "Pilot"), (null, "Crew")]);
         check(crew == CrewRecords.Key([(null, "crew"), (null, "PILOT")])
             && crew != CrewRecords.Key([("pilot", "Pilot"), (null, "Crew")]),
             "crew records normalize join order and case and distinguish accounts from guests");
-        records.Submit(crew, 4);
-        records.Submit(crew, 3);
-        check(new CrewRecords(recordsPath).Best(crew) == 4, "the higher crew best survives reopening the store");
+        File.WriteAllText(recordsPath, JsonSerializer.Serialize(new Dictionary<string, int> { [crew] = 4 }));
+        var records = new CrewRecords(recordsPath);
+        check(records.Best(crew) == 4 && records.Top(10).Count == 0,
+            "the legacy score file keeps the private crew best without inventing its roster");
         var hub = new GameHub(_ => { }, leaderboard, new Accounts(Path.Combine(store.FullName, "accounts.json")), records);
         var sessions = new[] { hub.HandleAsync(first), hub.HandleAsync(second), hub.HandleAsync(spectator) };
         async Task<int> Join(TestSocket socket, string name)
@@ -205,6 +205,10 @@ internal static class MultiplayerTimingTests
             check(matchesCollision && impact.GetProperty("x").GetDouble() == crashed.GetProperty("x").GetDouble()
                 && state.GetProperty("team").GetProperty("bestScore").GetInt32() == 4 && records.Best(crew) == 4,
                 "the authoritative team crash includes the impact and preserves the starting crew's best");
+            var published = new CrewRecords(recordsPath).Top(10);
+            check(published.Count == 1 && published[0].Score == 4
+                && published[0].Members.SequenceEqual(new[] { "Crew", "Pilot" }),
+                "the completed run makes the earlier crew score public with the original two pilots");
             check(state.GetProperty("players").GetArrayLength() == 1
                 && crashed.TryGetProperty("deathFrame", out _)
                 && result.GetProperty("standings").EnumerateArray().Select(p => p.GetProperty("playerId").GetInt32())

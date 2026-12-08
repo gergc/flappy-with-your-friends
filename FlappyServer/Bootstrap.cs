@@ -16,7 +16,8 @@ public static class Bootstrap
     private static readonly System.Text.Json.JsonSerializerOptions WebJson =
         new(System.Text.Json.JsonSerializerDefaults.Web);
 
-    public static WebApplication Create(Action<string>? log = null, string? url = null, Leaderboard? leaderboard = null, Chat? chat = null, Accounts? accounts = null)
+    public static WebApplication Create(Action<string>? log = null, string? url = null,
+        Leaderboard? leaderboard = null, Chat? chat = null, Accounts? accounts = null, CrewRecords? records = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -27,7 +28,8 @@ public static class Bootstrap
         leaderboard ??= new Leaderboard();
         chat ??= new Chat();
         accounts ??= new Accounts();
-        var hub = new GameHub(log ?? (msg => Console.WriteLine($"[flappy] {msg}")), leaderboard, accounts);
+        records ??= new CrewRecords();
+        var hub = new GameHub(log ?? (msg => Console.WriteLine($"[flappy] {msg}")), leaderboard, accounts, records);
 
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
         app.UseDefaultFiles();
@@ -93,9 +95,16 @@ public static class Bootstrap
             return Results.Ok();
         });
 
-        // ---- leaderboard API (shared by MP rounds and single-player scores) ----
-        app.MapGet("/api/leaderboard", () =>
-            Results.Json(new { entries = leaderboard.Top(10) }));
+        // The unfiltered route remains the all-time personal score board.
+        app.MapGet("/api/leaderboard", (string? category) => category switch
+        {
+            null or "all" => Results.Json(new { entries = leaderboard.Top(10) }),
+            "single-player" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.SinglePlayer) }),
+            "multiplayer" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.Multiplayer) }),
+            "level" => Results.Json(new { entries = accounts.TopLevels(10) }),
+            "endurance" => Results.Json(new { entries = records.Top(10) }),
+            _ => Results.BadRequest(new { error = "Unknown leaderboard category." }),
+        });
 
         app.MapPost("/api/score", (Func<HttpContext, Task<IResult>>)(ctx => PostScoreAsync(ctx, leaderboard, accounts)));
 
@@ -174,13 +183,14 @@ public static class Bootstrap
         catch { return Results.BadRequest(); }
         // Signed-in players score under their account name; the posted name is
         // only trusted for guests.
-        var name = ResolveAccountName(ctx, accounts) ?? post?.Name;
-        if (string.IsNullOrWhiteSpace(name) ||
-            post!.Score < 0 || post.Score > Leaderboard.MaxScore)
+        var account = ResolveAccountName(ctx, accounts);
+        var name = account ?? post?.Name;
+        if (post is null || string.IsNullOrWhiteSpace(name) ||
+            post.Score < 0 || post.Score > Leaderboard.MaxScore)
             return Results.BadRequest();
-        leaderboard.Submit(name, post.Score);
+        leaderboard.Submit(name, post.Score, Leaderboard.ScoreMode.SinglePlayer);
         // Runs feed the account's XP/level progression (null for guests).
-        var award = accounts.AwardXp(name, post.Score);
+        var award = accounts.AwardXp(account, post.Score);
         return award is null
             ? Results.Ok()
             : Results.Json(new

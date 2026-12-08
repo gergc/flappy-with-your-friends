@@ -55,6 +55,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         public int PilotId;
         public int ControlEpoch;
         public string? CrewKey;
+        public string[] CrewMembers = [];
         public int CrewBest;
         public IEnumerable<Client> Participants => Shared is null ? Racers.Values.Select(r => r.Client) : Team;
         public int Frame;
@@ -235,6 +236,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         {
             round.Team.AddRange(players);
             round.CrewKey = CrewRecords.Key(players.Select(p => (p.AccountName, p.Name)));
+            round.CrewMembers = players.Select(p => p.Name).ToArray();
             round.CrewBest = _records.Best(round.CrewKey);
             round.Shared = CreateRacer(round, players[0], fixedDifficulty: true);
             round.Racers.Add(players[0].Id, round.Shared);
@@ -448,13 +450,13 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 {
                     racer.Client.Finished = true;
                     racer.Client.Score = score;
-                    racer.ScoreWrite = Task.Run(() => leaderboard.Submit(racer.Client.Name, score));
+                    racer.ScoreWrite = Task.Run(() => leaderboard.Submit(racer.Client.Name, score, Leaderboard.ScoreMode.Multiplayer));
                 }
                 else
                 {
                     foreach (var member in round.Team) { member.Finished = true; member.Score = score; }
-                    if (round.CrewKey is { } crewKey && score > round.CrewBest)
-                        racer.ScoreWrite = Task.Run(() => _records.Submit(crewKey, score));
+                    if (round.CrewKey is { } crewKey)
+                        racer.ScoreWrite = Task.Run(() => _records.Submit(crewKey, score, round.CrewMembers));
                 }
             }
         }
