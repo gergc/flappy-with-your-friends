@@ -7,7 +7,17 @@ const SKY_TOP = '#8ed6df', SKY_BOT = '#c9eef2';
 // Keep in sync with FlappyServer/Skins.cs.
 const SKIN_COLORS = {
   default: { body: '#ffd23e', line: '#8a6d1f', wing: '#f4b81f', beak: '#f28018', beakLine: '#a85a10' },
-  emerald: { body: '#5ad489', line: '#1e6b3a', wing: '#2fae5f', beak: '#ffb534', beakLine: '#a85a10' },
+  pigeon: { body: '#9aa7b5', line: '#4c5866', wing: '#6e7d8d', beak: '#d97757', beakLine: '#8f4630' },
+  robin: { body: '#c96f45', line: '#6b3a20', wing: '#8a5a33', beak: '#3d2b1f', beakLine: '#241a12' },
+  cardinal: { body: '#e23b3b', line: '#7a1616', wing: '#b52a2a', beak: '#f5a623', beakLine: '#a86f10' },
+  raven: { body: '#34343f', line: '#14141c', wing: '#22222c', beak: '#1c1c24', beakLine: '#000000' },
+  falcon: { body: '#c2955a', line: '#5f4326', wing: '#8a6236', beak: '#4a4a52', beakLine: '#2b2b31' },
+  hawk: { body: '#8a5a33', line: '#452a13', wing: '#6b4223', beak: '#ffcf3e', beakLine: '#8a6d1f' },
+  eagle: { body: '#5b3a1e', line: '#2b1a0a', wing: '#46290f', beak: '#ffcf3e', beakLine: '#8a6d1f' },
+  albatross: { body: '#f4f1e8', line: '#8f897d', wing: '#d8d3c6', beak: '#f0b429', beakLine: '#a87c12' },
+  cassowary: { body: '#2b3a55', line: '#131c2c', wing: '#1d2a40', beak: '#e0b53f', beakLine: '#96771f' },
+  ostrich: { body: '#c9b899', line: '#6b5d43', wing: '#9c8c6d', beak: '#d99e8a', beakLine: '#9c6a58' },
+  quetzalcoatlus: { body: '#3f8f7a', line: '#1c4a3d', wing: '#2e6f5e', beak: '#e07b39', beakLine: '#94501c' },
 };
 export function skinColors(id) { return SKIN_COLORS[id] || SKIN_COLORS.default; }
 

@@ -22,9 +22,10 @@ body { background: #123; }
 }
 
 /* ---------- ambient birds on the menu ---------- */
-/* Same palette as the in-game default bird (yellow body, brown outline,
-   darker wing, orange beak). Each bird rides a long horizontal "flight"
-   track; the body itself bobs gently and the wing flaps. */
+/* Each bird is recolored at load from a random skin in the server catalog:
+   main.js sets --mb-body/--mb-line/--mb-wing/--mb-beak on each .mb-flight.
+   The fallbacks below are the classic in-game palette. The body bobs gently
+   and the wing flaps. */
 .mb-flight {
   position: absolute; left: 0; z-index: 0;
   animation: mb-fly-l2r linear infinite;
@@ -36,6 +37,12 @@ body { background: #123; }
 .mb-flight.f4 { top: 26%; animation: mb-fly-r2l 31s linear infinite; animation-delay: -3s; }
 .mb-flight.f5 { top: 74%; animation-duration: 41s; animation-delay: -27s; }
 .mb-flight.f6 { top: 47%; animation: mb-fly-r2l 26s linear infinite; animation-delay: -16s; }
+.mb-flight.f7 { top: 9%; animation: mb-fly-r2l 33s linear infinite; animation-delay: -21s; }
+.mb-flight.f8 { top: 55%; animation-duration: 35s; animation-delay: -8s; }
+.mb-flight.f9 { top: 83%; animation: mb-fly-r2l 27s linear infinite; animation-delay: -17s; }
+.mb-flight.f10 { top: 19%; animation-duration: 43s; animation-delay: -30s; }
+.mb-flight.f11 { top: 69%; animation: mb-fly-r2l 31s linear infinite; animation-delay: -2s; }
+.mb-flight.f12 { top: 33%; animation-duration: 25s; animation-delay: -11s; }
 @keyframes mb-fly-l2r {
   from { transform: translateX(-80px); }
   to   { transform: translateX(calc(100vw + 80px)); }
@@ -47,7 +54,8 @@ body { background: #123; }
 .menu-bird {
   position: relative; display: block;
   width: 28px; height: 28px; border-radius: 50%;
-  background: #ffd23e; border: 2px solid #8a6d1f;
+  background: var(--mb-body, #ffd23e);
+  border: 2px solid var(--mb-line, #8a6d1f);
   animation: mb-bob 2.6s ease-in-out infinite alternate;
 }
 .menu-bird.flip { transform: scaleX(-1); }        /* face left when flying right-to-left */
@@ -62,7 +70,8 @@ body { background: #123; }
 .mb-wing {
   position: absolute; left: 4px; top: 11px;
   width: 15px; height: 10px; border-radius: 50%;
-  background: #f4b81f; border: 2px solid #8a6d1f;
+  background: var(--mb-wing, #f4b81f);
+  border: 2px solid var(--mb-line, #8a6d1f);
   transform-origin: 80% 25%;
   animation: mb-flap .26s ease-in-out infinite alternate;
 }
@@ -74,12 +83,12 @@ body { background: #123; }
   position: absolute; right: 4px; top: 3px;
   width: 9px; height: 9px; border-radius: 50%;
   background: radial-gradient(circle at 62% 50%, #222 0 2px, #fff 2.6px);
-  border: 1.5px solid #8a6d1f;
+  border: 1.5px solid var(--mb-line, #8a6d1f);
 }
 .mb-beak {
   position: absolute; right: -9px; top: 9px;
   width: 11px; height: 9px;
-  background: #f28018;
+  background: var(--mb-beak, #f28018);
   clip-path: polygon(0 0, 100% 42%, 0 100%);
 }
 
@@ -101,6 +110,18 @@ body { background: #123; }
   z-index: 1;
 }
 .title.small { font-size: clamp(32px, 8vmin, 64px); }
+
+/* "a game by matt and greg" — small credit under the main title, echoing the
+   title's tilt and warm shadowed palette */
+.byline {
+  z-index: 1;
+  margin-top: 4px;
+  font: 700 clamp(11px, 1.8vmin, 15px) "Segoe UI", sans-serif;
+  letter-spacing: 2px;
+  color: #fff3d6;
+  text-shadow: 0 2px 0 #7a4a12, 0 3px 8px rgba(0,0,0,.3);
+  transform: rotate(-2deg);
+}
 
 .menu-buttons { display: flex; flex-direction: column; gap: 14px; margin-top: 6vmin; z-index: 1; }
 .glossy {

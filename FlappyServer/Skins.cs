@@ -13,7 +13,17 @@ public static class Skins
     public static readonly IReadOnlyList<SkinInfo> All = new SkinInfo[]
     {
         new("default", "Classic", 0),
-        new("emerald", "Emerald", 10),
+        new("pigeon", "Pigeon", 10),
+        new("robin", "Robin", 20),
+        new("cardinal", "Cardinal", 30),
+        new("raven", "Raven", 40),
+        new("falcon", "Falcon", 50),
+        new("hawk", "Hawk", 60),
+        new("eagle", "Eagle", 70),
+        new("albatross", "Albatross", 80),
+        new("cassowary", "Cassowary", 90),
+        new("ostrich", "Ostrich", 100),
+        new("quetzalcoatlus", "Quetzalcoatlus", 150),
     };
 
     public const string DefaultId = "default";

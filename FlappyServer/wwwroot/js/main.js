@@ -1,6 +1,6 @@
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
 import { Sim, PHASE, W } from './sim.js';
-import { draw, drawBirdSprite, birdScreenX } from './render.js';
+import { draw, drawBirdSprite, birdScreenX, skinColors } from './render.js';
 import { AudioEngine, TITLE_BPM } from './audio.js';
 
 const $ = id => document.getElementById(id);
@@ -399,6 +399,29 @@ function openChatStream() {
 refreshChat();
 refreshAccount();
 openChatStream();
+randomizeMenuBirds();
+
+// ---------- ambient menu birds ----------
+// Each drifting bird on the title screen gets a random skin from the server's
+// catalog (GET /api/skins), so new skins show up automatically with an even
+// 1-in-N chance per bird — no client changes needed when the catalog grows.
+// The palette is applied as CSS custom properties consumed by style.css; on a
+// fetch failure the birds keep the classic palette baked into the CSS.
+async function randomizeMenuBirds() {
+  let skins = [];
+  try {
+    const res = await fetch('/api/skins');
+    skins = (await res.json()).skins || [];
+  } catch { return; }
+  if (!skins.length) return;
+  for (const flight of document.querySelectorAll('#menu .mb-flight')) {
+    const c = skinColors(skins[Math.floor(Math.random() * skins.length)].id);
+    flight.style.setProperty('--mb-body', c.body);
+    flight.style.setProperty('--mb-line', c.line);
+    flight.style.setProperty('--mb-wing', c.wing);
+    flight.style.setProperty('--mb-beak', c.beak);
+  }
+}
 setInterval(() => {
   if (!$('menu').hidden && Date.now() - lastChatPush > 10000) refreshChat();
 }, 4000);

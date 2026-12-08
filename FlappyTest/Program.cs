@@ -539,18 +539,18 @@ async Task AutoFlyAsync(WsClient cl, long seed, int startYOffset, int flyMs, Can
 
     // Skins: default always equips; the level-10 skin is locked until level 10.
     Check(acc.SetSkin("Zed", "default"), "equipping the default skin works at level 0+");
-    Check(!acc.SetSkin("Zed", "emerald"), "a locked skin cannot be equipped below its unlock level");
+    Check(!acc.SetSkin("Zed", "pigeon"), "a locked skin cannot be equipped below its unlock level");
     Check(!acc.SetSkin("Zed", "rocket"), "an unknown skin id is rejected");
 
     // Push past level 10 (cumXp(10) = 3250) with one big run.
     var award = acc.AwardXp("Zed", 250);
     Check(award is { LevelAfter: >= 10 }, "a long run can cross multiple levels");
-    Check(acc.SetSkin("Zed", "emerald"), "the level-10 skin equips once unlocked");
+    Check(acc.SetSkin("Zed", "pigeon"), "the level-10 skin equips once unlocked");
 
     // "Server restart": XP, level and equipped skin all survive.
     var reloaded = new Accounts(path);
     var p = reloaded.GetProfile("Zed");
-    Check(p is { Level: >= 10, Skin: "emerald" } && p.Xp == reloaded.GetProfile("zed")!.Xp,
+    Check(p is { Level: >= 10, Skin: "pigeon" } && p.Xp == reloaded.GetProfile("zed")!.Xp,
         "XP and equipped skin persist across restarts");
     Check(reloaded.GetProfile("Nobody") is null, "unknown accounts have no profile");
     File.Delete(path);
@@ -574,7 +574,7 @@ async Task AutoFlyAsync(WsClient cl, long seed, int startYOffset, int flyMs, Can
     using var skinsDoc = JsonDocument.Parse(skins);
     var catalog = skinsDoc.RootElement.GetProperty("skins").EnumerateArray().ToList();
     Check(catalog.Any(s => s.GetProperty("id").GetString() == "default" && s.GetProperty("unlockLevel").GetInt32() == 0)
-        && catalog.Any(s => s.GetProperty("id").GetString() == "emerald" && s.GetProperty("unlockLevel").GetInt32() == 10),
+        && catalog.Any(s => s.GetProperty("id").GetString() == "pigeon" && s.GetProperty("unlockLevel").GetInt32() == 10),
         "GET /api/skins serves the catalog with unlock levels");
 
     await http.PostAsync("/api/auth/signup",
@@ -592,17 +592,17 @@ async Task AutoFlyAsync(WsClient cl, long seed, int startYOffset, int flyMs, Can
         "POST /api/score credits XP and reports progress");
 
     var locked = await http.PostAsync("/api/auth/skin",
-        new StringContent("""{"skin":"emerald"}""", Encoding.UTF8, "application/json"));
+        new StringContent("""{"skin":"pigeon"}""", Encoding.UTF8, "application/json"));
     Check(!locked.IsSuccessStatusCode, "equipping a locked skin is rejected over HTTP");
 
     await http.PostAsync("/api/score",
         new StringContent("""{"score":250}""", Encoding.UTF8, "application/json"));   // -> level 10+
     var unlocked = await http.PostAsync("/api/auth/skin",
-        new StringContent("""{"skin":"emerald"}""", Encoding.UTF8, "application/json"));
+        new StringContent("""{"skin":"pigeon"}""", Encoding.UTF8, "application/json"));
     Check(unlocked.IsSuccessStatusCode, "equipping the level-10 skin succeeds once unlocked");
 
     var me2 = JsonDocument.Parse(await http.GetStringAsync("/api/auth/me")).RootElement;
-    Check(me2.GetProperty("level").GetInt32() >= 10 && me2.GetProperty("skin").GetString() == "emerald",
+    Check(me2.GetProperty("level").GetInt32() >= 10 && me2.GetProperty("skin").GetString() == "pigeon",
         "me reflects the new level and equipped skin");
 
     await app.StopAsync();
