@@ -647,6 +647,7 @@ body { background: #123; }
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .ru-level { font: 600 11px "Segoe UI", sans-serif; color: #8fd6e0; min-height: 14px; }
+.ru-wins { color: #ffd27d; }
 .ru-status {
   font: 800 10px "Segoe UI", sans-serif; letter-spacing: 1px;
   border-radius: 999px; padding: 3px 10px; margin-top: 2px;

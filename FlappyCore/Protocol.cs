@@ -235,5 +235,9 @@ public static class Protocol
         /// finished) round — server-authoritative; the results screen reports
         /// it per card. Additive: older clients simply ignore it.</summary>
         public int Flaps { get; set; }
+        /// <summary>Multiplayer race wins, all time (from the stats counters).
+        /// The ready-up screen and results board show it per player. Additive:
+        /// older clients simply ignore it.</summary>
+        public int Wins { get; set; }
     }
 }

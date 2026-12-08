@@ -593,7 +593,11 @@ function renderChat(messages) {
     const when = document.createElement('span');
     when.className = 'when';
     const t = new Date(m.whenUtc);
-    when.textContent = isNaN(t) ? '' : t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    // Full date + time ("1/1/2026, 11:03 AM"): chat history spans days, so a
+    // bare time was ambiguous about which day a message landed.
+    when.textContent = isNaN(t) ? ''
+      : t.toLocaleDateString([], { month: 'numeric', day: 'numeric', year: 'numeric' })
+        + ', ' + t.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     meta.append(who, when);
     const txt = document.createElement('div');
     txt.className = 'txt';
@@ -950,10 +954,15 @@ function renderReadyupPlayers(players) {
     const lvl = document.createElement('div');
     lvl.className = 'ru-level';
     lvl.textContent = p.level != null ? 'Level ' + p.level : 'Guest';
+    // All-time MP win total, mirrored from the server's stats counters.
+    const wins = document.createElement('div');
+    wins.className = 'ru-level ru-wins';
+    wins.title = 'Multiplayer race wins, all time';
+    wins.textContent = '👑 ' + (p.wins || 0) + (p.wins === 1 ? ' win' : ' wins');
     const st = document.createElement('div');
     st.className = 'ru-status ' + (p.spectator ? 'spect' : (p.ready ? 'ready' : 'wait'));
     st.textContent = p.spectator ? 'SPECTATING' : (p.ready ? 'READY' : 'NOT READY');
-    card.append(cvs, name, lvl, st);
+    card.append(cvs, name, lvl, wins, st);
     wrap.append(card);
   }
 }
@@ -1080,14 +1089,19 @@ function renderResults(standings) {
     const flaps = document.createElement('div');
     flaps.className = 'ru-flaps';
     flaps.textContent = '🐦 ' + (s.flaps || 0) + (s.flaps === 1 ? ' flap' : ' flaps');
+    // All-time win total, refreshed by the server right before the standings.
+    const wins = document.createElement('div');
+    wins.className = 'ru-level ru-wins';
+    wins.title = 'Multiplayer race wins, all time';
+    wins.textContent = '👑 ' + (s.wins || 0) + (s.wins === 1 ? ' win' : ' wins');
     // Ready stamp under the name — the same chip the ready-up screen shows.
     // The standings message carries no ready state, so it is filled in from
     // the latest lobby snapshot by stampResultsReady().
     const st = document.createElement('div');
     st.className = 'ru-status';
     li._playerId = s.playerId;
-    if (round?.endurance) li.append(cvs, name, lvl, flaps, st);
-    else li.append(cvs, rank, name, lvl, score, flaps, st);
+    if (round?.endurance) li.append(cvs, name, lvl, wins, flaps, st);
+    else li.append(cvs, rank, name, lvl, wins, score, flaps, st);
     ol.append(li);
   });
   updateReadyButtons();
@@ -1212,12 +1226,17 @@ function flapInput() {
 
   if (mp) {
     if (mySpectating) return;
-    if (!round || round.finished || sim.state === PHASE.Dead) {
+    if (!round || round.finished) {
       myReady = !myReady;
       send({ type: 'ready', ready: myReady, spectate: false });
       if (!$('results').hidden || !$('readyup').hidden) updateReadyButtons();
       return;
     }
+    // Dead mid-round (watching the others finish): taps and SPACE do nothing.
+    // They used to flip the ready stamp, so the first player out — still
+    // mashing after a crash — readied up for a rematch without meaning to.
+    // Ready-up is deliberate: the buttons on the ready-up/results screens.
+    if (sim.state === PHASE.Dead) return;
     if (ws?.readyState !== WebSocket.OPEN || ws.bufferedAmount > 16384) return;
     const input = round.flap(performance.now());
     if (input) {

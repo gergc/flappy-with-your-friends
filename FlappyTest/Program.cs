@@ -258,15 +258,33 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
 
+    // Users-only leaderboard: everyone whose scores should land on the board
+    // signs up first — the session cookie rides the WebSocket handshake for
+    // MP rounds and the request header for score posts. Returns the fresh
+    // cookie string ("name=value") ready for either transport.
+    async Task<string> SignUpCookie(string name)
+    {
+        var cookies = new CookieContainer();
+        using var client = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
+        var up = await client.PostAsync("/api/auth/signup",
+            new StringContent($$"""{"name":"{{name}}","password":"pw12345"}""", Encoding.UTF8, "application/json"));
+        if (!up.IsSuccessStatusCode) throw new InvalidOperationException($"signup failed: {name}");
+        return cookies.GetCookies(new Uri(url)).Single(c => c.Name == Accounts.CookieName).ToString();
+    }
+    var annCookie = await SignUpCookie("Ann");
+    var bobCookie = await SignUpCookie("Bob");
+
     var a = new WsClient(); var b = new WsClient();
-    await a.Connect(wsUrl); await b.Connect(wsUrl);
+    await a.Connect(wsUrl, annCookie); await b.Connect(wsUrl, bobCookie);
 
     await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Ann" });
     var aId = (await a.RecvType("joined")).GetProperty("playerId").GetInt32();
     await b.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Bob" });
     var bId = (await b.RecvType("joined")).GetProperty("playerId").GetInt32();
     Check(aId != bId, "joined clients get stable distinct IDs");
-    await a.RecvType("lobby");
+    var lobby0 = await a.RecvType("lobby");
+    Check(lobby0.GetProperty("players").EnumerateArray().All(p => p.TryGetProperty("wins", out _)),
+        "lobby rosters carry every player's all-time win count");
 
     await a.Send(new Protocol.ReadyMsg { Ready = true });
     await b.Send(new Protocol.ReadyMsg { Ready = true });
@@ -323,12 +341,24 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         && standings[1].GetProperty("flaps").GetInt32() == 0,
         "standings carry each player's flaps for the round (the death screen's report)");
 
-    // MP scores land on the all-time leaderboard, queryable over HTTP.
+    // MP scores land on the all-time leaderboard, queryable over HTTP. The
+    // board is users-only: Zed's run posts under a real account's session,
+    // and a separate guest post verifies guest scores never reach the board
+    // (guest runs still count for flaps — checked below).
     using (var http = new HttpClient { BaseAddress = new Uri(url) })
     {
-        var post = await http.PostAsync("/api/score",
-            new StringContent("""{"name":"Zed","score":42}""", Encoding.UTF8, "application/json"));
+        var zedCookie = await SignUpCookie("Zed");
+        using var zedReq = new HttpRequestMessage(HttpMethod.Post, "/api/score")
+        {
+            Content = new StringContent("""{"name":"Zed","score":42}""", Encoding.UTF8, "application/json"),
+        };
+        zedReq.Headers.Add("Cookie", zedCookie);
+        var post = await http.SendAsync(zedReq);
         Check(post.IsSuccessStatusCode, "POST /api/score accepted");
+
+        // Guest run with an absurd score: counted for flaps, never on the board.
+        await http.PostAsync("/api/score",
+            new StringContent("""{"name":"Nobody","score":99999}""", Encoding.UTF8, "application/json"));
 
         var lb = await http.GetStringAsync("/api/leaderboard");
         using var lbDoc = JsonDocument.Parse(lb);
@@ -337,6 +367,8 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
             && entries.Any(e => e.GetProperty("name").GetString() == "Zed" && e.GetProperty("score").GetInt32() == 42)
             && entries[0].GetProperty("score").GetInt32() >= entries[^1].GetProperty("score").GetInt32(),
             "leaderboard endpoint returns MP + SP scores, best first");
+        Check(!entries.Any(e => e.GetProperty("name").GetString() == "Nobody"),
+            "guest scores never surface on the users-only board");
         using var soloDoc = JsonDocument.Parse(await http.GetStringAsync("/api/leaderboard?category=single-player"));
         using var raceDoc = JsonDocument.Parse(await http.GetStringAsync("/api/leaderboard?category=multiplayer"));
         var solo = soloDoc.RootElement.GetProperty("entries").EnumerateArray()
@@ -387,8 +419,19 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         Check(spPost.IsSuccessStatusCode, "POST /api/score with flaps accepted");
         using var spDoc = JsonDocument.Parse(await http.GetStringAsync("/api/profile?name=SoloFly"));
         Check(spDoc.RootElement.GetProperty("flaps").GetInt64() >= 12
-            && spDoc.RootElement.GetProperty("bestSolo").GetInt32() == 7,
-            "single-player flaps and best score land on the profile");
+            && spDoc.RootElement.GetProperty("bestSolo").GetInt32() == 0,
+            "a guest's flaps land on the profile while the guest score stays off the board");
+        // Signed in, the run's best score lands on the board — and the profile.
+        var soloCookie = await SignUpCookie("SoloFly");
+        using var soloReq = new HttpRequestMessage(HttpMethod.Post, "/api/score")
+        {
+            Content = new StringContent("""{"name":"SoloFly","score":7}""", Encoding.UTF8, "application/json"),
+        };
+        soloReq.Headers.Add("Cookie", soloCookie);
+        Check((await http.SendAsync(soloReq)).IsSuccessStatusCode, "POST /api/score accepted for a signed-in player");
+        using var spDoc2 = JsonDocument.Parse(await http.GetStringAsync("/api/profile?name=SoloFly"));
+        Check(spDoc2.RootElement.GetProperty("bestSolo").GetInt32() == 7,
+            "a signed-in run's best score lands on the profile");
         using var freshStats = await http.GetAsync("/api/stats");
         var newTotals = JsonDocument.Parse(await freshStats.Content.ReadAsStringAsync()).RootElement;
         Check(newTotals.GetProperty("flaps").GetInt64() == statsDoc.GetProperty("flaps").GetInt64() + 12
@@ -458,6 +501,18 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         Check(all.Any(m => m.GetProperty("name").GetString() == "Flappy"
             && m.TryGetProperty("level", out var lv) && lv.GetInt32() == 0),
             "signed-in chat stamps the account level server-side");
+        // Chat shows the CURRENT level, not the one cached at post time:
+        // a level-up after posting must not leave the old stamp behind.
+        // (Score 500 earns 500 + 500²/20 = 13000 XP — far past level 1's 100.)
+        await auth.PostAsync("/api/score",
+            new StringContent("""{"score":500}""", Encoding.UTF8, "application/json"));
+        var chatAfter = await auth.GetStringAsync("/api/chat");
+        using var chatAfterDoc = JsonDocument.Parse(chatAfter);
+        var flappyLevel = chatAfterDoc.RootElement.GetProperty("messages").EnumerateArray()
+            .First(m => m.GetProperty("name").GetString() == "Flappy"
+                     && m.GetProperty("text").GetString() == "really me")
+            .GetProperty("level").GetInt32();
+        Check(flappyLevel > 0, "chat resolves the account's current level, not the post-time stamp");
         Check(!all.Any(m => m.GetProperty("name").GetString() == "Ann"),
             "guest chat never reaches the transcript");
 
