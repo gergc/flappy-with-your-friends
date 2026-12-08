@@ -56,14 +56,14 @@ function drawImpact(ctx, { impact, cameraX, alpha }, width) {
     ctx.stroke();
   }
 
-  ctx.beginPath();
-  ctx.arc(x, impact.y, BIRD_R, 0, 2 * Math.PI);
+  // Pipe collisions compare the bird's horizontal and vertical extents.
+  const left = x - BIRD_R, top = impact.y - BIRD_R, size = 2 * BIRD_R;
   ctx.strokeStyle = '#321c2a';
   ctx.lineWidth = 5;
-  ctx.stroke();
+  ctx.strokeRect(left, top, size, size);
   ctx.strokeStyle = '#fff0a6';
   ctx.lineWidth = 2.5;
-  ctx.stroke();
+  ctx.strokeRect(left, top, size, size);
 
   const label = { upperPipe: 'Upper pipe', lowerPipe: 'Lower pipe', ground: 'Ground', ceiling: 'Ceiling' }[impact.surface];
   if (label) {
