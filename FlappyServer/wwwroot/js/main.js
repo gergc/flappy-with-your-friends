@@ -1468,9 +1468,11 @@ $('menu-name').addEventListener('keydown', e => { if (e.key === 'Enter') { saveM
 syncMenuName();
 
 // ---------- version badge (bottom-left of the landing page) ----------
+// Numeric versions get the "v" prefix (v2.0.2); named releases like
+// "2.0 RC3" print as-is.
 fetch('api/version')
   .then(r => (r.ok ? r.json() : null))
-  .then(d => { if (d && d.version) $('app-version').textContent = 'v' + d.version; })
+  .then(d => { if (d && d.version) $('app-version').textContent = /^\d+(\.\d+)*$/.test(d.version) ? 'v' + d.version : d.version; })
   .catch(() => { });
 
 // Browsers need a gesture before audio: the first tap OR keypress starts the
