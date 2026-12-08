@@ -107,6 +107,13 @@ public static class Protocol
         /// <summary>World X of the bird (frozen at the death spot once dead),
         /// so survivors see the dead bird stay where it died.</summary>
         public double X { get; set; }
+        /// <summary>The server sim's frame when this snapshot was taken. The
+        /// client compares it against its own frame to measure how far its
+        /// prediction has drifted behind the authoritative sim, and fast-forwards
+        /// its world (pipes, score) when it falls behind. In healthy sync the
+        /// round-start skew and the network latency cancel, so this delta hovers
+        /// near zero; a growing delta means the client is lagging.</summary>
+        public long Frame { get; set; }
         /// <summary>Equipped bird skin id (server fills this from the client's
         /// account, so ghosts render in the right colors).</summary>
         public string? Skin { get; set; }

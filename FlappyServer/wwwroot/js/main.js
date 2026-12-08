@@ -27,6 +27,25 @@ const GHOST_INTERP_DELAY = 250;   // render this far behind the newest snapshot
 // whatever the network latency — keeping only two made low-latency clients
 // render behind their oldest sample: freeze for 200 ms, then jump ("choppy").
 const GHOST_BUF_MAX = 8;
+
+// ---- server-authoritative position sync (our OWN bird) ----
+// The local sim is a low-latency PREDICTOR; the server's sim is the truth.
+// Each of our own ghost snapshots carries the server sim's frame, so we can
+// (a) fast-forward our world when we fall behind on ticks, and (b) glide our
+// bird back onto the server's altitude when flaps/drops drift us apart.
+// See reconcileOwn() and the per-frame block in loop().
+const SYNC_CATCHUP_TICKS = 40;    // measured lag (ticks) that triggers a fast-forward
+const SYNC_MAX_CATCHUP = 600;     // hard cap per snapshot: ~2.5 s of world, no teleport
+const SYNC_Y_THRESHOLD = 70;      // px of altitude error before we correct (above the
+                                  // flap-prediction lead so normal play never fights it)
+const SYNC_Y_RELEASE = 35;        // px: below this the correction disengages (hysteresis)
+const SYNC_STALENESS_MS = 110;    // avg age of a snapshot on arrival, for Y extrapolation
+let syncBaseline = null;          // EMA of (serverFrame - ourFrame) when healthy
+let syncCatchUp = 0;              // world ticks queued for fast-forward
+let syncY = null;                 // { velY, targetY, atMs } active altitude correction
+function resetPositionSync() {
+  syncBaseline = null; syncCatchUp = 0; syncY = null;
+}
 let lastLobbyPlayers = [];        // latest lobby snapshot, for live score merging
 let rosterDirty = false;          // new ghost scores landed; repaint next frame
 let lastRosterScore = 0;          // own score at the last roster repaint
@@ -443,6 +462,7 @@ function startSP() {
   roundStarted = false;
   spScoreSent = false;
   ghosts.clear();
+  resetPositionSync();
   sim = new Sim(Sim.randomSeed());
   $('sidebar').hidden = true;
   $('results').hidden = true;
@@ -460,6 +480,7 @@ function startMP() {
   myReady = false;
   mySpectating = false;
   ghosts.clear();
+  resetPositionSync();
   lastLobbyPlayers = [];
   rosterDirty = false;
   lastRosterScore = 0;
@@ -528,6 +549,7 @@ function handleMessage(m) {
       roundStarted = true;
       myReady = false;
       ghosts.clear();
+      resetPositionSync();
       camPan = 0;
       lastRosterScore = 0;
       $('results').hidden = true;
@@ -554,11 +576,16 @@ function handleMessage(m) {
         g = { Name: m.name, Skin: m.skin || 'default', Dead: m.dead, Score: m.score, buf: [] };
         ghosts.set(m.name, g);
       }
-      g.buf.push({ x: m.x, y: m.y, t });
+      g.buf.push({ x: m.x, y: m.y, t, f: m.frame });
       if (g.buf.length > GHOST_BUF_MAX) g.buf.shift();
       g.Dead = m.dead;
       g.Score = m.score;
       if (m.skin) g.Skin = m.skin;
+      // Our OWN snapshot also drives position sync: fast-forward our world when
+      // we've fallen behind the server's ticks, and glide our bird back onto the
+      // server's altitude when flaps/drops have drifted us apart. The server is
+      // the source of truth; the local sim is only a predictor.
+      if (m.name === myName) reconcileOwn(m);
       // Ghost snapshots carry everyone else's live server-side score — the
       // roster repaints from them each frame so it tracks the round in
       // real time instead of only at round end.
@@ -696,12 +723,13 @@ function refreshReadyup() {
   const merged = mergeLiveScores(lastLobbyPlayers);
   renderReadyupPlayers(merged);
   updateReadyButtons();
-  // Spectators don't ready up: their waiting-room screen carries the hint,
-  // and the "Join next game" corner button is their play path.
+  // Spectators don't ready up: their waiting-room screen swaps the Ready
+  // toggle for a same-shaped "Join next game" button in the same slot.
   $('btn-readyup').hidden = mySpectating;
   $('btn-spectate').hidden = mySpectating;
+  $('btn-join-next-ru').hidden = !mySpectating;
   $('readyup-hint').textContent = mySpectating
-    ? 'You’re spectating — hit “Join next game” (top left) to fly the next round.'
+    ? 'You’re spectating — hit “Join next game” to fly the next round.'
     : 'Everyone must ready up before the round starts.';
 }
 
@@ -735,10 +763,12 @@ function renderResults(standings) {
     ol.append(li);
   });
   updateReadyButtons();
-  // Spectators join via the corner button, not the ready toggle.
+  // Spectators get the Ready toggle's slot filled by a same-shaped
+  // "Join next game" button instead.
   $('btn-ready').hidden = mySpectating;
+  $('btn-join-next-rs').hidden = !mySpectating;
   $('results-hint').textContent = mySpectating
-    ? 'Hit “Join next game” (top left) to fly the next round.'
+    ? 'Hit “Join next game” to fly the next round.'
     : 'Tap the screen, press SPACE, or use the button to ready up for the next round.';
   $('results').hidden = false;
 }
@@ -877,18 +907,31 @@ $('btn-readyup').addEventListener('click', () => flapInput());
 $('btn-readyup-menu').addEventListener('click', () => leaveToMenu());
 // Spectator slot: "Spectate" takes it (no ready-up, watches the round live);
 // "Join next game" leaves it and readies up for the round about to start.
+// Three copies exist — the centered float over a live round and one inside
+// each overlay — and they all run this same handler.
 $('btn-spectate').addEventListener('click', () => {
   send({ type: 'ready', ready: false, spectate: true });
   mySpectating = true;
   myReady = false;
   refreshReadyup();
 });
-$('btn-join-next').addEventListener('click', () => {
+function joinNextGame() {
   send({ type: 'ready', ready: true, spectate: false });
   mySpectating = false;
   myReady = true;   // we just readied: keep the local stamp in sync
   refreshReadyup();
-});
+  // If the results overlay is up it keeps showing until the next round starts;
+  // swap its spectator buttons back to the player ones so it doesn't sit
+  // there stale (the round will start as soon as everyone is ready).
+  if (!$('results').hidden) {
+    $('btn-ready').hidden = false;
+    updateReadyButtons();
+    $('results-hint').textContent = 'Tap the screen, press SPACE, or use the button to ready up for the next round.';
+  }
+}
+$('btn-join-next').addEventListener('click', joinNextGame);
+$('btn-join-next-ru').addEventListener('click', joinNextGame);
+$('btn-join-next-rs').addEventListener('click', joinNextGame);
 
 // ---------- game loop ----------
 // Rendering runs on requestAnimationFrame, i.e. vsync: the game draws once
@@ -932,6 +975,94 @@ function ghostRenderPos(g, nowMs) {
   return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
 }
 
+// ---------- server-authoritative position sync (our OWN bird) ----------
+// Called on every one of our own ghost snapshots. Two corrections, both driven
+// by the server's authoritative sim (the local sim is only a predictor):
+//
+//  X / ticks — the snapshot carries the server sim's frame. In healthy sync
+//  (serverFrame - ourFrame) hovers around a constant baseline set by the
+//  round-start skew and network latency; we learn that baseline as an EMA.
+//  Anything ABOVE the baseline is real lag (a stuttering tab, dropped ticks),
+//  so we queue that many world ticks to fast-forward. fastForward() advances
+//  pipes/distance/score to match the server while the bird holds position.
+//
+//  Y / altitude — compare the server's altitude (extrapolated to "now" using
+//  its recent vertical speed, to cancel snapshot staleness) with ours. Past a
+//  threshold set above the natural flap-prediction lead, glide our bird AND
+//  its velocity back onto the server's track. Hysteresis keeps it from
+//  chattering on/off. Deaths are NOT ours to decide — the server's dead flag
+//  (handled in the ghost case) ends the run.
+function reconcileOwn(m) {
+  if (!sim || mySpectating) return;
+  const playing = sim.state === PHASE.Playing;
+
+  // --- X / tick catch-up ---
+  if (playing && Number.isFinite(m.frame)) {
+    const delta = m.frame - sim.frame;
+    if (syncBaseline === null) {
+      syncBaseline = delta;
+    } else {
+      // Only fold in deltas that look healthy, so a lag spike is never
+      // mistaken for the new normal baseline.
+      if (delta < syncBaseline + SYNC_CATCHUP_TICKS)
+        syncBaseline += 0.1 * (delta - syncBaseline);
+      const lag = delta - syncBaseline;
+      if (lag > SYNC_CATCHUP_TICKS)
+        syncCatchUp = Math.min(SYNC_MAX_CATCHUP, Math.max(syncCatchUp, Math.round(lag)));
+    }
+  }
+
+  // --- Y / altitude correction ---
+  if (!playing) { syncY = null; return; }
+  const buf = (ghosts.get(myName) || {}).buf || [];
+  const n = buf.length;
+  let velY = 0;
+  if (n >= 2) {
+    const b = buf[n - 1], a = buf[n - 2];
+    const dtTicks = (b.f != null && a.f != null) ? (b.f - a.f) : null;
+    const dtSec = dtTicks != null && dtTicks > 0 ? dtTicks / 240
+      : (b.t - a.t) / 1000;
+    if (dtSec > 0) velY = (b.y - a.y) / dtSec;
+  }
+  // Extrapolate the server's altitude to "now" to cancel snapshot staleness.
+  const targetY = m.y + velY * (SYNC_STALENESS_MS / 1000);
+  const errY = targetY - sim.birdY;
+  if (Math.abs(errY) > SYNC_Y_THRESHOLD) {
+    // baseY = the server's altitude predicted at atMs; it keeps drifting with
+    // velY as time passes (see applyPositionSync).
+    syncY = { velY, baseY: targetY, atMs: performance.now() };
+  } else if (syncY && Math.abs(errY) < SYNC_Y_RELEASE) {
+    syncY = null;   // re-synced: stop correcting
+  }
+}
+
+// Per-frame application of the queued corrections (called from loop()).
+function applyPositionSync(dtMs) {
+  if (!sim || mySpectating || sim.state !== PHASE.Playing) return;
+
+  // X: drain the queued world fast-forward, spread over frames at up to 3x
+  // normal speed so the catch-up reads as a brief fast-forward, not a teleport.
+  if (syncCatchUp > 0) {
+    const normal = Math.max(1, Math.round(dtMs / (1000 / 240)));
+    const chunk = Math.min(syncCatchUp, Math.max(2, normal * 3));
+    sim.fastForward(chunk);
+    syncCatchUp -= chunk;
+  }
+
+  // Y: glide the bird (and nudge its velocity toward the server's) onto the
+  // server's track. The target keeps moving with the server's vertical speed.
+  if (syncY) {
+    const ageSec = (performance.now() - syncY.atMs) / 1000;
+    const targetY = syncY.baseY + syncY.velY * ageSec;
+    const errY = targetY - sim.birdY;
+    if (Math.abs(errY) > 2) {
+      const k = Math.min(1, 6 * dtMs / 1000);
+      sim.birdY += errY * k;
+      sim.birdV += (syncY.velY - sim.birdV) * Math.min(1, 3 * dtMs / 1000);
+    }
+  }
+}
+
 function loop(now) {
   requestAnimationFrame(loop);
   animateMenu(now);
@@ -944,6 +1075,11 @@ function loop(now) {
   let steps = 0;
   while (acc >= stepMs && steps < 120) { sim.step(); acc -= stepMs; steps++; }
   if (steps === 120) acc = 0;   // tab was hidden a long time: skip the backlog
+
+  // MP: keep our predictor bird on the server's authoritative track — drain any
+  // queued world fast-forward (we fell behind on ticks) and glide our altitude
+  // back onto the server's. No-op in SP / while spectating / when dead.
+  if (mp) applyPositionSync(dtMs);
 
   // SP: report the run's score once, for the all-time leaderboard
   if (!mp && sim.state === PHASE.Dead && !spScoreSent) {
@@ -1018,7 +1154,7 @@ function loop(now) {
     // text keeps changing". Readiness shows as the green READY stamp + roster.
     const who = leaderName ? `Spectating ${leaderName}… ` : '';
     overlay = mySpectating
-      ? who + 'join the next game anytime — "Join next game", top left'
+      ? who + 'hit “Join next game” to fly the next round'
       : who + '(tap or SPACE to ready up)';
   }
 
@@ -1026,9 +1162,10 @@ function loop(now) {
   // button, so the top-left Menu corner button is redundant while either is
   // up — hide it there (Settings stays); it returns for live play.
   $('btn-menu').hidden = !$('readyup').hidden || !$('results').hidden;
-  // The spectator's one control: available over every overlay, live round
-  // included. Players never see it.
-  $('btn-join-next').hidden = !(mp && mySpectating);
+  // The spectator's live-round control: the centered float. It stands in for
+  // the ready-up / results overlays' own copies, so it hides whenever either
+  // overlay is up (that copy is the visible one). Players never see it.
+  $('btn-join-next').hidden = !mp || !mySpectating || !$('readyup').hidden || !$('results').hidden;
   // Hide our own bird while spectating (we have no sim of our own to fly);
   // re-applied every frame so it also covers between-round sims.
   if (sim) sim.hideBird = mySpectating;
@@ -1149,7 +1286,10 @@ function applyVolumes() {
   $('vol-sfx-val').textContent = vols.sfx;
 }
 $('btn-settings').addEventListener('click', () => { applyVolumes(); $('settings').hidden = false; });
-$('btn-gear').addEventListener('click', () => { applyVolumes(); $('settings').hidden = false; });
+// Settings lives beside Main Menu on the ready-up / results overlays now
+// (the in-game corner gear is gone). Both copies open the same overlay.
+$('btn-settings-ru').addEventListener('click', () => { applyVolumes(); $('settings').hidden = false; });
+$('btn-settings-rs').addEventListener('click', () => { applyVolumes(); $('settings').hidden = false; });
 $('btn-settings-back').addEventListener('click', () => { $('settings').hidden = true; });
 $('vol-music').addEventListener('input', e => { vols.music = +e.target.value; saveVolumes(); applyVolumes(); });
 $('vol-sfx').addEventListener('input', e => { vols.sfx = +e.target.value; saveVolumes(); applyVolumes(); });

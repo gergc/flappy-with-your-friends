@@ -281,6 +281,15 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     Check(selfGhost.GetProperty("name").GetString() == "Ann",
         "clients receive their own authoritative ghost (drift/death sync)");
 
+    // Position sync: every snapshot carries the SERVER sim's frame so the
+    // client can tell real lag from the constant round-start/latency skew and
+    // fast-forward its world onto the server's track. It must be a non-negative
+    // whole number that survives the wire as JSON exactly.
+    var gf = selfGhost.GetProperty("frame");
+    Check(gf.ValueKind == System.Text.Json.JsonValueKind.Number
+        && gf.GetInt64() >= 0 && (long)gf.GetDouble() == gf.GetInt64(),
+        "ghost snapshots carry the server sim frame for position sync");
+
     await a.Send(new Protocol.FlapMsg { F = 0 });
     var f = await b.RecvType("flap");
     Check(f.GetProperty("type").GetString() == "flap", "flap relay reaches other players");

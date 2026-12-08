@@ -397,8 +397,10 @@ body { background: #123; }
 #game { flex-direction: row; background: #0b2530; gap: 0; }
 #field-wrap { position: relative; height: 100%; display: flex; align-items: center; justify-content: center; }
 #cv { background: #8ed6df; touch-action: none; }
-/* z-index sits ABOVE the round-results overlay (#results, z-20) so Menu and
-   Settings stay clickable while the results screen is up. */
+/* z-index sits ABOVE the round-results overlay (#results, z-20) so the Menu
+   button stays clickable while the results screen is up. Settings moved to
+   the overlays' action rows (beside Main Menu); the corner stack is Menu
+   only now. */
 .corner {
   position: absolute; top: 10px; left: 10px; z-index: 25;
   font: 600 13px "Segoe UI", sans-serif; color: #fff;
@@ -406,12 +408,18 @@ body { background: #123; }
   border-radius: 8px; padding: 6px 12px; cursor: pointer;
 }
 .corner:hover { background: rgba(0,0,0,.55); }
-/* Settings sits under Menu on the left — the top-right corner belongs to
-   the canvas-drawn FPS counter and the two used to overlap. */
-#btn-gear { top: 54px; }
-/* The spectator's "Join next game" sits under Settings on the same left
-   stack; it's visible only while spectating (toggled from the game loop). */
-#btn-join-next { top: 98px; }
+/* The spectator's "Join next game" during a LIVE round: centered on the
+   field, wearing the Ready button's glossy alt skin and its 220px width so
+   the two read as the same kind of control. The :active press-down keeps
+   the centering offsets — a bare translateY would knock it off-axis.
+   (Between rounds the overlays show their own in-flow copy instead; this
+   one hides while an overlay is up.) */
+.join-float {
+  position: absolute; left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  min-width: 220px; z-index: 30;
+}
+.join-float:active { transform: translate(-50%, calc(-50% + 4px)); }
 
 #sidebar {
   width: 280px; height: 100%; overflow-y: auto;
@@ -510,8 +518,13 @@ body { background: #123; }
 /* The toggle reads as "off" (grey) until you ready up, then flips to the
    same green the old stamp used, so the state is unmistakable. (The green
    ".on" styling itself lives next to the settings toggles, shared with
-   #btn-readyup.) */
-#btn-ready, #btn-readyup { min-width: 220px; }
+   #btn-readyup.) The spectator's in-overlay "Join next game" wears the same
+   width so the action column never changes shape when roles swap. */
+#btn-ready, #btn-readyup, #btn-join-next-ru, #btn-join-next-rs { min-width: 220px; }
+/* Settings + Main Menu sit side by side under the main toggle. */
+.results-subrow {
+  display: flex; gap: 12px; justify-content: center; align-items: center;
+}
 /* Smaller, quieter secondary action tucked under the toggle. */
 .results-menu-btn {
   font: 600 13px "Segoe UI", sans-serif; color: #dfeff2;

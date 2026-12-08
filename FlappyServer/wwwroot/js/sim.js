@@ -41,6 +41,7 @@ export class Sim {
     this.pipes = [];
     this.landed = false;         // death-drop: bird has hit the ground
     this.cullLeft = 0;           // camera offset (camPan - distance) for pipe culling
+    this.reconcile = false;      // server catch-up mode: world advances, bird frozen, no deaths
   }
 
   baseY() { return H / 2 - 40 + this.startYOffset; }
@@ -68,6 +69,21 @@ export class Sim {
     this.birdV = FLAP;
   }
 
+  // Catch the world up toward the server's authoritative timeline (MP position
+  // sync): steps the sim WITHOUT bird physics and WITHOUT death checks, so
+  // pipes, distance and score advance to match the server while the bird holds
+  // position — the caller re-aims the bird's altitude from the server snapshot
+  // right after. Deaths stay the server's call (its ghost says who is dead).
+  fastForward(ticks) {
+    if (ticks <= 0) return;
+    this.reconcile = true;
+    try {
+      for (let i = 0; i < ticks; i++) this.step();
+    } finally {
+      this.reconcile = false;
+    }
+  }
+
   step() {
     this.frame++;
     if (this.state === PHASE.Countdown) {
@@ -92,7 +108,7 @@ export class Sim {
       if (!this.spectate) return;   // SP: world stays frozen while the bird drops
     }
 
-    if (this.state === PHASE.Playing) {
+    if (this.state === PHASE.Playing && !this.reconcile) {
       this.birdV = Math.min(TERM, this.birdV + GRAV * DT);
       this.birdY += this.birdV * DT;
     }
@@ -112,7 +128,11 @@ export class Sim {
     // pipes pop out of existence while still on screen.
     this.pipes = this.pipes.filter(p => p.X + PIPE_W >= this.cullLeft - 10);
 
-    if (this.state !== PHASE.Playing) return; // spectating: world scrolls, no collisions
+    // Spectating or catching up to the server: the world scrolls (and pipes
+    // score), but collisions/deaths are skipped — while reconciling the bird
+    // is frozen mid-catch-up, so a clip would be an artifact, and death is
+    // the server's call anyway (its ghost snapshot says who is dead).
+    if (this.state !== PHASE.Playing || this.reconcile) return;
 
     if (this.birdY < -BIRD_R || this.birdY + BIRD_R >= H - GROUND) {
       this.deathWorldX ??= this.worldX();

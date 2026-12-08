@@ -75,10 +75,11 @@
     <div id="field-wrap">
       <canvas id="cv"></canvas>
       <button id="btn-menu" class="corner" title="Back to menu">Menu</button>
-      <button id="btn-gear" class="corner" title="Settings">⚙ Settings</button>
-      <!-- spectator slot control: visible only while spectating, on top of
-           every overlay (ready-up, results, live round) -->
-      <button id="btn-join-next" class="corner" hidden>Join next game</button>
+      <!-- spectator slot control: visible only while spectating a LIVE round,
+           centered on the field and styled like the Ready button. Between
+           rounds the ready-up / results overlays carry their own in-flow
+           copy of it instead (this one hides while an overlay is up). -->
+      <button id="btn-join-next" class="glossy alt join-float" hidden>Join next game</button>
 
       <!-- round results: lives inside the field so it centers on the play area,
            not the whole window (the sidebar sits outside field-wrap) -->
@@ -86,10 +87,15 @@
         <h1 class="title small">ROUND OVER</h1>
         <ol id="standings"></ol>
         <!-- ready is a real toggle button now (the big green stamp is gone),
-             with a way home underneath; the button (or SPACE) is the only way to ready -->
+             with a way home underneath; the button (or SPACE) is the only way to ready.
+             Spectators get the same-shaped "Join next game" toggle on top instead. -->
         <div class="results-actions">
+          <button id="btn-join-next-rs" class="glossy alt" hidden>Join next game</button>
           <button id="btn-ready" class="glossy alt">Not Ready</button>
-          <button id="btn-results-menu" class="results-menu-btn">Main Menu</button>
+          <div class="results-subrow">
+            <button id="btn-settings-rs" class="results-menu-btn" title="Settings">⚙ Settings</button>
+            <button id="btn-results-menu" class="results-menu-btn">Main Menu</button>
+          </div>
         </div>
         <p class="foot" id="results-hint">Click Ready (or press SPACE) to ready up for the next round</p>
       </div>
@@ -101,9 +107,13 @@
           <div id="readyup-players" aria-label="Players"></div>
         </div>
         <div class="results-actions">
+          <button id="btn-join-next-ru" class="glossy alt" hidden>Join next game</button>
           <button id="btn-readyup" class="glossy alt">Not Ready</button>
           <button id="btn-spectate" class="glossy">Spectate</button>
-          <button id="btn-readyup-menu" class="results-menu-btn">Main Menu</button>
+          <div class="results-subrow">
+            <button id="btn-settings-ru" class="results-menu-btn" title="Settings">⚙ Settings</button>
+            <button id="btn-readyup-menu" class="results-menu-btn">Main Menu</button>
+          </div>
         </div>
         <p class="foot" id="readyup-hint">Click Ready (or press SPACE) to ready up</p>
       </div>

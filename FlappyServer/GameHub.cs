@@ -387,8 +387,17 @@ public class GameHub
             if (client.FlapLog.Count >= MaxUpdatesPerSecond) return;
             client.FlapLog.Add(now);
 
+            // Map the client's flap onto the server's sim timeline. The offset is
+            // bootstrapped from the first flap, then tracked with a gentle EMA so
+            // it survives the client's position-sync fast-forwards (which shift
+            // the client's frame numbers mid-round) instead of going stale after
+            // a single sample. Each sample folds in network latency, which is a
+            // constant absorbed into the offset — flaps still land on arrival.
+            long implied = Math.Clamp(sim.Frame - clientFrame, -480, 480);
             if (client.FlapAlign is null)
-                client.FlapAlign = Math.Clamp(sim.Frame - clientFrame, -480, 480);
+                client.FlapAlign = implied;
+            else
+                client.FlapAlign += (long)Math.Round(0.3 * (implied - client.FlapAlign.Value));
             if (client.PendingFlaps.Count < 64)
             {
                 client.PendingFlaps.Add(clientFrame + client.FlapAlign.Value);
@@ -411,6 +420,7 @@ public class GameHub
                 Dead = sim.State == GameSim.Phase.Dead,
                 Score = sim.Score,
                 X = Math.Round(sim.DeathWorldX ?? sim.WorldX),
+                Frame = sim.Frame,
                 Skin = c.Skin,
             });
             // Everyone — INCLUDING the owner. The server's sim is the only
