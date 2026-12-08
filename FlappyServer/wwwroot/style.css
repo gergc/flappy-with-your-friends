@@ -25,31 +25,28 @@ body { background: #123; }
 /* Each bird is recolored at load from a random skin in the server catalog:
    main.js sets --mb-body/--mb-line/--mb-wing/--mb-beak on each .mb-flight.
    The fallbacks below are the classic in-game palette. The body bobs gently
-   and the wing flaps. */
+   and the wing flaps. Every bird flies left-to-right — the game's direction
+   of travel — so none of them appear to fly backwards. */
 .mb-flight {
   position: absolute; left: 0; z-index: 0;
   animation: mb-fly-l2r linear infinite;
   will-change: transform;
 }
 .mb-flight.f1 { top: 16%; animation-duration: 29s; animation-delay: -6s; }
-.mb-flight.f2 { top: 38%; animation: mb-fly-r2l 37s linear infinite; animation-delay: -19s; }
+.mb-flight.f2 { top: 38%; animation-duration: 37s; animation-delay: -19s; }
 .mb-flight.f3 { top: 64%; animation-duration: 23s; animation-delay: -13s; }
-.mb-flight.f4 { top: 26%; animation: mb-fly-r2l 31s linear infinite; animation-delay: -3s; }
+.mb-flight.f4 { top: 26%; animation-duration: 31s; animation-delay: -3s; }
 .mb-flight.f5 { top: 74%; animation-duration: 41s; animation-delay: -27s; }
-.mb-flight.f6 { top: 47%; animation: mb-fly-r2l 26s linear infinite; animation-delay: -16s; }
-.mb-flight.f7 { top: 9%; animation: mb-fly-r2l 33s linear infinite; animation-delay: -21s; }
+.mb-flight.f6 { top: 47%; animation-duration: 26s; animation-delay: -16s; }
+.mb-flight.f7 { top: 9%; animation-duration: 33s; animation-delay: -21s; }
 .mb-flight.f8 { top: 55%; animation-duration: 35s; animation-delay: -8s; }
-.mb-flight.f9 { top: 83%; animation: mb-fly-r2l 27s linear infinite; animation-delay: -17s; }
+.mb-flight.f9 { top: 83%; animation-duration: 27s; animation-delay: -17s; }
 .mb-flight.f10 { top: 19%; animation-duration: 43s; animation-delay: -30s; }
-.mb-flight.f11 { top: 69%; animation: mb-fly-r2l 31s linear infinite; animation-delay: -2s; }
+.mb-flight.f11 { top: 69%; animation-duration: 31s; animation-delay: -2s; }
 .mb-flight.f12 { top: 33%; animation-duration: 25s; animation-delay: -11s; }
 @keyframes mb-fly-l2r {
   from { transform: translateX(-80px); }
   to   { transform: translateX(calc(100vw + 80px)); }
-}
-@keyframes mb-fly-r2l {
-  from { transform: translateX(calc(100vw + 80px)); }
-  to   { transform: translateX(-80px); }
 }
 .menu-bird {
   position: relative; display: block;
@@ -58,7 +55,6 @@ body { background: #123; }
   border: 2px solid var(--mb-line, #8a6d1f);
   animation: mb-bob 2.6s ease-in-out infinite alternate;
 }
-.menu-bird.flip { transform: scaleX(-1); }        /* face left when flying right-to-left */
 .menu-bird.small { width: 20px; height: 20px; animation-duration: 2.1s; }
 .menu-bird.small .mb-wing { width: 11px; height: 7px; left: 3px; top: 7px; }
 .menu-bird.small .mb-eye { width: 7px; height: 7px; right: 3px; top: 2px; }
@@ -112,14 +108,16 @@ body { background: #123; }
 .title.small { font-size: clamp(32px, 8vmin, 64px); }
 
 /* "a game by matt and greg" — small credit under the main title, echoing the
-   title's tilt and warm shadowed palette */
+   title's tilt and warm palette. Dark burnt-orange text (the title's own
+   outline family) reads clearly against the pale sky; the pale cream it
+   replaces washed out. A light top edge keeps the glyphs crisp. */
 .byline {
   z-index: 1;
-  margin-top: 4px;
-  font: 700 clamp(11px, 1.8vmin, 15px) "Segoe UI", sans-serif;
+  margin-top: 6px;
+  font: 800 clamp(12px, 2vmin, 16px) "Segoe UI", sans-serif;
   letter-spacing: 2px;
-  color: #fff3d6;
-  text-shadow: 0 2px 0 #7a4a12, 0 3px 8px rgba(0,0,0,.3);
+  color: #8a4a12;
+  text-shadow: 0 1px 0 rgba(255,251,232,.65), 0 2px 6px rgba(0,0,0,.18);
   transform: rotate(-2deg);
 }
 
@@ -225,7 +223,7 @@ body { background: #123; }
 #chat-log li.me { border-color: #ff9d2e; background: #fff3d6; }
 #chat-log li.empty {
   background: none; border: none; text-align: center;
-  color: rgba(91,60,16,.55); font-style: italic; font-size: 13px;
+  color: rgba(91,60,16,.8); font-style: italic; font-size: 13px;
 }
 #chat-log .meta { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
 #chat-log .who { font: 800 12px "Segoe UI", sans-serif; color: #7a4a12; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

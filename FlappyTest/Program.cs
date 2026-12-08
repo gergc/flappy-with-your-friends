@@ -326,49 +326,19 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         Check(manDoc.RootElement.TryGetProperty("phases", out _),
             "GET /api/music serves the gameplay phase manifest");
 
-        // Global chat: post a message, then read it back through the history endpoint.
-        var chatPost = await http.PostAsync("/api/chat",
+        // Global chat is signed-in only: a guest's post is rejected outright,
+        // and the rejected message never reaches the history endpoint. Reading
+        // the transcript stays open to everyone.
+        var guestChat = await http.PostAsync("/api/chat",
             new StringContent("""{"name":"Ann","text":"hello world"}""", Encoding.UTF8, "application/json"));
-        Check(chatPost.IsSuccessStatusCode, "POST /api/chat accepted");
+        Check(guestChat.StatusCode == HttpStatusCode.Unauthorized, "guest chat posts are rejected (signed-in only)");
 
-        var chatGet = await http.GetStringAsync("/api/chat");
-        using var chatDoc = JsonDocument.Parse(chatGet);
+        var chatGet = await http.GetAsync("/api/chat");
+        Check(chatGet.IsSuccessStatusCode, "guests can still read the chat transcript");
+        using var chatDoc = JsonDocument.Parse(await chatGet.Content.ReadAsStringAsync());
         var msgs = chatDoc.RootElement.GetProperty("messages").EnumerateArray().ToList();
-        Check(msgs.Any(m => m.GetProperty("name").GetString() == "Ann"
-            && m.GetProperty("text").GetString() == "hello world"),
-            "GET /api/chat returns the posted message");
-
-        var chatBad = await http.PostAsync("/api/chat",
-            new StringContent("""{"name":"Ann","text":""}""", Encoding.UTF8, "application/json"));
-        Check(!chatBad.IsSuccessStatusCode, "chat rejects a blank message");
-
-        // The live chat stream must push the same camelCase shape as GET
-        // /api/chat — a PascalCase frame makes the client read undefined
-        // fields and repaint the whole transcript as empty rows.
-        var ssePost = await http.PostAsync("/api/chat",
-            new StringContent("""{"name":"Sse","text":"stream me"}""", Encoding.UTF8, "application/json"));
-        Check(ssePost.IsSuccessStatusCode, "SSE test: post accepted");
-        using var sse = await http.GetAsync("/api/chat/stream", HttpCompletionOption.ResponseHeadersRead);
-        Check(sse.StatusCode == HttpStatusCode.OK, "GET /api/chat/stream opens");
-        await using var sseStream = await sse.Content.ReadAsStreamAsync();
-        using var sseReader = new StreamReader(sseStream);
-        using var sseCts = new CancellationTokenSource(8000);
-        string? frame = null;
-        while (frame is null)
-        {
-            var line = await sseReader.ReadLineAsync(sseCts.Token);
-            if (line is null) break;
-            if (line.StartsWith("data: ")) frame = line["data: ".Length..];
-        }
-        Check(frame is not null, "chat stream pushes a data frame");
-        using var sseDoc = JsonDocument.Parse(frame ?? "{}");
-        var sseMsgs = sseDoc.RootElement.GetProperty("messages").EnumerateArray().ToList();
-        Check(sseMsgs.Any(m => m.TryGetProperty("name", out _)
-                && m.GetProperty("name").GetString() == "Sse"
-                && m.TryGetProperty("whenUtc", out _)),
-            "SSE push carries messages with camelCase name/whenUtc fields");
-        Check(!sseMsgs.Any(m => m.TryGetProperty("Name", out _)),
-            "SSE push does not emit PascalCase fields");
+        Check(!msgs.Any(m => m.GetProperty("text").GetString() == "hello world"),
+            "a guest's rejected message never lands in the transcript");
     }
 
     // ---- accounts over HTTP: signup, me, duplicate, wrong password,
@@ -394,10 +364,15 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
             new StringContent("""{"name":"Flappy","password":"wrong"}""", Encoding.UTF8, "application/json"));
         Check(bad.StatusCode == HttpStatusCode.Unauthorized, "login rejects a wrong password");
 
-        // Signed-in posts carry the account name, not whatever the client claims.
+        // Signed-in chat: posts land under the ACCOUNT name (never the posted
+        // one) with the server-stamped level; blank messages are still
+        // rejected; guest posts (from the block above) never reached history.
         var cp = await auth.PostAsync("/api/chat",
             new StringContent("""{"name":"Impostor","text":"really me"}""", Encoding.UTF8, "application/json"));
         Check(cp.IsSuccessStatusCode, "chat post accepted while signed in");
+        var cpBlank = await auth.PostAsync("/api/chat",
+            new StringContent("""{"name":"Flappy","text":"   "}""", Encoding.UTF8, "application/json"));
+        Check(!cpBlank.IsSuccessStatusCode, "chat rejects a blank message");
         var chatAll = await auth.GetStringAsync("/api/chat");
         using var chatAllDoc = JsonDocument.Parse(chatAll);
         var all = chatAllDoc.RootElement.GetProperty("messages").EnumerateArray().ToList();
@@ -407,9 +382,39 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         Check(all.Any(m => m.GetProperty("name").GetString() == "Flappy"
             && m.TryGetProperty("level", out var lv) && lv.GetInt32() == 0),
             "signed-in chat stamps the account level server-side");
-        Check(all.Any(m => m.GetProperty("name").GetString() == "Ann"
-            && (!m.TryGetProperty("level", out var lv2) || lv2.ValueKind != JsonValueKind.Number)),
-            "guest chat carries no level");
+        Check(!all.Any(m => m.GetProperty("name").GetString() == "Ann"),
+            "guest chat never reaches the transcript");
+
+        // The live chat stream must push the same camelCase shape as GET
+        // /api/chat — a PascalCase frame makes the client read undefined
+        // fields and repaint the whole transcript as empty rows. Posting to
+        // chat is signed-in only, so the stream test posts through this
+        // client's session.
+        var ssePost = await auth.PostAsync("/api/chat",
+            new StringContent("""{"name":"whoever","text":"stream me"}""", Encoding.UTF8, "application/json"));
+        Check(ssePost.IsSuccessStatusCode, "SSE test: post accepted");
+        using var sse = await auth.GetAsync("/api/chat/stream", HttpCompletionOption.ResponseHeadersRead);
+        Check(sse.StatusCode == HttpStatusCode.OK, "GET /api/chat/stream opens");
+        await using var sseStream = await sse.Content.ReadAsStreamAsync();
+        using var sseReader = new StreamReader(sseStream);
+        using var sseCts = new CancellationTokenSource(8000);
+        string? frame = null;
+        while (frame is null)
+        {
+            var line = await sseReader.ReadLineAsync(sseCts.Token);
+            if (line is null) break;
+            if (line.StartsWith("data: ")) frame = line["data: ".Length..];
+        }
+        Check(frame is not null, "chat stream pushes a data frame");
+        using var sseDoc = JsonDocument.Parse(frame ?? "{}");
+        var sseMsgs = sseDoc.RootElement.GetProperty("messages").EnumerateArray().ToList();
+        Check(sseMsgs.Any(m => m.TryGetProperty("name", out _)
+                && m.GetProperty("name").GetString() == "Flappy"
+                && m.GetProperty("text").GetString() == "stream me"
+                && m.TryGetProperty("whenUtc", out _)),
+            "SSE push carries messages with camelCase name/whenUtc fields");
+        Check(!sseMsgs.Any(m => m.TryGetProperty("Name", out _)),
+            "SSE push does not emit PascalCase fields");
 
         var outp = await auth.PostAsync("/api/auth/logout",
             new StringContent("", Encoding.UTF8, "application/json"));
@@ -542,6 +547,18 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var reloaded = new Chat(path);
     Check(reloaded.History().Count == Chat.MaxHistory, "chat persists across restarts");
     File.Delete(path);
+
+    // The level is part of the stored log: a "restarted" server (fresh Chat
+    // over the same file) must serve it back. Load() used to drop it, so the
+    // client showed levels only on messages posted during the current uptime
+    // — the "user levels aren't loading until I type" bug.
+    var lvlPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-lvl-{Guid.NewGuid():N}.json");
+    var chatL = new Chat(lvlPath);
+    chatL.Post("Zed", "leveled", 7);
+    var reloadedL = new Chat(lvlPath);
+    Check(reloadedL.History().Single() is { Name: "Zed", Level: 7 },
+        "chat levels survive a server restart (stored with the log)");
+    File.Delete(lvlPath);
 }
 
 // ============ 6. accounts: hashing, persistence, sessions ============

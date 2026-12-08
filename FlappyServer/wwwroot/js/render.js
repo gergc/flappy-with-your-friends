@@ -61,7 +61,9 @@ export function drawBirdSprite(ctx, skinId, flap = 0) {
 // is visible AHEAD of it (W - BIRD_X) — extra width only reveals the path
 // already flown, so widescreen never buys an unfair look at incoming pipes.
 // mySkin: the local player's equipped skin id ('default' when unset).
-export function draw(ctx, sim, overlay, ghosts, fps, camPan, mySkin, viewW = W) {
+// showScore: draw the big score number at the top of the field (the "Live
+// scores" setting toggles this; it shows in single player too).
+export function draw(ctx, sim, overlay, ghosts, fps, camPan, mySkin, viewW = W, showScore = true) {
   const vw = viewW || W;
   const pan = camPan == null ? sim.distance + W - vw : camPan;
   ctx.clearRect(0, 0, vw, H);
@@ -70,7 +72,7 @@ export function draw(ctx, sim, overlay, ghosts, fps, camPan, mySkin, viewW = W) 
   drawPipes(ctx, sim, pan, vw);
   drawGround(ctx, sim, pan, vw);
   drawBird(ctx, sim, pan, mySkin, vw);
-  drawHud(ctx, sim, overlay, fps, vw);
+  drawHud(ctx, sim, overlay, fps, vw, showScore);
 }
 
 // Screen X of the local player's bird. Widescreen shows more of where you
@@ -193,7 +195,7 @@ function text(ctx, str, x, y, size, fill, align = 'center') {
   ctx.fillText(str, x, y);
 }
 
-function drawHud(ctx, sim, overlay, fps, vw) {
+function drawHud(ctx, sim, overlay, fps, vw, showScore = true) {
   const cx = vw / 2;
   // mpWaiting: the MP waiting room draws its own ready-up screen over the
   // field, so the canvas's generic "tap to flap" hint would show through it.
@@ -207,7 +209,7 @@ function drawHud(ctx, sim, overlay, fps, vw) {
   if (sim.state === PHASE.Playing && sim.frame < GO_SHOW && sim.frame > 0) {
     text(ctx, 'GO!', cx, 200, 56, '#7ce27c');
   }
-  if (sim.state === PHASE.Playing || sim.state === PHASE.Countdown) {
+  if (showScore && (sim.state === PHASE.Playing || sim.state === PHASE.Countdown)) {
     text(ctx, String(sim.score), cx, 60, 42, '#fff');
   }
   if (sim.state === PHASE.Dead && overlay == null) {

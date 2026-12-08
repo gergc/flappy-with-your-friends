@@ -199,12 +199,13 @@ public static class Bootstrap
         ChatPost? post;
         try { post = await ctx.Request.ReadFromJsonAsync<ChatPost>(); }
         catch { return Results.BadRequest(); }
+        // The global chat is signed-in only: guests get no voice. The name is
+        // always the account's (never the posted one), and the level shown
+        // beside it is stamped here server-side from the account.
         var account = ResolveAccountName(ctx, accounts);
-        var name = account ?? post?.Name;
-        // The level shown beside a chat name comes from the signed-in account,
-        // stamped here server-side — a guest (or an impostor) gets none.
-        var level = account is null ? null : accounts.GetProfile(account)?.Level;
-        var msg = chat.Post(name, post?.Text, level);
+        if (account is null) return Results.Unauthorized();
+        var level = accounts.GetProfile(account)?.Level;
+        var msg = chat.Post(account, post?.Text, level);
         return msg is null ? Results.BadRequest() : Results.Json(msg);
     }
 

@@ -22,8 +22,11 @@ public class Chat
         public string Text { get; set; } = "";
         public DateTime WhenUtc { get; set; }
         /// <summary>
-        /// Account level at post time, stamped server-side (never client-supplied);
-        /// null for guests. Rendered as "&lt;Name - Level X&gt;" by the client.
+        /// Account level at post time, stamped server-side (never client-supplied).
+        /// Only signed-in accounts can post, so new messages always carry one;
+        /// it stays nullable for history stored before chat went signed-in-only.
+        /// Rendered as "&lt;Name - Level X&gt;" by the client. Persisted with the
+        /// message log so levels survive server restarts.
         /// </summary>
         public int? Level { get; set; }
     }
@@ -101,6 +104,10 @@ public class Chat
                     Name = name.Length > MaxNameLength ? name[..MaxNameLength] : name,
                     Text = text.Length > MaxTextLength ? text[..MaxTextLength] : text,
                     WhenUtc = m.WhenUtc == default ? DateTime.UtcNow : m.WhenUtc,
+                    // The level is part of the stored log: dropping it here made
+                    // history load without levels after a restart, so they only
+                    // appeared on messages posted during the current uptime.
+                    Level = m.Level,
                 });
             }
             if (_messages.Count > MaxHistory)

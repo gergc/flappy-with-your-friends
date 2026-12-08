@@ -55,6 +55,10 @@ function applyAccountUI() {
   $('account-name').hidden = !signedIn;
   $('btn-logout').hidden = !signedIn;
   $('level-plate').hidden = !signedIn;
+  // The global chat is signed-in only: guests can read the transcript, but
+  // the composer is locked until they log in (the server rejects guest posts).
+  chatInput.disabled = !signedIn;
+  chatInput.placeholder = signedIn ? 'Say something…' : 'Log in to chat';
   if (signedIn) {
     $('account-name').textContent = accountName;
     myName = accountName;
@@ -162,8 +166,10 @@ let viewW = 360;               // visible world width in world px (set by fit)
 // stays crisp under OS display scaling, browser zoom, and high-DPI screens.
 function fit() {
   const narrow = window.innerWidth < 720;
-  const sideW = (narrow || !liveScoreEnabled) ? 0 : 280;   // desktop: roster beside the field
-  const sideH = (narrow && liveScoreEnabled) ? 138 : 0;    // mobile: roster strip below it
+  // The MP roster sidebar is always present in multiplayer (desktop: beside
+  // the field; narrow screens: a strip below it). Single player has none.
+  const sideW = (narrow || !mp) ? 0 : 280;
+  const sideH = (narrow && mp) ? 138 : 0;
   const availW = Math.max(1, window.innerWidth - sideW);
   const availH = Math.max(1, window.innerHeight - sideH);
   const scale = Math.min(availW / 360, availH / 600);
@@ -315,12 +321,6 @@ async function showLeaderboard() {
 const chatLog = $('chat-log');
 const chatInput = $('chat-input');
 
-function chatAuthor() {
-  // Same identity as single-player scoring: the remembered cookie name, or a
-  // fresh anonymous "Bird###" for people who never set one.
-  return accountName || rememberedName() || 'Bird' + Math.floor(Math.random() * 900 + 100);
-}
-
 function renderChat(messages) {
   chatLog.textContent = '';
   if (!messages.length) {
@@ -366,14 +366,18 @@ async function refreshChat() {
 async function postChat() {
   const text = chatInput.value.trim().slice(0, 200);
   if (!text) return;
+  // Signed-in only — the server rejects guest posts; this keeps the UX honest
+  // even if the disabled input is ever bypassed.
+  if (!accountName) { showToast('Log in to chat.'); return; }
   chatInput.value = '';
   try {
     const res = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: chatAuthor(), text }),
+      body: JSON.stringify({ name: accountName, text }),
     });
     if (res.ok) await refreshChat();   // pull the transcript back, newest last
+    else if (res.status === 401) showToast('Log in to chat.');
   } catch { /* ignore: the next poll repaints the transcript */ }
 }
 
@@ -453,7 +457,9 @@ function startMP() {
   recentFlaps.length = 0;
   sim = new Sim(0);
   sim.state = PHASE.Ready;
-  $('sidebar').hidden = !liveScoreEnabled;
+  // The MP roster sidebar is always on (the Live scores setting toggles the
+  // big on-field score number, not this panel).
+  $('sidebar').hidden = false;
   $('results').hidden = true;
   $('readyup').hidden = true;          // appears once the first lobby lands
   show('game');
@@ -944,7 +950,7 @@ function loop(now) {
     const merged = mergeLiveScores(lastLobbyPlayers);
     if (!$('sidebar').hidden) renderPlayerList($('roster'), merged);
   }
-  draw(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, camPan, mySkin(), viewW);
+  draw(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, camPan, mySkin(), viewW, liveScoreEnabled);
 
   frames++;
   if (now - fpsAt >= 500) { fps = Math.round(frames * 1000 / (now - fpsAt)); frames = 0; fpsAt = now; }
@@ -1056,19 +1062,16 @@ $('fps-toggle').addEventListener('click', () => {
 });
 applyFpsSetting();
 
-// ---------- settings: live score panel (MP sidebar) on/off ----------
-// Hides the players/scores sidebar so the field gets the whole window;
-// persisted like the FPS setting. The ready-up screen's own score board is
-// part of that screen and stays.
+// ---------- settings: live score (the big number) on/off ----------
+// Shows/hides the big score number at the top of the play field — the one
+// that updates in single player too. It used to toggle the MP roster sidebar;
+// the roster is now always visible in MP and the setting was retargeted to
+// what "live scores" always meant. Persisted like the FPS setting.
 const LIVE_KEY = 'fwyf-live-scores';
 let liveScoreEnabled = true;
 try { liveScoreEnabled = localStorage.getItem(LIVE_KEY) !== '0'; } catch { }
 function applyLiveSetting() {
   $('live-toggle').textContent = liveScoreEnabled ? 'On' : 'Off';
-  if (screen === 'game' && mp) {
-    $('sidebar').hidden = !liveScoreEnabled;
-    fit();   // the field reclaims the space the sidebar gave up
-  }
 }
 $('live-toggle').addEventListener('click', () => {
   liveScoreEnabled = !liveScoreEnabled;
