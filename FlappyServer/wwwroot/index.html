@@ -36,7 +36,6 @@
       <div id="xp-bar"><div id="xp-fill"></div></div>
       <span id="xp-text">0 / 100 XP</span>
     </div>
-    <input id="menu-name" maxlength="16" placeholder="Your name" autocomplete="off" spellcheck="false">
     <div class="menu-buttons">
       <button id="btn-sp" class="glossy">Single Player</button>
       <button id="btn-mp" class="glossy">Multiplayer</button>
@@ -47,7 +46,6 @@
       <button id="btn-admin" class="glossy danger" hidden>Admin</button>
     </div>
     <button id="btn-mute" class="glossy alt" title="Mute" aria-label="Mute">🔊</button>
-    <div id="app-version"></div>
 
     <!-- global chat (menu only) -->
     <button id="chat-toggle" class="glossy" title="Chat" aria-label="Open chat">💬</button>
@@ -159,10 +157,11 @@
     </div>
   </div>
 
-  <!-- ============ join / name prompt ============ -->
+  <!-- ============ join lobby ============ -->
   <div id="join" class="screen" hidden>
     <h1 class="title small">JOIN LOBBY</h1>
-    <input id="name" maxlength="16" placeholder="Your name" autocomplete="off">
+    <!-- guests no longer pick a name: this shows the auto-assigned default -->
+    <p id="join-name" class="foot"></p>
     <div class="menu-buttons">
       <button id="btn-join" class="glossy">Fly</button>
       <button id="btn-join-back" class="glossy alt">Back</button>
@@ -236,6 +235,10 @@
       <button id="btn-profile-back" class="glossy">Back</button>
     </div>
   </div>
+
+  <!-- version badge, bottom-left of EVERY screen (menu, game, overlays):
+       lives outside the screen divs so screen switches never hide it -->
+  <div id="app-version"></div>
 
   <!-- transient notification (XP earned / level up), floats above everything -->
   <div id="toast" role="status" hidden></div>

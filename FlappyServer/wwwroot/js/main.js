@@ -65,6 +65,18 @@ function rememberedName() { return getCookie(NAME_COOKIE).slice(0, 16); }
 // digits keep two random guests from colliding on the leaderboards and in
 // chat — the old 3-digit range handed out duplicates constantly.
 function randomBirdName() { return 'Bird' + Math.floor(Math.random() * 90000 + 10000); }
+// Guests no longer pick names: every guest gets the auto-assigned default
+// above, remembered in the cookie so the same browser keeps one identity
+// across visits (crew records are keyed by name). A remembered name that
+// isn't the default format — chosen back when names were editable — is
+// replaced with a fresh one.
+function guestName() {
+  const n = rememberedName();
+  if (/^Bird\d{5}$/.test(n)) return n;
+  const fresh = randomBirdName();
+  setCookie(NAME_COOKIE, fresh);
+  return fresh;
+}
 
 // ---------- account (username + password, server-side sessions) ----------
 // Signed-in players are identified by their account everywhere (multiplayer
@@ -76,8 +88,6 @@ function mySkin() { return (account && account.skin) || 'default'; }
 
 function applyAccountUI() {
   const signedIn = !!accountName;
-  $('menu-name').hidden = signedIn;   // legacy name field is guest-only
-  $('name').hidden = signedIn;        // …including the join screen's field
   $('btn-login').hidden = signedIn;
   $('account-name').hidden = !signedIn;
   $('btn-logout').hidden = !signedIn;
@@ -95,7 +105,6 @@ function applyAccountUI() {
     myName = accountName;
     renderLevelPlate();
   }
-  syncMenuName();
 }
 
 function renderLevelPlate() {
@@ -265,7 +274,7 @@ function show(name) {
   $('skins').hidden = name !== 'skins';
   $('admin').hidden = name !== 'admin';
   $('profile').hidden = name !== 'profile';
-  if (name === 'menu') { $('results').hidden = true; $('sidebar').hidden = true; $('readyup').hidden = true; syncMenuName(); refreshChat(); }
+  if (name === 'menu') { $('results').hidden = true; $('sidebar').hidden = true; $('readyup').hidden = true; refreshChat(); }
 }
 
 // ---------- bird skins (customization page) ----------
@@ -477,7 +486,7 @@ async function loadLeaderboard(category) {
         : category === 'endurance' ? 'No crew scores yet.' : 'No scores yet.';
       return;
     }
-    const myNames = [myName, accountName, rememberedName()].filter(Boolean).map(name => name.toUpperCase());
+    const myNames = [myName, accountName, guestName()].filter(Boolean).map(name => name.toUpperCase());
     entries.forEach((entry, index) => {
       const names = entry.members ?? [entry.name];
       const row = document.createElement('li');
@@ -1267,9 +1276,8 @@ function submitSpScore() {
   // Single-player scores feed the solo and all-time leaderboards. SP players get a
   // persistent anonymous name (saved in the cookie) on their first run.
   if (!sim) return;
-  let name = accountName || rememberedName();
+  const name = accountName || guestName();
   const beforeLevel = account?.level ?? 0;
-  if (!name) { name = randomBirdName(); setCookie(NAME_COOKIE, name); }
   fetch('/api/score', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1594,14 +1602,11 @@ $('btn-mp').addEventListener('click', () => {
     return;
   }
   $('join-err').textContent = '';
-  // Prefill with the remembered name (cookie) so returning players keep it.
-  $('name').value = rememberedName() || randomBirdName();
+  // Guests fly under their auto-assigned default name — shown, not editable.
+  $('join-name').textContent = `You fly as ${guestName()}`;
   show('join');
-  $('name').focus();
-  $('name').select();
 });
 $('btn-join').addEventListener('click', doJoin);
-$('name').addEventListener('keydown', e => { if (e.key === 'Enter') doJoin(); });
 $('btn-join-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
 $('btn-menu').addEventListener('click', leaveToMenu);
 // Skins are account-only: guests get pointed at the login overlay instead of
@@ -1822,26 +1827,6 @@ function restoreLocalSettings() {
   applyVolumes(); applyFpsSetting(); applyLiveSetting(); applyFlapSetting(); applyMute();
 }
 
-// ---------- main-screen name editor ----------
-// The cookie is the single source of truth: the join screen prefills from it
-// and single-player score submission reads it, so editing here covers both.
-function syncMenuName() {
-  const el = $('menu-name');
-  if (el) el.value = rememberedName();
-}
-function saveMenuName() {
-  const el = $('menu-name');
-  if (!el) return;
-  if (accountName) return;           // signed in: the account name is fixed
-  const n = el.value.trim().slice(0, 16);
-  el.value = n;
-  if (!n) return;                 // never wipe a name with a blank field
-  setCookie(NAME_COOKIE, n);
-  myName = n;
-}
-$('menu-name').addEventListener('change', saveMenuName);
-$('menu-name').addEventListener('keydown', e => { if (e.key === 'Enter') { saveMenuName(); e.target.blur(); } });
-syncMenuName();
 // The account widget's name opens your own profile page.
 $('account-name').addEventListener('click', () => openProfile(accountName));
 
@@ -1963,9 +1948,8 @@ if (queryParams.get('musicdbg') === '1') {
 }
 
 function doJoin() {
-  myName = accountName || $('name').value.trim() || 'Bird';
-  if (myName.length > 16) myName = myName.slice(0, 16);
-  setCookie(NAME_COOKIE, myName);   // remember for next visit
+  // Guests never typed a name anymore: the default (cookie-persisted) one.
+  myName = accountName || guestName();
   $('join-err').textContent = '';
   startMP();
 }
