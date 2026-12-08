@@ -2,7 +2,7 @@ name: build & publish image
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
     tags: ['v*']
   schedule:
     - cron: '30 6 * * *'   # nightly backstop so :latest tracks main even if
@@ -44,6 +44,9 @@ jobs:
             # semver entries above emit nothing for them; this entry catches
             # them. The patterns never match the same tag, so no duplicates.
             type=match,pattern=v(\d+\.\d+\.\d+\.\d+),group=1
+            # :develop tracks the newest pre-release — every -rc tag and the
+            # develop branch both publish it, so testers can pin one tag.
+            type=raw,value=develop,enable=${{ github.ref == 'refs/heads/develop' || contains(github.ref, '-rc') }}
 
       - name: Build and push
         uses: docker/build-push-action@v6
