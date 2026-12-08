@@ -33,6 +33,7 @@ export class Sim {
     this.birdAngle = 0;
     this.score = 0;
     this.flaps = 0;            // live flaps this run (death screen reports it)
+    this.flapFrame = null;
     this.frame = 0;
     this.spawned = 0;
     this.distance = 0;
@@ -61,6 +62,7 @@ export class Sim {
     if (this.state === PHASE.Dead || this.state === PHASE.Countdown) return;
     if (this.state === PHASE.Ready) this.state = PHASE.Playing;
     this.setBirdVelocity(FLAP);
+    this.flapFrame = this.frame;
     this.flaps++;
   }
 

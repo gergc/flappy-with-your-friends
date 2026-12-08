@@ -1,4 +1,5 @@
 import { bakeMeshSprite, makeMesh } from './mesh.js';
+import { TICK } from './sim.js';
 
 // Models share the simulation origin. These proportions never feed into
 // collision detection. Four values give the body, wing, head and bill colors.
@@ -19,6 +20,7 @@ const palettes = {
 };
 
 const models = new Map(), portrait = new Map();
+const WING_POSES_PER_RADIAN = 8;
 const crownSeats = {
   default: [6, -13], cardinal: [9, -17], goose: [9, -21],
   cassowary: [10, -22], ostrich: [8, -22], quetzalcoatlus: [10, -13],
@@ -49,15 +51,39 @@ function eye(m, x, y, z, pale = false) {
   m.oval(x + 1.05, y - 0.55, z + 1.85, 0.5, 0.55, 0.3, '#ffffff', 0, 3, 6);
 }
 
+export function wingBeat(frame, flapFrame) {
+  if (flapFrame == null || frame <= flapFrame) return 0;
+  const age = (frame - flapFrame) * 1000 / TICK;
+  if (age < 50) return -1.12 * Math.sin(age / 50 * Math.PI / 2);
+  if (age < 130) return -0.23 - 0.89 * Math.cos((age - 50) / 80 * Math.PI);
+  if (age < 230) return 0.33 * (1 + Math.cos((age - 130) / 100 * Math.PI));
+  return 0;
+}
+
 function buildBird(id, admin) {
   const [body, wing, head, beak] = palettes[id];
-  return makeMesh(m => {
+  const hinges = [];
+  const mesh = makeMesh(m => {
+    const hingedWing = (x, y, z, draw, mirror = true) => {
+      const start = m.vertices.length;
+      draw();
+      const end = m.vertices.length;
+      hinges.push({ start, end, x, y, z });
+      if (!mirror) return;
+      const v = m.vertices;
+      for (let i = start; i < end; i += 6)
+        v.push(v[i], v[i + 1], -v[i + 2], v[i + 3] * 0.84, v[i + 4] * 0.84, v[i + 5] * 0.84);
+      hinges.push({ start: end, end: v.length, x, y, z: -z });
+    };
+
     if (admin) crown(m, ...(crownSeats[id] ?? [7, -14]));
     if (id === 'goose') {
       feather(m, -11, 2, 0, 9, 4, wing);
       m.oval(-4, 4, 0, 14, 8.5, 8, body, -0.08, 10, 24);
-      m.oval(-7, 3, 6, 10, 4, 3, wing, 0.16);
-      feather(m, -5, 4, 8, 11, 2.6, '#a6a59e');
+      hingedWing(0, 1, 2.5, () => {
+        m.oval(-7, 3, 6, 10, 4, 3, wing, 0.16);
+        feather(m, -5, 4, 8, 11, 2.6, '#a6a59e');
+      });
       m.oval(6, -5, 0, 4, 10, 3.5, body, 0.22);
       m.oval(8, -12, 0, 3.3, 7.5, 3.3, head, -0.12);
       m.oval(10, -17, 0, 5.5, 4.7, 4.3, head, 0, 9, 20);
@@ -73,7 +99,7 @@ function buildBird(id, admin) {
     if (id === 'ostrich' || id === 'cassowary') {
       const ostrich = id === 'ostrich';
       m.oval(-4, 3, 0, 13, 10, 8, body);
-      m.oval(-7, 4, 6, 10, 5, 3, wing, -0.12);
+      hingedWing(0, 2, 2.5, () => m.oval(-7, 4, 6, 10, 5, 3, wing, -0.12));
       feather(m, -9, 2, 1, 11, 5, wing);
       m.oval(6, -7, 0, 3.5, ostrich ? 14 : 10, 3, head, 0.18);
       m.oval(8, ostrich ? -18 : -15, 0, 5, 5, 4, head);
@@ -97,8 +123,8 @@ function buildBird(id, admin) {
       m.oval(9, -10, 0, 5, 4, 3, head);
       m.wedge([4, -11, -2], [7, -11, 2], [12, -9, 0], [1, -23, 0], '#d88d43');
       bill(m, 12, -8, 18, 2, beak, -1);
-      m.wedge([4, 0, 3], [-11, 3, 8], [-17, 13, 5], [-14, -8, 15], wing);
-      m.wedge([4, -1, -2], [-9, 3, -8], [-17, 4, -13], [-11, -7, -15], '#52516d');
+      hingedWing(4, 0, 3, () => m.wedge([4, 0, 3], [-11, 3, 8], [-17, 13, 5], [-14, -8, 15], wing), false);
+      hingedWing(4, -1, -2, () => m.wedge([4, -1, -2], [-9, 3, -8], [-17, 4, -13], [-11, -7, -15], '#52516d'), false);
       eye(m, 10, -11, 2.5);
       return;
     }
@@ -114,18 +140,20 @@ function buildBird(id, admin) {
       m.oval(4, 7, 4, 8, 6, 6, '#edd8b4');
       for (const y of [6, 9, 12]) m.oval(5, y, 8, 4, 0.8, 1.25, '#a3765d', -0.08, 3, 7);
     }
-    if (seabird) {
-      feather(m, 2, 1, 5, 22, 5, wing);
-      m.oval(-5, 0, 8, 12, 4, 3, '#f9efe1', 0.15);
-    } else {
-      m.oval(-6, 4, 8, raptor ? 11 : 9, raptor ? 4 : 5, 3.5, wing, 0.24);
-      feather(m, -5, 4, 9, raptor ? 12 : 8, 3, wing);
-    }
-    if (id === 'pigeon') {
-      m.oval(-5, 3, 11, 1.15, 4, 1.1, '#34475d', -0.62, 4, 8);
-      m.oval(-9, 3, 11, 1.15, 3.5, 1.1, '#34475d', -0.62, 4, 8);
-      m.oval(5, -1, 4, 6, 7, 6, '#66969c', -0.2);
-    }
+    hingedWing(0, seabird ? -1 : 1, 3.5, () => {
+      if (seabird) {
+        feather(m, 2, 1, 5, 22, 5, wing);
+        m.oval(-5, 0, 8, 12, 4, 3, '#f9efe1', 0.15);
+      } else {
+        m.oval(-6, 4, 8, raptor ? 11 : 9, raptor ? 4 : 5, 3.5, wing, 0.24);
+        feather(m, -5, 4, 9, raptor ? 12 : 8, 3, wing);
+      }
+      if (id === 'pigeon') {
+        m.oval(-5, 3, 11, 1.15, 4, 1.1, '#34475d', -0.62, 4, 8);
+        m.oval(-9, 3, 11, 1.15, 3.5, 1.1, '#34475d', -0.62, 4, 8);
+      }
+    });
+    if (id === 'pigeon') m.oval(5, -1, 4, 6, 7, 6, '#66969c', -0.2);
     const hx = classic ? 6 : 7, hy = classic ? -5 : -8;
     m.oval(hx, hy, 0, classic ? 9 : 7.5, classic ? 9 : 7, classic ? 8 : 6.5, head, 0, 9, 20);
     if (id === 'cardinal') {
@@ -137,13 +165,38 @@ function buildBird(id, admin) {
     bill(m, hx + 5, hy + 3, seabird ? 12 : id === 'raven' ? 10 : raptor ? 7 : 8, classic ? 5 : 4, beak, raptor ? 4 : 0);
     eye(m, hx + 2, hy - 1, classic ? 7.5 : 6.2, classic || seabird);
   });
+  return { mesh, hinges, poses: new Map([[0, mesh]]) };
 }
 
-export function birdModel(skin, admin = false) {
+export function birdModel(skin, admin = false, wingAngle = 0) {
   const id = Object.hasOwn(palettes, skin) ? skin : 'default';
   const key = admin ? id + ':admin' : id;
   if (!models.has(key)) models.set(key, buildBird(id, admin));
-  return models.get(key);
+  const { mesh, hinges, poses } = models.get(key);
+  // Reuse a small set of poses so WebGL buffers and Canvas sprites can be reused.
+  const step = Math.round(Math.max(-1.125, Math.min(0.675, wingAngle)) * WING_POSES_PER_RADIAN);
+  if (!poses.has(step)) {
+    const posed = new Float32Array(mesh);
+    const angle = step / WING_POSES_PER_RADIAN;
+    // The backward sweep reads from the side, with a small twist and spread
+    // so the feathers stay outside the body as the wing comes down.
+    const sweepCos = Math.cos(angle * 0.72), sweepSin = Math.sin(angle * 0.72);
+    const tiltCos = Math.cos(angle * 0.22), tiltSin = Math.sin(angle * 0.22);
+    const spread = Math.abs(sweepSin) * 0.44;
+    for (const { start, end, x, y, z } of hinges) {
+      const tilt = tiltSin * Math.sign(z);
+      for (let i = start; i < end; i += 6) {
+        const localX = mesh[i] - x;
+        const localY = mesh[i + 1] - y, localZ = mesh[i + 2] - z;
+        const foldedY = localY * tiltCos - localZ * tilt;
+        posed[i] = x + localX * sweepCos - foldedY * sweepSin;
+        posed[i + 1] = y + localX * sweepSin + foldedY * sweepCos;
+        posed[i + 2] = z + localY * tilt + localZ * (tiltCos + spread);
+      }
+    }
+    poses.set(step, posed);
+  }
+  return poses.get(step);
 }
 
 export function drawBirdSprite(ctx, skin, admin = false) {

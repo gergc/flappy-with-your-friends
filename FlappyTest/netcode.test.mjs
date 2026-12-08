@@ -9,9 +9,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { PHASE, Sim, COUNTDOWN, TICK, BIRD_X, BIRD_R, PIPE_W, W, H, GROUND, MAX_VIEW_WIDTH } from '../FlappyServer/wwwroot/js/sim.js';
-import { MULTIPLAYER_VERSION, ServerClock, RoundPrediction, ghostPosition, updateGhosts } from '../FlappyServer/wwwroot/js/netcode.js';
+import { MULTIPLAYER_VERSION, ServerClock, RoundPrediction, ghostPosition, ghostFlapFrame, updateGhosts } from '../FlappyServer/wwwroot/js/netcode.js';
 import { drawOverlay, ScoreFeedback } from '../FlappyServer/wwwroot/js/render.js';
-import { birdModel } from '../FlappyServer/wwwroot/js/birds.js';
+import { birdModel, wingBeat } from '../FlappyServer/wwwroot/js/birds.js';
 import { DEPTH_Y, bakeMeshSprite, makeMesh } from '../FlappyServer/wwwroot/js/mesh.js';
 
 const start = { roundId: 10, seed: 1234, startAtMs: 5000, startYOffset: 0, spectating: false };
@@ -32,7 +32,7 @@ function capture(sim, bird = {}) {
       pipes: sim.pipes.map(p => ({ x: p.X, gapY: p.GapY, gap: p.Gap })),
     },
     players: [{ playerId: 1, name: 'Pilot', skin: 'default', x: sim.worldX(),
-      y: sim.birdY, v: sim.birdV, angle: sim.birdAngle, score: 0, inputAck: 0, ...bird }],
+      y: sim.birdY, v: sim.birdV, angle: sim.birdAngle, score: 0, inputAck: 0, flapFrame: sim.flapFrame, ...bird }],
   };
 }
 
@@ -56,6 +56,7 @@ test('an alive checkpoint replays pending inputs, and an ack removes rejected pr
   assert.equal(flap.seq, 1);
   assert.equal(round.sim.birdV, -340, 'the player feels immediate feedback');
   assert.equal(round.sim.birdAngle, -0.5);
+  assert.equal(round.sim.flapFrame, flap.frame, 'the visual stroke starts with the immediately predicted flap');
 
   while (server.frame < 820) server.step();
   server.birdY = 260;
@@ -74,6 +75,7 @@ test('an alive checkpoint replays pending inputs, and an ack removes rejected pr
   assert.equal(round.sim.birdY, withReplay.birdY);
   assert.equal(round.sim.birdV, withReplay.birdV);
   assert.equal(round.sim.birdAngle, withReplay.birdAngle);
+  assert.equal(round.sim.flapFrame, withReplay.flapFrame, 'replayed inputs keep the correct animation tick');
 
   while (server.frame < target + 1) server.step();
   const rejected = capture(server, { inputAck: flap.seq, score: 2 });
@@ -83,6 +85,7 @@ test('an alive checkpoint replays pending inputs, and an ack removes rejected pr
   assert.equal(round.sim.birdY, server.birdY);
   assert.equal(round.sim.birdAngle, server.birdAngle);
   assert.equal(round.sim.score, 2);
+  assert.equal(round.sim.flapFrame, null, 'an acknowledged but rejected flap does not keep animating');
   assert.equal(round.reconcile(live, at(server.frame)), false, 'ignore an older checkpoint');
   assert.equal(round.reconcile({ ...rejected, roundId: 9 }, at(server.frame)), false);
 });
@@ -118,19 +121,23 @@ test('a suspended client resumes from the new course and only confirmed death en
 test('coalesced checkpoints keep distinct players and interpolate by tick', () => {
   const ghosts = new Map();
   const players = [
-    { playerId: 1, name: 'Bird', x: 100, y: 40, angle: -0.5 },
+    { playerId: 1, name: 'Bird', x: 100, y: 40, angle: -0.5, flapFrame: 7 },
     { playerId: 2, name: 'Bird', x: 100, y: 80, angle: -0.25 },
   ];
   updateGhosts(ghosts, { frame: 10, players });
   updateGhosts(ghosts, { frame: 50,
     players: [
-      { ...players[0], x: 140, y: 80, angle: 0.5 },
+      { ...players[0], x: 140, y: 80, angle: 0.5, flapFrame: 38 },
       { ...players[1], x: 120, y: 120, angle: 0.75, deathFrame: 30 },
     ] });
   assert.deepEqual(ghostPosition(ghosts.get(1), 30), { x: 120, y: 60, angle: 0, dead: false });
   assert.deepEqual(ghostPosition(ghosts.get(2), 20), { x: 110, y: 90, angle: 0, dead: false });
   assert.deepEqual(ghostPosition(ghosts.get(2), 40), { x: 120, y: 110, angle: 0.5, dead: true });
   assert.deepEqual(ghostPosition(ghosts.get(2), 70), { x: 120, y: 120, angle: 0.75, dead: true });
+  assert.equal(ghostFlapFrame(ghosts.get(1), 6), undefined);
+  assert.equal(ghostFlapFrame(ghosts.get(1), 30), 7);
+  assert.equal(ghostFlapFrame(ghosts.get(1), 38), 38);
+  assert.equal(ghostFlapFrame(ghosts.get(2), 40), undefined);
   updateGhosts(ghosts, { frame: 60, players: [players[0]] });
   assert.equal(ghosts.has(2), false);
 
@@ -242,12 +249,34 @@ test('each equipped species has a distinct finite 3D mesh', () => {
     const positions = mesh.filter((_, i) => i % 6 < 3);
     assert.ok(positions.some((n, i) => i % 3 === 2 && n > 0));
     const crowned = birdModel(id, true);
+    const stroke = birdModel(id, false, -1);
     assert.ok(crowned.length > mesh.length && crowned.every(Number.isFinite));
     assert.deepEqual(crowned.slice(-mesh.length), mesh, `${id} retains its body geometry when crowned`);
+    assert.equal(stroke.length, mesh.length);
+    assert.ok(stroke.some((value, i) => value !== mesh[i]), `${id} has a wing that moves`);
+    assert.ok(stroke.every((value, i) => i % 6 < 3 || value === mesh[i]));
+    const crownedStroke = birdModel(id, true, -1);
+    const crownLength = crowned.length - mesh.length;
+    assert.deepEqual(crownedStroke.slice(0, crownLength), crowned.slice(0, crownLength));
+    assert.deepEqual(crownedStroke.slice(crownLength), stroke);
     shapes.add(positions.join(','));
   }
   assert.equal(shapes.size, ids.length);
   assert.equal(birdModel('unknown-species'), birdModel('default'));
+});
+
+test('a flap drives one downstroke and recovery, then returns to the resting wings', () => {
+  const solo = new Sim(42);
+  assert.equal(solo.flapFrame, null);
+  solo.flap();
+  const flap = solo.flapFrame;
+  assert.equal(flap, 0);
+  assert.equal(wingBeat(flap, flap), 0);
+  assert.ok(wingBeat(flap + TICK * 0.05, flap) < -1);
+  assert.ok(wingBeat(flap + TICK * 0.13, flap) > 0.6);
+  assert.equal(wingBeat(flap + TICK * 0.24, flap), 0);
+  solo.reset();
+  assert.equal(solo.flapFrame, null);
 });
 
 test('rounded meshes share lighting at their seams and retain hard edges at pipe caps', () => {

@@ -1,8 +1,8 @@
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
 import { Sim, PHASE, W, H, BIRD_X, TICK, MAX_VIEW_WIDTH } from './sim.js';
-import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGhosts, ghostPosition } from './netcode.js';
+import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGhosts, ghostPosition, ghostFlapFrame } from './netcode.js';
 import { drawOverlay, ScoreFeedback } from './render.js';
-import { drawBirdSprite } from './birds.js';
+import { drawBirdSprite, wingBeat } from './birds.js';
 import { WorldRenderer } from './world3d.js';
 import { AudioEngine, TITLE_BPM } from './audio.js';
 
@@ -1347,12 +1347,14 @@ function loop(now) {
   const watching = !!round && !round.endurance && (round.spectating || sim.state === PHASE.Dead);
   const remoteFrame = round?.renderFrame(now);
   const shared = round?.endurance ? ghosts.values().next().value : null;
+  let wing = !reducedMotion && sim.state === PHASE.Playing ? wingBeat(sim.frame, sim.flapFrame) : 0;
   sim.renderX = null;
   if (shared && (!round.controlsBird || sim.state === PHASE.Dead)) {
     const pose = ghostPosition(shared, remoteFrame);
     sim.renderX = pose.x;
     sim.renderY = pose.y;
     sim.renderAngle = pose.angle;
+    wing = !reducedMotion && !pose.dead ? wingBeat(remoteFrame, ghostFlapFrame(shared, remoteFrame)) : 0;
   }
 
   if (sim.state === PHASE.Dead || round?.finished) audio.setTrack('dead');
@@ -1418,6 +1420,7 @@ function loop(now) {
       ghostList.push({
         Name: g.name, Y: pos.y, Angle: pos.angle, Dead: pos.dead, ScreenX: pos.x - camPan,
         Leader: g === leader, Skin: g.skin, Admin: g.admin,
+        Wing: !reducedMotion && !pos.dead ? wingBeat(remoteFrame, ghostFlapFrame(g, remoteFrame)) : 0,
       });
     }
   }
@@ -1433,7 +1436,9 @@ function loop(now) {
     progress: reducedMotion ? 0.25 : impactAge / impactDuration,
   };
   const appearance = shared ?? ghosts.get(myPlayerId);
-  world.game(sim, viewW, camPan, appearance?.skin ?? mySkin(), ghostList, appearance?.admin ?? myAdmin, !reducedMotion);
+  world.game(sim, viewW, camPan, appearance?.skin ?? mySkin(), ghostList, {
+    admin: appearance?.admin ?? myAdmin, animateSun: !reducedMotion, wing,
+  });
   drawOverlay(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, viewW, showScore ? score : null, crash);
 
   frames++;

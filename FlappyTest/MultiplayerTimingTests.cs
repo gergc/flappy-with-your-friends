@@ -52,7 +52,8 @@ internal static class MultiplayerTimingTests
             await pilot.Receive("pong", timeout.Token);
 
             var before = await pilot.Receive("roundState", timeout.Token);
-            check(Frame(before) <= flapFrame && Bird(before, pilotId).GetProperty("inputAck").GetInt32() == 0,
+            check(Frame(before) <= flapFrame && Bird(before, pilotId).GetProperty("inputAck").GetInt32() == 0
+                && !Bird(before, pilotId).TryGetProperty("flapFrame", out _),
                 "a rejected later sequence cannot acknowledge a scheduled flap early");
 
             var applied = await pilot.Receive("roundState", timeout.Token, s => Frame(s) > flapFrame);
@@ -66,6 +67,7 @@ internal static class MultiplayerTimingTests
                 reference.Step();
             }
             check(bird.GetProperty("inputAck").GetInt32() == 2
+                && bird.GetProperty("flapFrame").GetInt32() == flapFrame
                 && Math.Abs(bird.GetProperty("y").GetDouble() - reference.BirdY) < 1e-8
                 && Math.Abs(bird.GetProperty("v").GetDouble() - reference.BirdV) < 1e-8,
                 "the server applied the flap at its requested tick while another socket's roundStart was blocked");
@@ -183,7 +185,8 @@ internal static class MultiplayerTimingTests
             await first.Receive("roundState", token, s => Epoch(s) == 3);
             var canceled = await first.Receive("roundState", token, s => Frame(s) > planned);
             check(Pilot(canceled) == firstId && Bird(canceled, firstId).GetProperty("inputAck").GetInt32() == 0
-                && Bird(canceled, firstId).GetProperty("v").GetDouble() > 0,
+                && Bird(canceled, firstId).GetProperty("v").GetDouble() > 0
+                && !Bird(canceled, firstId).TryGetProperty("flapFrame", out _),
                 "handoff clears a future flap from the old pilot and keeps the same bird");
 
             first.Input(new Protocol.FlapMsg { RoundId = roundId, ControlEpoch = 1, Seq = 1, Frame = Frame(canceled) });
@@ -199,7 +202,8 @@ internal static class MultiplayerTimingTests
             first.Input(new Protocol.FlapMsg { RoundId = roundId, ControlEpoch = 3, Seq = 1, Frame = Frame(unchanged) });
             var flown = await first.Receive("roundState", token,
                 s => Bird(s, firstId).GetProperty("inputAck").GetInt32() == 1 && Frame(s) > Frame(canceled));
-            check(Bird(flown, firstId).GetProperty("v").GetDouble() < 0,
+            check(Bird(flown, firstId).GetProperty("v").GetDouble() < 0
+                && Bird(flown, firstId).GetProperty("flapFrame").GetInt32() >= Frame(unchanged),
                 "only a flap in the pilot’s current control epoch changes the shared bird");
             check(stats.Flaps == 1 && stats.GetUser("Pilot")?.Flaps == 1 && stats.GetUser("Crew") is null,
                 "Endurance totals include only applied flaps and credit the active pilot");

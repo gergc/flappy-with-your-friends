@@ -79,6 +79,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         public Client Client { get; } = client;
         public GameSim Sim { get; } = sim;
         public int? DeathFrame;
+        public int? FlapFrame;
         public int LastReceived;
         public int LastScheduledFrame;
         public Task ScoreWrite = Task.CompletedTask;
@@ -91,7 +92,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
 
         public Protocol.BirdState Snapshot(bool? admin = null) => new(Client.Id, Client.Name, Client.Skin,
             Sim.DeathWorldX ?? Sim.WorldX, Sim.BirdY, Sim.BirdV, Sim.BirdAngle, Sim.Score, DeathFrame, InputAck,
-            Sim.Impact, admin ?? Client.IsAdmin);
+            Sim.Impact, admin ?? Client.IsAdmin, FlapFrame);
     }
 
     public int PlayerCount() { lock (_gate) return _clients.Count; }
@@ -494,6 +495,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             }
             if (flaps > 0)
             {
+                racer.FlapFrame = round.Frame;
                 var pilot = round.Shared is null ? racer.Client : round.Team.First(c => c.Id == round.PilotId);
                 pilot.Flaps += flaps;
                 _stats?.RecordFlaps(pilot.Name, flaps);
