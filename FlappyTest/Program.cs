@@ -16,39 +16,43 @@ void Check(bool ok, string name)
     if (!ok) failures++;
 }
 
-// Local autopilot: mirrors a web client — runs its own replica of the
-// round's sim, flaps to thread the gap ahead, and reports each flap to the
-// server exactly like the real client does (type flap + the replica's sim
-// frame). Positions are never reported, so whatever scores appear in the
-// round result came from the server's own authoritative simulation.
-async Task AutoFlyAsync(WsClient cl, long seed, int startYOffset, int flyMs, CancellationToken ct)
+// Drive the replica on the server timeline and inject ordered uplink jitter.
+async Task AutoFlyAsync(WsClient client, JsonElement start, int flyMs, CancellationToken ct)
 {
-    var replica = new GameSim(seed);
-    replica.StartYOffset = startYOffset;
+    var seed = start.GetProperty("seed").GetInt64();
+    var roundId = start.GetProperty("roundId").GetInt32();
+    var startAt = start.GetProperty("startAtMs").GetInt64();
+    var replica = new GameSim(seed) { StartYOffset = start.GetProperty("startYOffset").GetInt32() };
     replica.BeginMultiplayerRound(seed);
-    var watch = System.Diagnostics.Stopwatch.StartNew();
-    while (watch.ElapsedMilliseconds < flyMs
-           && replica.State != GameSim.Phase.Dead
-           && !ct.IsCancellationRequested)
+    var jitterMs = new[] { 40, 145, 70, 160, 95, 50, 125 };
+    var wire = new Queue<(long DeliverAt, Protocol.FlapMsg Message)>();
+    long lastDelivery = 0;
+    int seq = 0;
+    while (Environment.TickCount64 < startAt + flyMs && !ct.IsCancellationRequested)
     {
-        await Task.Delay(16);
-        long target = (long)(watch.Elapsed.TotalSeconds * GameSim.TickRate);
+        await Task.Delay(4, ct);
+        long now = Environment.TickCount64;
+        long target = (now - startAt + 200) * GameSim.TickRate / 1000;
         while (replica.Frame < target && replica.State != GameSim.Phase.Dead)
         {
             if (replica.State == GameSim.Phase.Playing)
             {
                 var pipe = replica.Pipes.FirstOrDefault(p =>
                     p.X + GameSim.PipeWidth > GameSim.BirdX - GameSim.BirdRadius);
-                // Aim slightly below gap center: a flap's apex (~73 px up)
-                // then stays inside the gap even at the worst timing.
                 double goal = pipe is null ? 300 : pipe.GapY + pipe.Gap / 2 + 15;
                 if (replica.BirdY > goal && replica.BirdV > -100)
                 {
                     replica.Flap();
-                    await cl.Send(new Protocol.FlapMsg { F = replica.Frame });
+                    lastDelivery = Math.Max(lastDelivery, now + jitterMs[seq % jitterMs.Length]);
+                    wire.Enqueue((lastDelivery, new Protocol.FlapMsg { RoundId = roundId, Seq = ++seq, Frame = replica.Frame }));
                 }
             }
             replica.Step();
+        }
+        while (wire.TryPeek(out var item) && item.DeliverAt <= now)
+        {
+            wire.Dequeue();
+            await client.Send(item.Message);
         }
     }
 }
@@ -167,52 +171,6 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         "masking a seed to 32 bits loses nothing — identical course");
 }
 
-// ============ 1c. flap alignment: snap on catch-up jumps, EMA on drift ============
-// The server maps each client flap (which carries the CLIENT's sim frame) onto
-// its authoritative timeline with a tracked offset. The offset is a constant
-// (round-start skew + latency) PLUS jumps whenever the client catches its
-// world up — a fast-forward or a hidden-tab catch-up burst shifts the client's
-// frame numbers mid-round. The old 0.3-gain EMA needed ~10 flaps to re-converge
-// after a jump, so flaps landed up to ~1.75 s early in the meantime and the
-// server killed birds the players had flown cleanly (the 7-player playtest
-// desync). A jump bigger than the snap threshold must re-anchor at once.
-{
-    long? a = FlapAlignTracker.Step(null, 24);                 // first sample bootstraps
-    Check(a == 24, "flap align bootstraps from the first sample");
-
-    a = FlapAlignTracker.Step(a, 30);                          // small drift: gentle EMA
-    Check(a == 25, "small drift folds in with a gentle EMA (24 -> 25 on +6)");
-
-    a = FlapAlignTracker.Step(a, 26);                          // noise around the estimate stays put
-    Check(Math.Abs(a!.Value - 25) <= 1, "jitter around the estimate does not move it much");
-
-    a = FlapAlignTracker.Step(a, 425);                         // client caught up: frames jumped
-    Check(a == 425, "a jump above the snap threshold re-anchors instantly (not over ~10 flaps)");
-
-    a = FlapAlignTracker.Step(a, 27);                          // ...and snaps back when the client re-aligns
-    Check(a == 27, "the offset snaps back after the client's catch-up completes");
-
-    Check(FlapAlignTracker.Step(null, 999_999) == FlapAlignTracker.ClampTicks
-        && FlapAlignTracker.Step(null, -999_999) == -FlapAlignTracker.ClampTicks,
-        "bogus frame numbers clamp to +/-2 s — they can't steer flaps further out");
-
-    // The playtest shape: steady play, a stall that leaves the client behind
-    // (implied offset climbs), flaps while lagging, then the catch-up burst
-    // lands the client's frames back on the server's timeline — the offset
-    // must snap back at once, not glide over ~10 flaps (the glide is what
-    // misapplied flaps and killed cleanly-flown birds).
-    long? b = FlapAlignTracker.Step(null, 12);
-    for (int i = 0; i < 50; i++) b = FlapAlignTracker.Step(b, 12 + (i % 3) - 1);   // steady play
-    Check(b == 12, "steady play holds the offset at its healthy value");
-    b = FlapAlignTracker.Step(b, 412);                         // client falls 400 ticks behind
-    Check(b == 412, "a lag jump above the snap threshold re-anchors instantly");
-    for (int i = 0; i < 5; i++) b = FlapAlignTracker.Step(b, 400 + (i % 3) - 1);   // flapping while lagging
-    b = FlapAlignTracker.Step(b, 14);                          // catch-up burst: client frames jump back
-    Check(b == 14, "the offset snaps back the moment the client's frames catch up");
-    b = FlapAlignTracker.Step(b, 16);
-    Check(Math.Abs(b!.Value - 14) <= 1, "tracking resumes smoothly after the snap");
-}
-
 // ============ 2. soundtrack assets ============
 
 {
@@ -282,10 +240,11 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var a = new WsClient(); var b = new WsClient();
     await a.Connect(wsUrl); await b.Connect(wsUrl);
 
-    await a.Send(new Protocol.JoinMsg { Name = "Ann" });
-    await a.RecvType("joined");
-    await b.Send(new Protocol.JoinMsg { Name = "Bob" });
-    await b.RecvType("joined");
+    await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Ann" });
+    var aId = (await a.RecvType("joined")).GetProperty("playerId").GetInt32();
+    await b.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Bob" });
+    var bId = (await b.RecvType("joined")).GetProperty("playerId").GetInt32();
+    Check(aId != bId, "joined clients get stable distinct IDs");
     await a.RecvType("lobby");
 
     await a.Send(new Protocol.ReadyMsg { Ready = true });
@@ -311,41 +270,24 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     // used to hang everyone on the "round over" screen forever.
     var c = new WsClient();
     await c.Connect(wsUrl);
-    await c.Send(new Protocol.JoinMsg { Name = "Late" });
+    await c.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Late" });
     await c.RecvType("joined");
 
-    // Ghosts are now SERVER-computed and pushed at 5 Hz: b receives Ann's
-    // position without Ann ever reporting it.
-    var g = await b.RecvType("ghost", 15000);
-    Check(g.GetProperty("name").GetString() == "Ann", "server broadcasts Ann's position as a ghost");
+    var state = await b.RecvType("roundState");
+    var birds = state.GetProperty("players").EnumerateArray().ToList();
+    Check(birds.Select(p => p.GetProperty("playerId").GetInt32()).ToHashSet().SetEquals(new[] { aId, bId })
+        && state.GetProperty("course").GetProperty("distance").GetDouble() == 0
+        && state.GetProperty("frame").GetInt32() == 0,
+        "a complete checkpoint contains both players and one course at a common tick");
+    Check(ra.GetProperty("startAtMs").GetInt64() == rb.GetProperty("startAtMs").GetInt64(),
+        "all players receive the same server-clock start");
 
-    // Ghosts go to EVERYONE including the owner: the server's authoritative
-    // death has to reach the client whose local sim drifted (dropped flaps,
-    // lagging tab), or the player keeps flying a dead round — the "round
-    // over … but I kept playing" bug.
-    var selfGhost = await a.RecvType("ghost", 15000);
-    Check(selfGhost.GetProperty("name").GetString() == "Ann",
-        "clients receive their own authoritative ghost (drift/death sync)");
-
-    // Position sync: every snapshot carries the SERVER sim's frame so the
-    // client can tell real lag from the constant round-start/latency skew and
-    // fast-forward its world onto the server's track. It must be a non-negative
-    // whole number that survives the wire as JSON exactly.
-    var gf = selfGhost.GetProperty("frame");
-    Check(gf.ValueKind == System.Text.Json.JsonValueKind.Number
-        && gf.GetInt64() >= 0 && (long)gf.GetDouble() == gf.GetInt64(),
-        "ghost snapshots carry the server sim frame for position sync");
-
-    await a.Send(new Protocol.FlapMsg { F = 0 });
-    var f = await b.RecvType("flap");
-    Check(f.GetProperty("type").GetString() == "flap", "flap relay reaches other players");
-
-    // Positions, deaths and scores are server-authoritative: Bob reports
-    // nothing and crashes; Ann's autopilot flies the course and scores. The
-    // round ends when both server sims die, ranked by the SERVER's scores.
+    // Ann flies through real WebSockets with asymmetric, variable uplink delay.
     using var flyCts = new CancellationTokenSource();
-    var flying = AutoFlyAsync(a, ra.GetProperty("seed").GetInt64(),
-        ra.GetProperty("startYOffset").GetInt32(), 9000, flyCts.Token);
+    var flying = AutoFlyAsync(a, ra, 9000, flyCts.Token);
+    var sound = await b.RecvType("flapSound");
+    Check(sound.GetProperty("roundId").GetInt32() == ra.GetProperty("roundId").GetInt32(),
+        "the server relays sound for an applied flap");
     var res = await a.RecvType("roundResult", 40000);
     flyCts.Cancel();
     try { await flying; } catch { }
@@ -484,13 +426,16 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     a.Dispose(); b.Dispose(); c.Dispose();
     var d = new WsClient(); var e = new WsClient();
     await d.Connect(wsUrl); await e.Connect(wsUrl);
-    await d.Send(new Protocol.JoinMsg { Name = "Dana" });
+    await d.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Dana" });
     await d.RecvType("joined");
     await d.Send(new Protocol.ReadyMsg { Ready = true });
-    await d.RecvType("roundStart");
-    await e.Send(new Protocol.JoinMsg { Name = "Eli" });
+    var interrupted = await d.RecvType("roundStart");
+    await e.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Eli" });
     await e.RecvType("joined");
     d.Dispose();                                   // last in-round player leaves
+    var canceled = await e.RecvType("roundCanceled");
+    Check(canceled.GetProperty("roundId").GetInt32() == interrupted.GetProperty("roundId").GetInt32(),
+        "a spectator is notified when the last racer leaves");
     await e.Send(new Protocol.ReadyMsg { Ready = true });
     var rd2 = await e.RecvType("roundStart", 15000);
     Check(rd2.TryGetProperty("seed", out _),
@@ -526,15 +471,14 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var a = new WsClient();
     await a.Connect(wsUrl, cookie);
     // The join message claims a guest name; the handshake cookie must win.
-    await a.Send(new Protocol.JoinMsg { Name = "Impostor" });
+    await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Impostor" });
     await a.RecvType("joined");
     await a.Send(new Protocol.ReadyMsg { Ready = true });
     var ra = await a.RecvType("roundStart");
     // The client never reports a score — its autopilot only sends flaps, and
     // the server's own sim decides how far MpAce gets.
     using var flyCts = new CancellationTokenSource();
-    var flying = AutoFlyAsync(a, ra.GetProperty("seed").GetInt64(),
-        ra.GetProperty("startYOffset").GetInt32(), 6000, flyCts.Token);
+    var flying = AutoFlyAsync(a, ra, 6000, flyCts.Token);
     var res = await a.RecvType("roundResult", 30000);
     flyCts.Cancel();
     try { await flying; } catch { }
@@ -570,12 +514,12 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 
     var spec = new WsClient();
     await spec.Connect(wsUrl);
-    await spec.Send(new Protocol.JoinMsg { Name = "Spec" });
+    await spec.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Spec" });
     await spec.RecvType("joined");
 
     var pilot = new WsClient();
     await pilot.Connect(wsUrl);
-    await pilot.Send(new Protocol.JoinMsg { Name = "Pilot" });
+    await pilot.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Pilot" });
     await pilot.RecvType("joined");
 
     // Spec opts into the spectator slot (the waiting room's "Spectate"
@@ -588,21 +532,24 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     Check(rs1.TryGetProperty("seed", out _), "round starts while a spectator never readies up");
     var rs1s = await spec.RecvType("roundStart", 15000);
     Check(rs1s.GetProperty("seed").GetInt64() == rs1.GetProperty("seed").GetInt64()
-        && rs1s.GetProperty("frame").GetInt64() == 0,
-        "spectator receives the round seed at frame 0");
+        && rs1s.GetProperty("startAtMs").GetInt64() == rs1.GetProperty("startAtMs").GetInt64()
+        && rs1s.GetProperty("spectating").GetBoolean(),
+        "spectator receives the shared round start");
 
     // Mid-round joiner: spectator slot + a catch-up frame into the live course.
-    await Task.Delay(600);
+    await Task.Delay(900);
     var joiner = new WsClient();
     await joiner.Connect(wsUrl);
-    await joiner.Send(new Protocol.JoinMsg { Name = "Late2" });
+    await joiner.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Late2" });
     await joiner.RecvType("joined");
     var lobbyJ = await joiner.RecvType("lobby", 5000);
     var lateMe = lobbyJ.GetProperty("players").EnumerateArray()
         .Single(p => p.GetProperty("name").GetString() == "Late2");
     Check(lateMe.GetProperty("spectator").GetBoolean(), "mid-round joiner lands in the spectator slot");
     var rsJ = await joiner.RecvType("roundStart", 15000);
-    Check(rsJ.GetProperty("frame").GetInt64() > 0, "mid-round joiner gets a catch-up frame > 0");
+    var catchUp = await joiner.RecvType("roundState");
+    Check(catchUp.GetProperty("roundId").GetInt32() == rsJ.GetProperty("roundId").GetInt32()
+        && catchUp.GetProperty("frame").GetInt32() > 0, "mid-round joiner gets a live course checkpoint");
 
     // Round 1 ends (nobody flies: the birds drop). Spec gets the results but
     // is NOT in the standings — they never took part.
@@ -614,8 +561,10 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 
     // "Join next game": Spec readies out of the spectator slot; the next
     // round includes them in its standings.
-    await spec.Send(new Protocol.ReadyMsg { Ready = true, Spectate = false });
     await pilot.Send(new Protocol.ReadyMsg { Ready = true });
+    await pilot.RecvType("lobby", predicate: m => m.GetProperty("players").EnumerateArray()
+        .Any(p => p.GetProperty("name").GetString() == "Pilot" && p.GetProperty("ready").GetBoolean()));
+    await spec.Send(new Protocol.ReadyMsg { Ready = true, Spectate = false });
     var rs2 = await spec.RecvType("roundStart", 20000);
     Check(rs2.TryGetProperty("seed", out _), "join-next puts the spectator in the next round");
     var res2 = await spec.RecvType("roundResult", 30000);
@@ -641,30 +590,38 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
 
-    // Ping/pong: the client measures the one-way delay (ghost staleness) with
-    // it. The server must echo the id verbatim and keep the round flow intact.
-    var a = new WsClient();
+    using (var legacy = new WsClient())
+    {
+        await legacy.Connect(wsUrl);
+        await legacy.Send(new Protocol.JoinMsg { Name = "OldClient" });
+        var error = await legacy.RecvType("error");
+        Check(error.GetProperty("reason").GetString()!.Contains("Reload"), "an old client is prompted to reload");
+    }
+
+    using var a = new WsClient();
     await a.Connect(wsUrl);
-    await a.Send(new Protocol.JoinMsg { Name = "Pinger" });
+    await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Pinger" });
     await a.RecvType("joined");
     await a.Send(new Protocol.PingMsg { T = 42 });
     var pong = await a.RecvType("pong");
-    Check(pong.GetProperty("t").GetInt64() == 42, "ping is echoed back verbatim as pong");
+    Check(pong.GetProperty("t").GetInt64() == 42
+        && Math.Abs(Environment.TickCount64 - pong.GetProperty("serverTimeMs").GetInt64()) < 500,
+        "pong returns the probe ID and a monotonic server timestamp");
 
-    // Bogus flap frames (a stalled/glitchy client): the align tracker clamps
-    // them, the authoritative sim keeps running, and the round still settles.
     await a.Send(new Protocol.ReadyMsg { Ready = true });
     var rs = await a.RecvType("roundStart");
-    Check(rs.TryGetProperty("seed", out _), "round starts for the glitchy client");
-    await a.Send(new Protocol.FlapMsg { F = 999_999_999_999 });
-    await a.Send(new Protocol.FlapMsg { F = -999_999_999_999 });
-    await a.Send(new Protocol.FlapMsg { F = long.MinValue });
-    // ...and the bird still flies its honest course: no valid flaps, it drops.
+    var id = rs.GetProperty("roundId").GetInt32();
+    await a.Send(new Protocol.FlapMsg { RoundId = id - 1, Seq = 1, Frame = 720 });
+    await a.Send(new Protocol.FlapMsg { RoundId = id, Seq = 1, Frame = int.MaxValue });
+    await a.Send(new Protocol.FlapMsg { RoundId = id, Seq = 2, Frame = int.MinValue });
+    await a.Send(new Protocol.FlapMsg { RoundId = id, Seq = 4, Frame = 720 });
     var res = await a.RecvType("roundResult", 30000);
     var standings = res.GetProperty("standings").EnumerateArray().ToList();
     Check(standings.Count == 1 && standings[0].GetProperty("name").GetString() == "Pinger"
         && standings[0].GetProperty("score").GetInt32() == 0,
-        "bogus flap frames clamp instead of wedging the round");
+        "invalid flap frames do not affect the outcome");
+    Check(res.GetProperty("state").GetProperty("players")[0].GetProperty("inputAck").GetInt32() == 2,
+        "rejected input is acknowledged, while cross-round and out-of-sequence input are ignored");
 
     a.Dispose();
     await app.StopAsync();
@@ -672,6 +629,8 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     File.Delete(chatPath);
     File.Delete(accountsPath);
 }
+
+await MultiplayerTimingTests.CheckSlowPeer(Check);
 
 // ============ 4. leaderboard: best-per-player + persistence ============
 
@@ -886,7 +845,7 @@ file sealed class WsClient : IDisposable
         await _ws.SendAsync(bytes, WebSocketMessageType.Text, true, CancellationToken.None);
     }
 
-    public async Task<JsonElement> RecvType(string type, int timeoutMs = 8000)
+    public async Task<JsonElement> RecvType(string type, int timeoutMs = 8000, Func<JsonElement, bool>? predicate = null)
     {
         using var cts = new CancellationTokenSource(timeoutMs);
         while (true)
@@ -903,7 +862,7 @@ file sealed class WsClient : IDisposable
                 if (r.EndOfMessage) break;
             }
             using var doc = JsonDocument.Parse(sb.ToString());
-            if (doc.RootElement.GetProperty("type").GetString() == type)
+            if (doc.RootElement.GetProperty("type").GetString() == type && (predicate?.Invoke(doc.RootElement) ?? true))
                 return doc.RootElement.Clone();
         }
     }

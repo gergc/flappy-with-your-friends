@@ -1,5 +1,5 @@
 // Port of FlappyClient GameRenderer.cs to canvas 2D.
-import { W, H, GROUND, PIPE_W, BIRD_X, BIRD_R, PHASE, GO_SHOW } from './sim.js';
+import { W, H, GROUND, PIPE_W, BIRD_X, BIRD_R, PHASE, COUNTDOWN, GO_SHOW, TICK } from './sim.js';
 
 const SKY_TOP = '#8ed6df', SKY_BOT = '#c9eef2';
 
@@ -156,9 +156,12 @@ function drawBird(ctx, sim, pan, mySkin, vw) {
   // widescreen reveals the path behind, never more course ahead.
   if (sim.deathWorldX == null) x = birdScreenX(vw);
 
-  const tilt = Math.max(-0.5, Math.min(1.2, sim.birdV / 400));
+  const tilt = Math.max(-0.5, Math.min(1.2, (sim.renderV ?? sim.birdV) / 400));
   ctx.save();
-  ctx.translate(x, sim.birdY);
+  const y = sim.renderY ?? sim.birdY;
+  const visibleY = sim.multiplayer && sim.state === PHASE.Playing
+    ? Math.max(-BIRD_R, Math.min(H - GROUND - BIRD_R, y)) : y;
+  ctx.translate(x, visibleY);
   ctx.rotate(tilt);
   drawBirdSprite(ctx, mySkin || 'default');
   ctx.restore();
@@ -205,11 +208,11 @@ function drawHud(ctx, sim, overlay, fps, vw, showScore = true) {
   if (sim.state === PHASE.Ready && !sim.mpWaiting) {
     text(ctx, 'Tap or press Space to flap', cx, 120, 20, '#fff');
   }
-  if (sim.state === PHASE.Countdown) {
-    const n = Math.ceil(sim.countdownRemaining());
+  if (sim.roundFrame != null && sim.roundFrame < COUNTDOWN) {
+    const n = Math.ceil((COUNTDOWN - sim.roundFrame) / TICK);
     text(ctx, String(n), cx, 200, 64, '#fff');
   }
-  if (sim.state === PHASE.Playing && sim.frame < GO_SHOW && sim.frame > 0) {
+  if (sim.state === PHASE.Playing && sim.roundFrame >= COUNTDOWN && sim.roundFrame < COUNTDOWN + GO_SHOW) {
     text(ctx, 'GO!', cx, 200, 56, '#7ce27c');
   }
   if (showScore && (sim.state === PHASE.Playing || sim.state === PHASE.Countdown)) {

@@ -1,619 +1,409 @@
-using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Text;
 using FlappyCore;
 
 namespace FlappyServer;
 
-/// <summary>
-/// The one-and-only lobby: every browser connects over WebSocket, readies
-/// up, and plays synchronized rounds together. Same JSON protocol the old
-/// TCP server spoke (minus discovery/directory), relayed over /ws.
-/// </summary>
-public class GameHub
+/// <summary>Runs the authoritative simulation for the multiplayer lobby.</summary>
+public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Accounts accounts)
 {
-    private readonly Action<string> _log;
-    private readonly Leaderboard _leaderboard;
-    private readonly Accounts _accounts;
-    /// <summary>
-    /// Multiplayer input/state update rate cap, per client: at most this many
-    /// flap messages per second are replayed into the authoritative sim. The
-    /// ghost broadcast runs slower (5 Hz) and clients interpolate.
-    /// </summary>
-    private const int MaxUpdatesPerSecond = 20;
-    /// <summary>Ghost snapshots go out this often (5 Hz); clients smooth between them.</summary>
-    private const int GhostIntervalMs = 200;
+    private const int CountdownLeadMs = 600;
+    private const int ReadyGraceMs = 250;
+    private const int SnapshotIntervalMs = 50;
+    private const int MaxFlapsPerSecond = 20;
+    private const int MaxAheadFrames = 96;
+    private const int MaxLateFrames = 60;
 
-    private readonly object _lock = new();
+    private readonly object _gate = new();
     private readonly List<Client> _clients = new();
-    private bool _roundActive;
-    /// <summary>Increments per round so the sim-loop task can spot it was superseded.</summary>
-    private int _roundId;
-    /// <summary>Seed of the in-progress (or last) round, for mid-round joiners
-    /// catching up to a live course.</summary>
-    private long _roundSeed;
+    private int _nextPlayerId;
+    private int _nextRoundId;
+    private Round? _round;
+    private bool _startScheduled;
 
-    private sealed class Client
+    private sealed class Client(int id, string name, string? accountName, GameOutbox outbox)
     {
-        public required WebSocket Ws;
-        public required string Name;
-        /// <summary>Server-verified account name; null for guests (no XP/level).</summary>
-        public string? AccountName;
-        /// <summary>Account level (0 for guests) and equipped skin, snapshotted at join.</summary>
-        public int Level;
+        public int Id { get; } = id;
+        public string Name { get; } = name;
+        public string? AccountName { get; } = accountName;
+        public GameOutbox Outbox { get; } = outbox;
         public string Skin = Skins.DefaultId;
+        public int? Level;
+        public bool Spectator;
+        public bool Ready;
         public int Score;
         public bool Finished;
-        public bool Ready;
-        /// <summary>
-        /// True while the client took part in the current round. Players who
-        /// join mid-round don't block round-end: the results screen used to
-        /// hang forever when a late joiner never finished.
-        /// </summary>
-        public bool InRound;
-        /// <summary>
-        /// True = spectator slot: watching the round live without playing.
-        /// Spectators never ready up, never block round start, and get no
-        /// authoritative sim (no XP, no score, no ghost of their own).
-        /// </summary>
-        public bool Spectator;
 
-        // ---- server-authoritative simulation ----
-        /// <summary>The server's own copy of this player's bird, run from the
-        /// round's shared seed. Positions, deaths and scores come from here —
-        /// client-reported positions are never trusted (anti-cheat).</summary>
-        public GameSim? Sim;
-        /// <summary>server sim frame - client sim frame, estimated from the
-        /// first flap of the round so flaps land on the matching tick.</summary>
-        public long? FlapAlign;
-        /// <summary>Flap targets (server-sim frames), kept sorted; applied as
-        /// the sim steps through them.</summary>
-        public readonly List<long> PendingFlaps = new();
-        /// <summary>Arrival times (ms) of recent flaps, for the 20/s cap.</summary>
-        public readonly List<long> FlapLog = new();
-
-        private readonly SemaphoreSlim _send = new(1, 1);
-
-        public async Task SendAsync(string json)
+        public Protocol.PlayerInfo Info() => new()
         {
-            if (Ws.State != WebSocketState.Open) return;
-            await _send.WaitAsync();
-            try
-            {
-                await Ws.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, CancellationToken.None);
-            }
-            catch { /* client vanished; receive loop will clean up */ }
-            finally { _send.Release(); }
-        }
-
-        // ---- coalescing ghost delivery ----
-        // Ghost snapshots are STATE, not events: only the newest one matters.
-        // Each client keeps a one-slot mailbox — EnqueueGhost overwrites any
-        // snapshot that hasn't gone out yet, and a single drain task always
-        // sends the latest. A slow socket therefore delays only ITS delivery:
-        // the 5 Hz broadcast never waits on it, and stale snapshots coalesce
-        // away instead of piling up behind a stalled send. (The old
-        // sequential fan-out let one stalled client block the broadcast task,
-        // whose IsCompleted gate then skipped ghost ticks for EVERYONE —
-        // with 7+ players on mixed connections that meant everybody's ghosts
-        // stuttered and death flags landed late.)
-        private string? _ghostPending;
-        private Task? _ghostDraining;
-        private readonly object _ghostGate = new();
-
-        public void EnqueueGhost(string json)
-        {
-            lock (_ghostGate)
-            {
-                _ghostPending = json;
-                if (_ghostDraining is null || _ghostDraining.IsCompleted)
-                    _ghostDraining = DrainGhostAsync();
-            }
-        }
-
-        private async Task DrainGhostAsync()
-        {
-            while (true)
-            {
-                string? json;
-                lock (_ghostGate) { json = _ghostPending; _ghostPending = null; }
-                if (json is null) return;
-                await SendAsync(json);
-            }
-        }
+            PlayerId = Id, Name = Name, Level = Level, Skin = Skin,
+            Spectator = Spectator, Ready = Ready, Score = Score, Finished = Finished,
+        };
     }
 
-    public GameHub(Action<string> log, Leaderboard leaderboard, Accounts accounts)
+    private sealed class Round(int id, long seed, long startAtMs)
     {
-        _log = log;
-        _leaderboard = leaderboard;
-        _accounts = accounts;
+        public int Id { get; } = id;
+        public long Seed { get; } = seed;
+        public long StartAtMs { get; } = startAtMs;
+        public int Frame;
+        public long LastSnapshotMs = startAtMs - CountdownLeadMs;
+        public readonly Dictionary<int, Racer> Racers = new();
     }
 
-    public int PlayerCount() { lock (_lock) return _clients.Count; }
+    private readonly record struct Input(int Seq, int Frame);
 
-    public async Task HandleAsync(WebSocket ws, string? accountName = null)
+    private sealed class Racer(Client client, GameSim sim)
     {
+        public Client Client { get; } = client;
+        public GameSim Sim { get; } = sim;
+        public int? DeathFrame;
+        public int LastReceived;
+        public int LastScheduledFrame;
+        public Task ScoreWrite = Task.CompletedTask;
+        public readonly Queue<Input> Pending = new();
+        public readonly Queue<int> Recent = new();
+
+        // Rejected inputs have no pending entry. A later rejection must never
+        // acknowledge an earlier input that is still waiting for its tick.
+        public int InputAck => Pending.TryPeek(out var next) ? next.Seq - 1 : LastReceived;
+
+        public Protocol.BirdState Snapshot() => new(Client.Id, Client.Name, Client.Skin,
+            Sim.DeathWorldX ?? Sim.WorldX, Sim.BirdY, Sim.BirdV, Sim.Score, DeathFrame, InputAck);
+    }
+
+    public int PlayerCount() { lock (_gate) return _clients.Count; }
+
+    public async Task HandleAsync(WebSocket socket, string? accountName = null)
+    {
+        using var outbox = new GameOutbox(socket);
         Client? client = null;
+        Task writer = Task.CompletedTask;
         try
         {
-            // First message must be "join".
-            var first = await ReceiveTextAsync(ws);
-            var join = Protocol.Deserialize(first ?? "");
-            if (join is not Protocol.JoinMsg j || string.IsNullOrWhiteSpace(j.Name))
+            var first = Protocol.Deserialize(await ReceiveTextAsync(socket, outbox.Token) ?? "");
+            if (first is not Protocol.JoinMsg join || string.IsNullOrWhiteSpace(join.Name))
             {
-                await SendRaw(ws, Protocol.Serialize(new Protocol.ErrorMsg { Reason = "Invalid join." }));
+                await SendErrorAsync(socket, "Invalid join.");
+                return;
+            }
+            if (join.Version != Protocol.MultiplayerVersion)
+            {
+                await SendErrorAsync(socket, "Multiplayer updated. Reload the page to join.");
                 return;
             }
 
-            lock (_lock)
+            var name = (accountName ?? join.Name).Trim();
+            if (name.Length > 16) name = name[..16];
+            var profile = accountName is null ? null : accounts.GetProfile(accountName);
+            lock (_gate)
             {
                 if (_clients.Count < Protocol.MaxPlayers)
                 {
-                    // Signed-in clients join under their server-verified account
-                    // name; only guests use the name from the join message.
-                    var name = (string.IsNullOrWhiteSpace(accountName) ? j.Name : accountName).Trim();
-                    if (name.Length > 16) name = name[..16];
-                    client = new Client { Ws = ws, Name = name };
-                    // Joining while a round is in progress lands in the
-                    // spectator slot: watch now, "join next game" when ready.
-                    client.Spectator = _roundActive;
-                    if (!string.IsNullOrWhiteSpace(accountName))
+                    client = new Client(++_nextPlayerId, name, accountName, outbox)
                     {
-                        // Level + equipped skin come from the account, never the client.
-                        client.AccountName = accountName;
-                        var profile = _accounts.GetProfile(accountName);
-                        if (profile is not null) { client.Level = profile.Level; client.Skin = profile.Skin; }
-                    }
+                        Spectator = _round is not null,
+                        Level = profile?.Level,
+                        Skin = profile?.Skin ?? Skins.DefaultId,
+                    };
                     _clients.Add(client);
+                    Send(client, new Protocol.JoinedMsg { PlayerId = client.Id, Version = Protocol.MultiplayerVersion });
+                    BroadcastLobby(client);
+                    if (_round is { } round)
+                    {
+                        SendStart(client, round);
+                        outbox.Publish(Protocol.Serialize(Capture(round)));
+                    }
                 }
             }
 
             if (client is null)
             {
-                await SendRaw(ws, Protocol.Serialize(new Protocol.ErrorMsg { Reason = "Server full." }));
+                await SendErrorAsync(socket, "Server full.");
                 return;
             }
+            writer = outbox.WriteAsync();
+            log($"'{client.Name}' joined. ({PlayerCount()} online)");
 
-            await client.SendAsync(Protocol.Serialize(new Protocol.JoinedMsg { PlayerId = 0, RoundDelayMs = 6000 }));
-            _log($"'{client.Name}' joined. ({PlayerCount()} online)");
-            BroadcastLobby();
-
-            // Mid-round joiner (spectator slot): hand them the live course so
-            // they can watch it from the first pipe they're about to see, not
-            // from an empty field. Frame > 0 tells the client to fast-forward
-            // its own replica sim to the server's current tick.
-            Protocol.RoundStartMsg? catchUp = null;
-            lock (_lock)
+            while (await ReceiveTextAsync(socket, outbox.Token) is { } line)
             {
-                if (_roundActive)
+                var message = Protocol.Deserialize(line);
+                lock (_gate)
                 {
-                    var frame = _clients.Where(c => c.Sim is not null)
-                        .Select(c => c.Sim!.Frame).DefaultIfEmpty(0).Min();
-                    catchUp = new Protocol.RoundStartMsg { Seed = _roundSeed, StartYOffset = 0, Frame = frame };
-                }
-            }
-            if (catchUp is not null)
-                await client.SendAsync(Protocol.Serialize(catchUp));
-
-            _ = TryStartRoundAsync();
-
-            string? line;
-            while ((line = await ReceiveTextAsync(ws)) != null)
-            {
-                var msg = Protocol.Deserialize(line);
-                switch (msg)
-                {
-                    case Protocol.StartRoundMsg:
-                        _ = TryStartRoundAsync();
-                        break;
-                    case Protocol.ReadyMsg r:
-                        lock (_lock)
-                        {
-                            client.Ready = r.Ready;
-                            if (r.Spectate && !_roundActive)
+                    switch (message)
+                    {
+                        case Protocol.StartRoundMsg:
+                            TryStartRound();
+                            break;
+                        case Protocol.ReadyMsg ready:
+                            if (!ready.Spectate || _round is null)
                             {
-                                // Take the spectator slot between rounds: drop
-                                // out of the previous round's state so nothing
-                                // stale lingers (a leftover sim would keep
-                                // broadcasting ghosts, InRound would hang
-                                // round-end).
-                                client.Spectator = true;
-                                client.Sim = null;
-                                client.InRound = false;
-                                client.Score = 0;
-                                client.Finished = false;
+                                client.Spectator = ready.Spectate;
+                                client.Ready = ready.Ready && !ready.Spectate;
                             }
-                            else if (!r.Spectate)
-                            {
-                                // Normal ready toggle, or "join next game"
-                                // coming out of the spectator slot.
-                                client.Spectator = false;
-                            }
-                        }
-                        BroadcastLobby();
-                        if (r.Ready && !r.Spectate) _ = TryStartRoundAsync();
-                        break;
-                    case Protocol.FlapMsg f:
-                        // Relay flaps so everyone hears every player's quack.
-                        var flapRelay = Protocol.Serialize(new Protocol.FlapMsg { Name = client.Name, F = f.F });
-                        foreach (var c in Snapshot())
-                            if (!ReferenceEquals(c, client)) await c.SendAsync(flapRelay);
-                        // Authoritative input: replay the flap into the server's
-                        // own sim (rate-capped). Positions/scores/deaths are
-                        // computed HERE — a cheating client cannot claim a
-                        // position, only ask to flap (at most 20 times/second).
-                        EnqueueFlap(client, f.F);
-                        break;
-                    case Protocol.PingMsg p:
-                        // Latency probe: echo it so the client can measure the
-                        // one-way delay (ghost staleness) instead of guessing.
-                        await client.SendAsync(Protocol.Serialize(new Protocol.PongMsg { T = p.T }));
-                        break;
-                    // Client-reported scores and ghost positions are ignored on
-                    // purpose: the server's simulation is the only source of
-                    // truth for where birds are and what they scored.
+                            BroadcastLobby();
+                            TryStartRound();
+                            break;
+                        case Protocol.FlapMsg flap:
+                            ReceiveFlap(client, flap);
+                            break;
+                        case Protocol.PingMsg ping:
+                            Send(client, new Protocol.PongMsg { T = ping.T, ServerTimeMs = Environment.TickCount64 });
+                            break;
+                    }
                 }
             }
         }
-        catch { /* client vanished */ }
+        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            // The socket closed or its writer timed out.
+        }
         finally
         {
-            if (client != null)
+            outbox.Stop();
+            if (client is not null)
             {
-                lock (_lock) _clients.Remove(client);
-                _log($"'{client.Name}' left. ({PlayerCount()} online)");
-                BroadcastLobby();
-                _ = CheckRoundEndAsync();
-                _ = TryStartRoundAsync(); // the departed player may have been the blocker
+                lock (_gate)
+                {
+                    _clients.Remove(client);
+                    if (_round is { } round && round.Racers.Remove(client.Id) && round.Racers.Count == 0)
+                    {
+                        _round = null;
+                        var canceled = Protocol.Serialize(new Protocol.RoundCanceledMsg { RoundId = round.Id });
+                        foreach (var peer in _clients) peer.Outbox.Control(canceled, roundBoundary: true);
+                    }
+                    BroadcastLobby();
+                    TryStartRound();
+                }
+                log($"'{client.Name}' left. ({PlayerCount()} online)");
             }
-            try { ws.Dispose(); } catch { }
+            await writer;
         }
     }
 
-    // ---------------- round flow ----------------
-
-    private async Task TryStartRoundAsync()
+    // All round state and outbox enqueues are serialized by _gate. Each socket
+    // has its own writer and no network await runs under this lock.
+    private void TryStartRound()
     {
-        long seed;
-        var startOffsets = new List<(Client C, int Offset)>();
-        int round;
-        lock (_lock)
+        if (_round is not null || _startScheduled) return;
+        if (!_clients.Any(c => !c.Spectator) || _clients.Any(c => !c.Spectator && !c.Ready)) return;
+        _startScheduled = true;
+        _ = StartAfterReadyWindowAsync();
+    }
+
+    private async Task StartAfterReadyWindowAsync()
+    {
+        // Ready and Join Next arrive on different sockets. Give in-flight
+        // roster changes a short window before committing the round membership.
+        await Task.Delay(ReadyGraceMs);
+        lock (_gate)
         {
-            // Spectators watch but don't play: they never ready up and never
-            // block a round from starting. With only spectators connected
-            // there is nothing to play, so no round starts.
-            var players = _clients.Where(c => !c.Spectator).ToList();
-            if (_roundActive || players.Count == 0 || !players.All(c => c.Ready)) return;
-            _roundActive = true;
-            round = ++_roundId;
-            // 32-bit seed, never a full 64-bit one: the seed crosses the wire
-            // as a JSON number, and browsers parse JSON numbers as float64 —
-            // exact only up to 2^53. A 64-bit seed loses its low bits in
-            // JSON.parse, so every client's mulberry32 stream (seeded from the
-            // low 32 bits) diverged from the server's authoritative sim: the
-            // client flew one pipe course while the server killed the bird on
-            // another — "perfect pipe threading still dies in MP". The sim only
-            // ever consumes 32 bits (GameSim.MakeRngSeed), so masking loses
-            // nothing and the value survives the round trip bit-for-bit.
-            seed = (uint)Random.Shared.NextInt64();
-            _roundSeed = seed;
-            // Only players present at round start can block round-end; anyone
-            // who joins mid-round spectates until the next one.
-            foreach (var c in players)
-            {
-                c.Score = 0; c.Finished = false; c.Ready = false; c.InRound = true;
-                // Server-side truth: each bird gets its own start-height offset
-                // (so they don't stack up), chosen and shared by the server —
-                // never randomized client-side. The server sim runs with the
-                // same seed + offset, and the same mulberry32 PRNG as the web
-                // client, so every sim sees the identical course.
-                var offset = Random.Shared.Next(-30, 31);
-                var sim = new GameSim(seed) { StartYOffset = offset, Spectate = true };
-                sim.BeginMultiplayerRound(seed);
-                c.Sim = sim;
-                c.FlapAlign = null;
-                c.PendingFlaps.Clear();
-                c.FlapLog.Clear();
-                startOffsets.Add((c, offset));
-            }
-            // A former player who moved to the spectator slot between rounds
-            // must not linger in the old round's state.
-            foreach (var c in _clients.Where(c => c.Spectator))
-            {
-                c.Sim = null; c.InRound = false; c.Score = 0; c.Finished = false;
-            }
+            _startScheduled = false;
+            StartRoundIfReady();
         }
-        _log($"Round starting (seed {seed}).");
-        // Each player is told its OWN start offset (the server's choice).
-        foreach (var (c, offset) in startOffsets)
-            await c.SendAsync(Protocol.Serialize(new Protocol.RoundStartMsg { Seed = seed, StartYOffset = offset }));
-        // Spectators get the seed too (their offset/frame are unused) so their
-        // replica course scrolls in sync with the round they're watching.
-        foreach (var c in Snapshot().Where(c => c.Spectator))
-            await c.SendAsync(Protocol.Serialize(new Protocol.RoundStartMsg { Seed = seed }));
-        // Ready flags just reset for the new round — push a fresh lobby so
-        // every client's roster/ready-up screen clears them immediately.
+    }
+
+    private void StartRoundIfReady()
+    {
+        if (_round is not null) return;
+        var players = _clients.Where(c => !c.Spectator).ToArray();
+        if (players.Length == 0 || players.Any(c => !c.Ready)) return;
+
+        var round = new Round(++_nextRoundId, (uint)Random.Shared.NextInt64(),
+            Environment.TickCount64 + CountdownLeadMs);
+        _round = round;
+        foreach (var client in _clients)
+        {
+            client.Score = 0;
+            client.Finished = false;
+            client.Ready = false;
+            if (!client.Spectator)
+            {
+                var sim = new GameSim(round.Seed) { StartYOffset = Random.Shared.Next(-30, 31), Spectate = true };
+                sim.BeginMultiplayerRound(round.Seed);
+                round.Racers.Add(client.Id, new Racer(client, sim));
+            }
+            SendStart(client, round);
+        }
         BroadcastLobby();
-        _ = RunRoundSimsAsync(round);
+        Publish(round);
+        log($"Round {round.Id} starting (seed {round.Seed}).");
+        _ = RunRoundAsync(round);
     }
 
-    /// <summary>
-    /// Steps every in-round player's authoritative sim in real time (240 Hz
-    /// ticks, flaps applied on their target frame), broadcasts ghost snapshots
-    /// at 5 Hz, and settles scores/deaths the moment a bird dies. This is what
-    /// makes multiplayer positions server-side: clients only ever send flap
-    /// commands.
-    /// </summary>
-    private async Task RunRoundSimsAsync(int round)
+    private static void SendStart(Client client, Round round)
     {
-        var watch = Stopwatch.StartNew();
-        long lastGhostMs = -GhostIntervalMs;   // send a snapshot right away
-        while (_roundActive && round == _roundId)
+        round.Racers.TryGetValue(client.Id, out var racer);
+        Send(client, new Protocol.RoundStartMsg
         {
-            await Task.Delay(8);
-            long targetFrame = (long)(watch.Elapsed.TotalSeconds * GameSim.TickRate);
-            bool someoneFinished = false;
+            RoundId = round.Id, Seed = round.Seed, StartAtMs = round.StartAtMs,
+            ServerTimeMs = Environment.TickCount64, Spectating = racer is null,
+            StartYOffset = (int)(racer?.Sim.StartYOffset ?? 0),
+        }, roundBoundary: true);
+    }
 
-            foreach (var c in Snapshot())
+    private void ReceiveFlap(Client client, Protocol.FlapMsg flap)
+    {
+        if (_round is not { } round || flap.RoundId != round.Id
+            || !round.Racers.TryGetValue(client.Id, out var racer)
+            || flap.Seq <= 0 || flap.Seq - 1 != racer.LastReceived)
+            return;
+
+        racer.LastReceived = flap.Seq;
+        if (racer.DeathFrame is not null || flap.Frame < GameSim.CountdownTicks
+            || flap.Frame < (long)round.Frame - MaxLateFrames || flap.Frame > (long)round.Frame + MaxAheadFrames)
+            return;
+
+        // Late input runs at the next unstepped frame. Preserve sequence order
+        // when a clock adjustment or a burst would otherwise reorder targets.
+        int frame = Math.Max(Math.Max(flap.Frame, round.Frame), racer.LastScheduledFrame);
+        while (racer.Recent.TryPeek(out int previous) && frame - previous >= GameSim.TickRate)
+            racer.Recent.Dequeue();
+        if (racer.Recent.Count >= MaxFlapsPerSecond) return;
+
+        racer.LastScheduledFrame = frame;
+        racer.Recent.Enqueue(frame);
+        racer.Pending.Enqueue(new Input(flap.Seq, frame));
+    }
+
+    private async Task RunRoundAsync(Round round)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(8));
+        Task[] scoreWrites = [];
+        while (await timer.WaitForNextTickAsync())
+        {
+            lock (_gate)
             {
-                var sim = c.Sim;
-                if (sim is null) continue;
-
-                int guard = 0;
-                while (sim.Frame < targetFrame && guard++ < GameSim.TickRate)
+                if (_round != round) return;
+                long now = Environment.TickCount64;
+                long clockFrame = Math.Max(0, (now - round.StartAtMs) * GameSim.TickRate / 1000);
+                long target = Math.Min(clockFrame, (long)round.Frame + GameSim.TickRate);
+                while (round.Frame < target)
                 {
-                    ApplyDueFlaps(c, sim.Frame);
-                    sim.Step();
+                    Step(round);
+                    if (round.Racers.Values.All(r => r.DeathFrame is not null)) break;
                 }
-                ApplyDueFlaps(c, sim.Frame);   // flaps that arrived "late"
 
-                if (sim.State == GameSim.Phase.Dead && !c.Finished)
+                if (round.Racers.Values.All(r => r.DeathFrame is not null))
                 {
-                    // Death + score are decided by the server's sim, never the
-                    // client's claim.
-                    lock (_lock) { c.Finished = true; c.Score = sim.Score; }
-                    _leaderboard.Submit(c.Name, sim.Score);
-                    someoneFinished = true;
+                    scoreWrites = round.Racers.Values.Select(r => r.ScoreWrite).ToArray();
+                    Publish(round);
+                    break;
+                }
+                if (now - round.LastSnapshotMs >= SnapshotIntervalMs)
+                {
+                    round.LastSnapshotMs = now;
+                    Publish(round);
                 }
             }
+        }
 
-            long nowMs = watch.ElapsedMilliseconds;
-            if (nowMs - lastGhostMs >= GhostIntervalMs)
+        // Leave time for the confirmed death animation before opening results.
+        await Task.WhenAll(Task.WhenAll(scoreWrites), Task.Delay(750));
+        lock (_gate)
+        {
+            if (_round != round) return;
+            var state = Capture(round);
+            foreach (var racer in round.Racers.Values)
             {
-                lastGhostMs = nowMs;
-                // Fire-and-forget per client: EnqueueGhost only writes a slot
-                // and (maybe) starts that client's own drain task, so the
-                // authoritative sim never blocks on a slow socket — and one
-                // stalled client can't skip ghost ticks for the others.
-                BroadcastGhosts();
+                var client = racer.Client;
+                var award = accounts.AwardXp(client.AccountName, racer.Sim.Score);
+                if (award is not null) client.Level = award.LevelAfter;
             }
 
-            if (someoneFinished) _ = CheckRoundEndAsync();
-        }
-    }
-
-    /// <summary>Replay flaps whose target frame has been reached into the sim.</summary>
-    private void ApplyDueFlaps(Client c, long frame)
-    {
-        if (c.PendingFlaps.Count == 0) return;
-        lock (_lock)
-        {
-            while (c.PendingFlaps.Count > 0 && c.PendingFlaps[0] <= frame)
+            var standings = round.Racers.Values.Select(r => r.Client.Info()).OrderByDescending(p => p.Score).ToList();
+            var result = Protocol.Serialize(new Protocol.RoundResultMsg
             {
-                c.PendingFlaps.RemoveAt(0);
-                c.Sim?.Flap();
-            }
-        }
-    }
-
-    /// <summary>
-    /// Queue a flap for replay into the client's authoritative sim. Flaps are
-    /// rate-capped (MaxUpdatesPerSecond per second — excess is dropped, which
-    /// also defeats spam/cheat floods), and replayed at the sim frame matching
-    /// the client's timestamp so server and client birds stay in step.
-    /// </summary>
-    private void EnqueueFlap(Client client, long clientFrame)
-    {
-        long now = Environment.TickCount64;
-        lock (_lock)
-        {
-            var sim = client.Sim;
-            if (sim is null || sim.State == GameSim.Phase.Dead) return;
-
-            // 20-updates-per-second cap: drop anything beyond the last second.
-            // The web client caps itself at 18/s (see flapInput) — strictly
-            // stricter than this — so a flap the client accepts can never be
-            // dropped here by a sliding-window edge disagreement between the
-            // two machines' clocks: the predictor is always the binding cap,
-            // and both sims drop the same flaps.
-            client.FlapLog.RemoveAll(t => now - t >= 1000);
-            if (client.FlapLog.Count >= MaxUpdatesPerSecond) return;
-            client.FlapLog.Add(now);
-
-            // Map the client's flap onto the server's sim timeline. The offset
-            // folds in network latency and the round-start skew (a constant,
-            // absorbed into the estimate); see FlapAlignTracker for how jumps
-            // (the client catching its world up) are re-anchored instantly.
-            var align = FlapAlignTracker.Step(client.FlapAlign, sim.Frame - clientFrame);
-            client.FlapAlign = align;
-            if (align.HasValue && client.PendingFlaps.Count < 64)
-            {
-                client.PendingFlaps.Add(clientFrame + align.Value);
-                client.PendingFlaps.Sort();
-            }
-        }
-    }
-
-    /// <summary>Send every in-round player's current position to the others (5 Hz).</summary>
-    private void BroadcastGhosts()
-    {
-        var players = Snapshot().Where(c => c.Sim is not null).ToList();
-        foreach (var c in players)
-        {
-            var sim = c.Sim!;
-            var json = Protocol.Serialize(new Protocol.GhostMsg
-            {
-                Name = c.Name,
-                Y = (int)Math.Round(sim.BirdY),
-                Dead = sim.State == GameSim.Phase.Dead,
-                Score = sim.Score,
-                X = Math.Round(sim.DeathWorldX ?? sim.WorldX),
-                Frame = sim.Frame,
-                Skin = c.Skin,
+                State = state, Standings = standings, NextRoundInMs = 8000,
             });
-            // Everyone — INCLUDING the owner. The server's sim is the only
-            // source of truth for death, and a client whose local sim drifts
-            // (dropped flaps, a lagging tab) would otherwise never learn its
-            // bird died here. Clients reconcile on their own ghost's dead flag.
-            // Delivery is coalesced per client (latest snapshot wins), so a
-            // stalled socket only ever delays its own ghosts.
-            foreach (var o in Snapshot())
-                o.EnqueueGhost(json);
+            foreach (var client in _clients) client.Outbox.Control(result, roundBoundary: true);
+            log("Round over. " + string.Join(", ", standings.Select(p => $"{p.Name}: {p.Score}")));
+            _round = null;
+            BroadcastLobby();
+            TryStartRound();
         }
     }
 
-    private async Task CheckRoundEndAsync()
+    private void Step(Round round)
     {
-        bool allDone, nobodyInRound = false;
-        lock (_lock)
+        foreach (var racer in round.Racers.Values)
         {
-            if (_roundActive && _clients.Count == 0) _roundActive = false;
-            var players = _clients.Where(c => c.InRound).ToList();
-            if (_roundActive && players.Count == 0)
+            bool flapped = false;
+            while (racer.Pending.TryPeek(out var input) && input.Frame <= round.Frame)
             {
-                // Everybody who took part in the round left and only mid-round
-                // joiners remain: close the round, or _roundActive would block
-                // every future round forever.
-                _roundActive = false;
-                nobodyInRound = true;
+                racer.Pending.Dequeue();
+                if (racer.Sim.State == GameSim.Phase.Playing)
+                {
+                    racer.Sim.Flap();
+                    flapped = true;
+                }
             }
-            allDone = _roundActive && players.Count > 0 && players.All(c => c.Finished);
+            if (flapped)
+            {
+                var sound = Protocol.Serialize(new Protocol.FlapSoundMsg { RoundId = round.Id });
+                foreach (var peer in _clients)
+                    if (peer != racer.Client) peer.Outbox.PlaySound(sound);
+            }
+
+            racer.Sim.Step();
+            if (racer.DeathFrame is null && racer.Sim.State == GameSim.Phase.Dead)
+            {
+                racer.DeathFrame = racer.Sim.Frame;
+                racer.Pending.Clear();
+                racer.Client.Finished = true;
+                int score = racer.Client.Score = racer.Sim.Score;
+                racer.ScoreWrite = Task.Run(() => leaderboard.Submit(racer.Client.Name, score));
+            }
         }
-        if (nobodyInRound) { BroadcastLobby(); return; }
-        if (!allDone) return;
+        round.Frame++;
+    }
 
-        // Small settle delay so late score messages arrive.
-        await Task.Delay(750);
-        lock (_lock)
+    private static Protocol.RoundStateMsg Capture(Round round) => new()
+    {
+        RoundId = round.Id, Frame = round.Frame, ServerTimeMs = Environment.TickCount64,
+        Course = round.Racers.Values.First().Sim.CaptureCourse(),
+        Players = round.Racers.Values.Select(r => r.Snapshot()).ToArray(),
+    };
+
+    private void Publish(Round round)
+    {
+        var json = Protocol.Serialize(Capture(round));
+        foreach (var client in _clients) client.Outbox.Publish(json);
+    }
+
+    private void BroadcastLobby(Client? newcomer = null)
+    {
+        var json = Protocol.Serialize(new Protocol.LobbyMsg { Players = _clients.Select(c => c.Info()).ToList() });
+        foreach (var client in _clients)
         {
-            var players = _clients.Where(c => c.InRound).ToList();
-            if (!_roundActive || players.Count == 0 || !players.All(c => c.Finished)) return;
-            _roundActive = false;
-        }
-
-        // Credit the round's XP to everyone who took part (accounts only;
-        // guests have no progression). Done before standings so the levels
-        // shown already include this round's earnings.
-        foreach (var c in Snapshot().Where(c => c.InRound && c.AccountName is not null))
-        {
-            var award = _accounts.AwardXp(c.AccountName, c.Score);
-            if (award is not null) c.Level = award.LevelAfter;
-        }
-
-        var standings = Snapshot().Where(c => c.InRound).OrderByDescending(c => c.Score).Select(c => new Protocol.PlayerInfo
-        {
-            PlayerId = 0,
-            Name = c.Name,
-            Score = c.Score,
-            Finished = c.Finished,
-            Level = c.AccountName is null ? null : c.Level,
-            Skin = c.AccountName is null ? null : c.Skin,
-        }).ToList();
-
-        _log("Round over. " + string.Join(", ", standings.Select(s => $"{s.Name}: {s.Score}")));
-        var msg = Protocol.Serialize(new Protocol.RoundResultMsg { Standings = standings, NextRoundInMs = 8000 });
-        foreach (var c in Snapshot()) await c.SendAsync(msg);
-
-        // Auto next round if anyone is still connected.
-        if (PlayerCount() > 0)
-        {
-            await Task.Delay(8000);
-            _ = TryStartRoundAsync();
+            if (client == newcomer) client.Outbox.Control(json, roundBoundary: false);
+            else client.Outbox.Lobby(json);
         }
     }
 
-    // ---------------- helpers ----------------
+    private static void Send(Client client, Protocol.Message message, bool roundBoundary = false) =>
+        client.Outbox.Control(Protocol.Serialize(message), roundBoundary);
 
-    private List<Client> Snapshot() { lock (_lock) return _clients.ToList(); }
-
-    private static async Task SendRaw(WebSocket ws, string json)
+    private static async Task SendErrorAsync(WebSocket socket, string reason)
     {
-        try { await ws.SendAsync(Encoding.UTF8.GetBytes(json), WebSocketMessageType.Text, true, CancellationToken.None); }
-        catch { }
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var bytes = Encoding.UTF8.GetBytes(Protocol.Serialize(new Protocol.ErrorMsg { Reason = reason }));
+        await socket.SendAsync(bytes, WebSocketMessageType.Text, true, timeout.Token);
     }
 
-    /// <summary>Read one text message, reassembling fragmented frames.</summary>
-    private static async Task<string?> ReceiveTextAsync(WebSocket ws)
+    private static async Task<string?> ReceiveTextAsync(WebSocket socket, CancellationToken token)
     {
-        var sb = new StringBuilder();
-        while (true)
+        // A complete input or join fits comfortably in this buffer. Decode
+        // once, after all fragments arrive, to preserve split UTF-8 characters.
+        var buffer = new byte[4096];
+        int length = 0;
+        while (length < buffer.Length)
         {
-            var buf = new byte[16 * 1024];
-            WebSocketReceiveResult res;
-            try { res = await ws.ReceiveAsync(buf, CancellationToken.None); }
-            catch { return null; }
-            if (res.MessageType == WebSocketMessageType.Close) return null;
-            sb.Append(Encoding.UTF8.GetString(buf, 0, res.Count));
-            if (res.EndOfMessage) return sb.ToString();
+            var result = await socket.ReceiveAsync(buffer.AsMemory(length), token);
+            if (result.MessageType != WebSocketMessageType.Text) return null;
+            length += result.Count;
+            if (result.EndOfMessage) return Encoding.UTF8.GetString(buffer, 0, length);
         }
-    }
-
-    private void BroadcastLobby()
-    {
-        var players = Snapshot().Select(c => new Protocol.PlayerInfo
-        {
-            Name = c.Name,
-            Score = c.Score,
-            Finished = c.Finished,
-            Ready = c.Ready,
-            Level = c.AccountName is null ? null : c.Level,
-            Skin = c.AccountName is null ? null : c.Skin,
-            Spectator = c.Spectator,
-        }).ToList();
-        var msg = Protocol.Serialize(new Protocol.LobbyMsg { Players = players });
-        foreach (var c in Snapshot()) _ = c.SendAsync(msg);
-    }
-}
-
-/// <summary>
-/// Tracks the offset between a client's sim frame and the server's, so flap
-/// commands (which carry the CLIENT's frame number) can be replayed into the
-/// server's authoritative sim at the matching tick. The offset is dominated
-/// by a constant — round-start skew + network latency — but it JUMPS whenever
-/// the client catches its world up (fast-forward / hidden-tab catch-up burst
-/// shift the client's frame numbers mid-round).
-///
-/// The first sample bootstraps the estimate; small drifts fold in with a
-/// gentle EMA; a change bigger than <see cref="SnapThreshold"/> SNAPS instead
-/// of easing. Easing toward a jump is what made the server's bird diverge
-/// from the one the player actually flew: a 600-tick catch-up left flaps
-/// landing up to ~420 ticks (1.75 s) early for ~10 flaps while the EMA
-/// converged — enough to thread different gaps, so the server killed birds
-/// that were flown cleanly and the players' ghosts "fell out of the sky"
-/// (the 7-player playtest desync). Snapping re-anchors within ONE flap of
-/// any jump, and the snap threshold sits far above per-flap latency jitter
-/// (±~30 ticks) so healthy tracking never false-snaps.
-/// </summary>
-public static class FlapAlignTracker
-{
-    /// <summary>Ticks. A bigger implied-offset change is a frame-number jump, not drift.</summary>
-    public const long SnapThreshold = 96;
-    /// <summary>
-    /// Hard bound on the offset (2 s of sim): a bogus or wildly stale frame
-    /// number can never steer a flap further from its true tick.
-    /// </summary>
-    public const long ClampTicks = 480;
-
-    /// <summary>
-    /// Fold one (serverFrame - clientFrame) sample into the running offset.
-    /// Returns the new estimate (never null after the first call).
-    /// </summary>
-    public static long? Step(long? current, long implied)
-    {
-        long v = Math.Clamp(implied, -ClampTicks, ClampTicks);
-        if (current is null) return v;                       // bootstrap
-        if (Math.Abs(v - current.Value) > SnapThreshold) return v;  // snap: the client's frames jumped
-        return current.Value + (long)Math.Round(0.2 * (v - current.Value));
+        return null;
     }
 }

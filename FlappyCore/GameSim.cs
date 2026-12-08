@@ -93,6 +93,12 @@ public class GameSim
 
     public IReadOnlyList<Pipe> Pipes => _pipes;
 
+    // The spectator camera can trail the simulation and show a wider viewport.
+    private const int MultiplayerPipeHistory = 1600;
+
+    public Protocol.CourseState CaptureCourse() => new(_distance, _spawned, _rngState,
+        _pipes.Select(p => new Protocol.PipeState(p.X, p.GapY, p.Gap)).ToArray());
+
     // ----- difficulty ramp -----
     // Keyed to pipes spawned (the shared world timeline), NOT per-player
     // score, so every player faces the identical course ramp.
@@ -214,7 +220,8 @@ public class GameSim
                 Score++;
             }
         }
-        _pipes.RemoveAll(p => p.X + PipeWidth < -10); // drop pipes fully off the left edge
+        double cullAt = Spectate ? -MultiplayerPipeHistory : -10;
+        _pipes.RemoveAll(p => p.X + PipeWidth < cullAt);
 
         if (State != Phase.Playing) return; // spectating: world keeps scrolling, no collisions
 

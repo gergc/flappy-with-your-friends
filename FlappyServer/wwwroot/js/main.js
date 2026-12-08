@@ -1,5 +1,6 @@
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
-import { Sim, PHASE, W, BIRD_X } from './sim.js';
+import { Sim, PHASE, W, BIRD_X, TICK } from './sim.js';
+import { MULTIPLAYER_VERSION, ServerClock, RoundPrediction, updateGhosts, ghostPosition } from './netcode.js';
 import { draw, drawBirdSprite, birdScreenX, skinColors } from './render.js';
 import { AudioEngine, TITLE_BPM } from './audio.js';
 
@@ -12,66 +13,32 @@ let mp = false;
 let sim = null;
 let ws = null;
 let myName = '';
+let myPlayerId = null;
 let accountName = '';         // signed-in account name (empty for guests)
 let roundStarted = false;
 let myReady = false;
 // True while I'm in the spectator slot: watching the round live, no ready-up,
 // "Join next game" is my play path. Travels with the lobby snapshot.
 let mySpectating = false;
-// MP ghosts: server-authoritative snapshots (5 Hz), interpolated client-side.
-// name -> {Name, Skin, Dead, Score, buf:[{x,y,t}, ...recent]}
-let ghosts = new Map();
-const GHOST_INTERP_DELAY = 250;   // render this far behind the newest snapshot
-// Snapshots kept per ghost. The buffer must span well beyond GHOST_INTERP_DELAY
-// (8 × 200 ms = 1.6 s) so the render time always lands BETWEEN two snapshots,
-// whatever the network latency — keeping only two made low-latency clients
-// render behind their oldest sample: freeze for 200 ms, then jump ("choppy").
-const GHOST_BUF_MAX = 8;
-
-// ---- server-authoritative position sync (our OWN bird) ----
-// The local sim is a low-latency PREDICTOR; the server's sim is the truth.
-// Each of our own ghost snapshots carries the server sim's frame, so we can
-// (a) fast-forward our world when we fall behind on ticks, and (b) glide our
-// bird back onto the server's altitude when flaps/drops drift us apart.
-// See reconcileOwn() and the per-frame block in loop().
-const SYNC_CATCHUP_TICKS = 40;    // measured lag (ticks) that triggers a fast-forward
-const SYNC_MAX_CATCHUP = 600;     // hard cap per snapshot: ~2.5 s of world, no teleport
-const SYNC_Y_THRESHOLD = 70;      // px of altitude error before we correct (above the
-                                  // flap-prediction lead so normal play never fights it)
-const SYNC_Y_RELEASE = 35;        // px: below this the correction disengages (hysteresis)
-const SYNC_STALENESS_FALLBACK_MS = 110; // assumed snapshot age until the first pong
-let syncBaseline = null;          // EMA of (serverFrame - ourFrame) when healthy
-let syncCatchUp = 0;              // world ticks queued for fast-forward
-let syncY = null;                 // { velY, targetY, atMs } active altitude correction
-function resetPositionSync() {
-  syncBaseline = null; syncCatchUp = 0; syncY = null;
-}
-
-// ---- latency probe ----
-// Ghost snapshots are only as fresh as the network path: they're captured at
-// send time, so their age on arrival IS the one-way delay. Extrapolating the
-// server's altitude to "now" needs that number — a fixed guess under-corrects
-// high-latency players, whose bird then gets yanked toward a stale position
-// (the "fell out of the sky" swoop). A ping/pong every 2 s measures the round
-// trip; half of it estimates the one-way delay.
-let pingLagMs = null;             // EMA of one-way latency estimates (ms)
+const ghosts = new Map();
+let round = null;
+let clock = null;
 let pingSeq = 0;
 let nextPingAt = 0;
-const pendingPings = new Map();   // id -> sent-at ms
+const pendingPings = new Map();
+
 function pingTick(now) {
-  if (!mp || !ws || ws.readyState !== 1) { nextPingAt = 0; return; }
+  if (ws?.readyState !== WebSocket.OPEN || ws.bufferedAmount > 16384) return;
   for (const [id, at] of pendingPings) if (now - at > 5000) pendingPings.delete(id);
-  if (now >= nextPingAt) {
-    nextPingAt = now + 2000;
-    const id = ++pingSeq;
-    pendingPings.set(id, now);
-    send({ type: 'ping', t: id });
-  }
+  if (now < nextPingAt) return;
+  nextPingAt = now + (round ? 2000 : 500);
+  const id = ++pingSeq;
+  pendingPings.set(id, now);
+  send({ type: 'ping', t: id });
 }
+
 let lastLobbyPlayers = [];        // latest lobby snapshot, for live score merging
 let rosterDirty = false;          // new ghost scores landed; repaint next frame
-let lastRosterScore = 0;          // own score at the last roster repaint
-let lastGhostMs = 0;              // when the last ghost snapshot landed (round activity)
 let fps = 0, frames = 0, fpsAt = performance.now();
 let camPan = 0;               // spectate camera pan in world px (MP, after death)
 let spScoreSent = false;
@@ -484,7 +451,6 @@ function startSP() {
   roundStarted = false;
   spScoreSent = false;
   ghosts.clear();
-  resetPositionSync();
   sim = new Sim(Sim.randomSeed());
   $('sidebar').hidden = true;
   $('results').hidden = true;
@@ -498,15 +464,17 @@ function startSP() {
 
 function startMP() {
   mp = true;
+  round = null;
+  myPlayerId = null;
+  clock = new ServerClock();
+  pendingPings.clear();
+  nextPingAt = 0;
   roundStarted = false;
   myReady = false;
   mySpectating = false;
   ghosts.clear();
-  resetPositionSync();
   lastLobbyPlayers = [];
   rosterDirty = false;
-  lastRosterScore = 0;
-  recentFlaps.length = 0;
   sim = new Sim(0);
   sim.state = PHASE.Ready;
   // The MP roster sidebar is always on (the Live scores setting toggles the
@@ -522,133 +490,98 @@ function startMP() {
 // ---------- multiplayer ----------
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-  ws = new WebSocket(proto + location.host + '/ws');
-  ws.onopen = () => send({ type: 'join', name: myName });
-  ws.onmessage = e => handleMessage(JSON.parse(e.data));
-  ws.onclose = () => {
-    if (screen === 'game' && mp) { flashJoin('Connection lost — back to menu.'); leaveToMenu(); }
+  const socket = ws = new WebSocket(proto + location.host + '/ws');
+  socket.onopen = () => {
+    if (ws !== socket) return;
+    send({ type: 'join', name: myName, version: MULTIPLAYER_VERSION });
+    pingTick(performance.now());
+  };
+  socket.onmessage = e => {
+    if (ws === socket) handleMessage(JSON.parse(e.data));
+  };
+  socket.onclose = () => {
+    if (ws === socket && screen === 'game' && mp) {
+      flashJoin('Connection lost — back to menu.');
+      leaveToMenu();
+    }
   };
 }
 
-function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+function send(obj) { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
 
 function handleMessage(m) {
+  const now = performance.now();
   switch (m.type) {
     case 'joined':
+      if (m.version !== MULTIPLAYER_VERSION) {
+        leaveToMenu();
+        flashJoin('Multiplayer updated. Reload the page to join.');
+        break;
+      }
+      myPlayerId = m.playerId;
       $('join').hidden = true;
       break;
-    case 'lobby':
+    case 'lobby': {
       lastLobbyPlayers = m.players;
-      // My own slot: spectators watch, players ready up. The lobby is the
-      // only place this travels, and it always precedes a roundStart.
-      const mine = m.players.find(p => p.name === myName);
-      mySpectating = !!(mine && mine.spectator);
-      // The sidebar roster is for players; spectators live on the ready-up
-      // screen and the "Join next game" corner button.
+      const mine = m.players.find(p => p.playerId === myPlayerId);
+      mySpectating = !!mine?.spectator;
+      myReady = !!mine?.ready;
       renderPlayerList($('roster'), mergeLiveScores(m.players.filter(p => !p.spectator)));
       refreshReadyup();
-      // Ready toggles re-broadcast the lobby: keep the results screen's
-      // per-player ready stamps in sync while it is up.
       stampResultsReady();
       break;
-    case 'roundStart': {
-      sim = new Sim(m.seed);
-      // The server picks every bird's start height (anti-cheat: never trust
-      // the client) and tells each player their own offset.
-      sim.startYOffset = Number.isFinite(m.startYOffset) ? m.startYOffset
-        : Math.round(Math.random() * 60 - 30);
-      sim.reset();
-      sim.state = PHASE.Countdown;
-      if (mySpectating) {
-        // Spectator: the bird is hidden and never flaps. spectate keeps the
-        // world scrolling after the hidden bird eventually dies, so the
-        // course keeps moving in sync with the server's round.
-        sim.spectate = true;
-        sim.hideBird = true;
-      }
-      // Mid-round joiners (always the spectator slot) catch up to the
-      // server's current frame; a fresh round start carries frame 0 and
-      // needs no fast-forward.
-      const catchUp = Number.isFinite(m.frame) ? m.frame : 0;
-      for (let i = sim.frame; i < catchUp; i++) sim.step();
+    }
+    case 'roundStart':
+      if (round && m.roundId <= round.id) break;
+      clock.observe(m.serverTimeMs, now);
+      round = new RoundPrediction(m, myPlayerId, clock);
+      sim = round.sim;
       roundStarted = true;
       myReady = false;
+      mySpectating = m.spectating;
       ghosts.clear();
-      resetPositionSync();
       camPan = 0;
-      lastRosterScore = 0;
       $('results').hidden = true;
       $('readyup').hidden = true;
       audio.resume();
-      audio.startRun();                // new MP round: fresh phase-1 entry
+      audio.startRun();
       break;
-    }
-    case 'ghost': {
-      // Server-authoritative position snapshots arrive at 5 Hz; keep the last
-      // two and interpolate between them for smooth ghost motion.
-      const t = performance.now();
-      lastGhostMs = t;
-      if (m.name === myName && m.dead && sim && sim.state !== PHASE.Dead) {
-        // The server's authoritative sim says OUR bird died, but the local one
-        // is still flying (rate-limited/dropped flaps, a lagging tab, clock
-        // drift). The server wins: end the run here instead of letting the
-        // player keep flying a ghost round past "round over".
-        sim.deathWorldX ??= sim.worldX();
-        sim.state = PHASE.Dead;
+    case 'roundState':
+      if (round?.reconcile(m, now)) {
+        updateGhosts(ghosts, m);
+        rosterDirty = true;
       }
-      let g = ghosts.get(m.name);
-      if (!g) {
-        g = { Name: m.name, Skin: m.skin || 'default', Dead: m.dead, Score: m.score, buf: [] };
-        ghosts.set(m.name, g);
-      }
-      // `lf` = our own sim frame when the snapshot landed: pairs each server
-      // frame with a client frame so ownGhostTrack() can map local frames
-      // onto the server's recorded path during a catch-up fast-forward.
-      g.buf.push({ x: m.x, y: m.y, t, f: m.frame, lf: sim ? sim.frame : 0 });
-      if (g.buf.length > GHOST_BUF_MAX) g.buf.shift();
-      g.Dead = m.dead;
-      g.Score = m.score;
-      if (m.skin) g.Skin = m.skin;
-      // Our OWN snapshot also drives position sync: fast-forward our world when
-      // we've fallen behind the server's ticks, and glide our bird back onto the
-      // server's altitude when flaps/drops have drifted us apart. The server is
-      // the source of truth; the local sim is only a predictor.
-      if (m.name === myName) reconcileOwn(m);
-      // Ghost snapshots carry everyone else's live server-side score — the
-      // roster repaints from them each frame so it tracks the round in
-      // real time instead of only at round end.
-      rosterDirty = true;
       break;
-    }
-    case 'flap':
-      audio.quack();   // hear every player's quack
+    case 'roundCanceled':
+      if (m.roundId !== round?.id) break;
+      round = null;
+      roundStarted = false;
+      ghosts.clear();
+      sim = new Sim(0);
+      $('results').hidden = true;
+      refreshReadyup();
+      break;
+    case 'flapSound':
+      if (round?.id === m.roundId && !round.finished) audio.quack();
       break;
     case 'pong': {
-      // Latency probe answered: half the round trip is the one-way delay —
-      // i.e. how stale a ghost snapshot is when it lands. Drives the Y
-      // correction's extrapolation (see reconcileOwn).
       const sent = pendingPings.get(m.t);
       if (sent != null) {
         pendingPings.delete(m.t);
-        const lag = (performance.now() - sent) / 2;
-        pingLagMs = pingLagMs == null ? lag : pingLagMs + 0.2 * (lag - pingLagMs);
+        clock.sample(sent, now, m.serverTimeMs);
       }
       break;
     }
-    case 'roundResult': {
-      // The server ended the round. If the local sim is somehow still flying
-      // (server/client drift), end it now — nobody keeps playing behind the
-      // results screen.
-      if (mp && sim && sim.state !== PHASE.Dead) {
-        sim.deathWorldX ??= sim.worldX();
-        sim.state = PHASE.Dead;
-      }
+    case 'roundResult':
+      if (!round?.reconcile(m.state, now, true)) break;
+      updateGhosts(ghosts, m.state);
+      rosterDirty = true;
       $('readyup').hidden = true;
       renderResults(m.standings);
-      creditRoundXp();   // the server just credited this round's XP — show it
+      creditRoundXp();
       break;
-    }
     case 'error':
+      leaveToMenu();
       flashJoin(m.reason || 'Server error.');
       break;
   }
@@ -676,11 +609,11 @@ function renderPlayerList(ul, players) {
   let rows = ul._rows;
   if (!rows) rows = ul._rows = new Map();
   // Drop rows for players who left.
-  for (const [name, li] of rows) {
-    if (!sorted.some(p => p.name === name)) { li.remove(); rows.delete(name); }
+  for (const [id, li] of rows) {
+    if (!sorted.some(p => p.playerId === id)) { li.remove(); rows.delete(id); }
   }
   sorted.forEach((p, i) => {
-    let li = rows.get(p.name);
+    let li = rows.get(p.playerId);
     if (!li) {
       li = document.createElement('li');
       li._bird = document.createElement('canvas');
@@ -692,7 +625,7 @@ function renderPlayerList(ul, players) {
       li._score = document.createElement('span');
       li._score.className = 'score';
       li.append(li._bird, li._name, li._lvl, li._score);
-      rows.set(p.name, li);
+      rows.set(p.playerId, li);
       ul.append(li);
     }
     const skin = p.skin || 'default';
@@ -703,7 +636,7 @@ function renderPlayerList(ul, players) {
       c.setTransform(1.6, 0, 0, 1.6, 26, 30);      // world units -> backing px, bird centered
       drawBirdSprite(c, skin);
     }
-    li.classList.toggle('me', p.name === myName);
+    li.classList.toggle('me', p.playerId === myPlayerId);
     li.classList.toggle('dead', !!p.finished);
     li._name.textContent = p.name;
     li._lvl.textContent = p.level != null ? 'Lv ' + p.level : '';
@@ -724,7 +657,7 @@ function renderReadyupPlayers(players) {
   wrap.textContent = '';
   for (const p of sortLivePlayers(players)) {
     const card = document.createElement('div');
-    card.className = 'ru-card' + (p.name === myName ? ' me' : '');
+    card.className = 'ru-card' + (p.playerId === myPlayerId ? ' me' : '');
     const cvs = document.createElement('canvas');
     cvs.width = 104; cvs.height = 104;            // 2x the 52 px CSS box
     const c = cvs.getContext('2d');
@@ -745,14 +678,11 @@ function renderReadyupPlayers(players) {
 }
 
 // The ready-up screen owns the waiting room — and ONLY the waiting room:
-// not during a round (roundStarted), not behind the results screen, and not
-// while a round is in progress that this client joined late for (ghosts are
-// flowing — the player watches the live round with a hint instead).
+// Hide it during the live course and while showing standings.
 function readyupShouldShow() {
   if (!mp || roundStarted) return false;
   if (!$('results').hidden) return false;
   if (!lastLobbyPlayers.length) return false;
-  if (performance.now() - lastGhostMs < 1500) return false;
   return true;
 }
 
@@ -781,7 +711,7 @@ function renderResults(standings) {
   ol.textContent = '';
   standings.forEach((s, i) => {
     const li = document.createElement('li');
-    li.className = 'ru-card' + (s.name === myName ? ' me' : '') + (i === 0 ? ' win' : '');
+    li.className = 'ru-card' + (s.playerId === myPlayerId ? ' me' : '') + (i === 0 ? ' win' : '');
     const cvs = document.createElement('canvas');
     cvs.width = 104; cvs.height = 104;            // 2x the 52 px CSS box
     const c = cvs.getContext('2d');
@@ -804,7 +734,7 @@ function renderResults(standings) {
     // the latest lobby snapshot by stampResultsReady().
     const st = document.createElement('div');
     st.className = 'ru-status';
-    li._pname = s.name;
+    li._playerId = s.playerId;
     li.append(cvs, rank, name, lvl, score, st);
     ol.append(li);
   });
@@ -830,7 +760,7 @@ function stampResultsReady() {
   for (const li of $('standings').children) {
     const st = li.querySelector('.ru-status');
     if (!st) continue;
-    const p = lastLobbyPlayers.find(x => x.name === li._pname);
+    const p = lastLobbyPlayers.find(x => x.playerId === li._playerId);
     const spect = !!(p && p.spectator);
     st.className = 'ru-status ' + (spect ? 'spect' : (p && p.ready ? 'ready' : 'wait'));
     st.textContent = spect ? 'SPECTATING' : (p && p.ready ? 'READY' : 'NOT READY');
@@ -850,15 +780,10 @@ function updateReadyButtons() {
   }
 }
 
-// Live roster scores: ghost snapshots carry everyone else's server-side score
-// and our own comes from the local sim (the server doesn't echo ours back).
-// Merged onto the latest lobby snapshot and repainted at most once per frame.
 function mergeLiveScores(players) {
   return players.map(p => {
-    if (p.name === myName)
-      return sim ? { ...p, score: sim.score, finished: sim.state === PHASE.Dead } : p;
-    const g = ghosts.get(p.name);
-    return g ? { ...p, score: g.Score, finished: g.Dead } : p;
+    const g = ghosts.get(p.playerId);
+    return g ? { ...p, score: g.score, finished: g.dead } : p;
   });
 }
 
@@ -902,7 +827,7 @@ function submitSpScore() {
 
 function leaveToMenu() {
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
-  mp = false; sim = null;
+  mp = false; sim = null; round = null;
   show('menu');
   if (audio.ctx) audio.setTrack('title');
 }
@@ -914,52 +839,30 @@ function flashJoin(msg) {
 }
 
 // ---------- input ----------
-// Arrival times (ms) of recent MP flaps, for the client-side 20/s cap below.
-const recentFlaps = [];
 function flapInput() {
   audio.resume();
   if (screen !== 'game' || !sim) return;
-  // Spectators don't flap and don't ready up — the "Join next game" button
-  // is their one control.
-  if (mp && mySpectating) return;
-
-  if (mp && (!roundStarted || sim.state === PHASE.Dead)) {
-    // waiting room / after death / results screen: toggle ready for next round
-    myReady = !myReady;
-    send({ type: 'ready', ready: myReady, spectate: false });
-    if (!$('results').hidden) updateReadyButtons();
-    if (!$('readyup').hidden) updateReadyButtons();
-    return;
-  }
-  if (sim.state === PHASE.Dead) { startSP(); return; }   // SP retry
-
-  // A tap during the 3-2-1 countdown is a no-op HERE (sim.flap ignores
-  // Countdown) — so it must never reach the server either. The server's sim
-  // runs a few ticks AHEAD of ours (round-start skew + latency), so a flap
-  // aimed at our last countdown frames lands AFTER its GO: the server's bird
-  // gets a flap ours never did, and the round opens diverged — everyone's
-  // first pipe already fights the correction. Block at the source.
-  if (sim.state === PHASE.Countdown) return;
 
   if (mp) {
-    // Mirror the server's flap cap locally, but STRICTER (18/s vs the
-    // server's 20/s): a flap the server would drop must also be dropped
-    // here, or the two sims diverge — the server's bird dies while ours
-    // lives on ("round over… but I kept playing"). With the predictor
-    // strictly stricter, window-edge disagreements between the two machines'
-    // clocks can never make the server drop a flap we flew: the local cap is
-    // always the binding one. Same drops, no drift.
-    const nowMs = performance.now();
-    while (recentFlaps.length && nowMs - recentFlaps[0] >= 1000) recentFlaps.shift();
-    if (recentFlaps.length >= 18) return;
-    recentFlaps.push(nowMs);
+    if (mySpectating) return;
+    if (!round || round.finished || sim.state === PHASE.Dead) {
+      myReady = !myReady;
+      send({ type: 'ready', ready: myReady, spectate: false });
+      if (!$('results').hidden || !$('readyup').hidden) updateReadyButtons();
+      return;
+    }
+    if (ws?.readyState !== WebSocket.OPEN || ws.bufferedAmount > 16384) return;
+    const input = round.flap(performance.now());
+    if (input) {
+      send(input);
+      audio.quack();
+    }
+    return;
   }
 
+  if (sim.state === PHASE.Dead) { startSP(); return; }
   sim.flap();
   audio.quack();
-  // The server replays this flap into its own authoritative sim at the
-  // matching tick (f = our sim frame). Position is never reported by us.
-  if (mp) send({ type: 'flap', f: sim.frame });
 }
 
 window.addEventListener('keydown', e => {
@@ -1015,219 +918,26 @@ $('btn-join-next-rs').addEventListener('click', joinNextGame);
 // simulation bit-identical; it is not a frame-rate target.
 let acc = 0, last = performance.now();
 
-// Smooth a ghost's position across its recent server snapshots, rendering
-// GHOST_INTERP_DELAY behind real time. The snapshot buffer spans ~1.6 s, so
-// the render time almost always lands between two samples and we lerp across
-// them — smooth at ANY latency. If a snapshot is lost or late and the render
-// time runs past the newest one, glide on from the last known velocity
-// (clamped to one snapshot interval) instead of freezing and jumping.
-function ghostRenderPos(g, nowMs) {
-  const buf = g && g.buf;
-  if (!buf || buf.length === 0) return null;
-  const newest = buf[buf.length - 1];
-  const tr = nowMs - GHOST_INTERP_DELAY;
-
-  // Newest sample is older than the render time: extrapolate (or, with a lone
-  // sample, hold position). Clamped so a stalled stream can't drift forever.
-  if (tr >= newest.t || buf.length === 1) {
-    if (buf.length < 2 || newest.t <= buf[buf.length - 2].t)
-      return { x: newest.x, y: newest.y };
-    const older = buf[buf.length - 2];
-    const dt = newest.t - older.t;
-    const over = Math.min(tr - newest.t, 200);
-    return {
-      x: newest.x + (newest.x - older.x) / dt * over,
-      y: newest.y + (newest.y - older.y) / dt * over,
-    };
-  }
-
-  // Find the two samples bracketing the render time and lerp between them.
-  let i = buf.length - 1;
-  while (i > 0 && buf[i - 1].t > tr) i--;
-  const b = buf[i], a = buf[i - 1];
-  if (!a || b.t <= a.t) return { x: b.x, y: b.y };
-  const f = Math.max(0, Math.min(1, (tr - a.t) / (b.t - a.t)));
-  return { x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f };
-}
-
-// ---------- server-authoritative position sync (our OWN bird) ----------
-// Called on every one of our own ghost snapshots. Two corrections, both driven
-// by the server's authoritative sim (the local sim is only a predictor):
-//
-//  X / ticks — the snapshot carries the server sim's frame. In healthy sync
-//  (serverFrame - ourFrame) hovers around a constant baseline set by the
-//  round-start skew and network latency; we learn that baseline as an EMA.
-//  Anything ABOVE the baseline is real lag (a stuttering tab, dropped ticks),
-//  so we queue that many world ticks to fast-forward. fastForward() advances
-//  pipes/distance/score to match the server while the bird rides the
-//  server's recorded path (ownGhostTrack) — the queue is SET to the latest
-//  measured lag, never accumulated above it, so it can't overshoot. (The
-//  client loop also catches its full wall-clock backlog up on its own after a
-//  stall — this fast-forward is only the safety net for the remainder.)
-//
-//  Y / altitude — compare the server's altitude (extrapolated to "now" using
-//  its recent vertical speed, over the ping-measured snapshot staleness) with
-//  ours. Past a threshold set above the natural flap-prediction lead, glide
-//  our bird AND its velocity back onto the server's track. Hysteresis keeps
-//  it from chattering on/off. Deaths are NOT ours to decide — the server's
-//  dead flag (handled in the ghost case) ends the run.
-function reconcileOwn(m) {
-  if (!sim || mySpectating) return;
-  const playing = sim.state === PHASE.Playing;
-
-  // --- X / tick catch-up ---
-  if (playing && Number.isFinite(m.frame)) {
-    const delta = m.frame - sim.frame;
-    if (syncBaseline === null) {
-      syncBaseline = delta;
-    } else {
-      // Only fold in deltas that look healthy, so a lag spike is never
-      // mistaken for the new normal baseline.
-      if (delta < syncBaseline + SYNC_CATCHUP_TICKS)
-        syncBaseline += 0.1 * (delta - syncBaseline);
-      const lag = delta - syncBaseline;
-      // SET the queue to the latest measured lag — never accumulate above
-      // it. The drain runs faster than the lag shrinks, so an accumulated
-      // queue overshoots the server's world (pipes desync by the overshoot)
-      // instead of landing on it; and once healthy, drop whatever is queued
-      // (it's stale — the world already caught up on its own).
-      syncCatchUp = lag > SYNC_CATCHUP_TICKS
-        ? Math.min(SYNC_MAX_CATCHUP, Math.round(lag))
-        : 0;
-    }
-  }
-
-  // --- Y / altitude correction ---
-  if (!playing) { syncY = null; return; }
-  const buf = (ghosts.get(myName) || {}).buf || [];
-  const n = buf.length;
-  let velY = 0;
-  if (n >= 2) {
-    const b = buf[n - 1], a = buf[n - 2];
-    const dtTicks = (b.f != null && a.f != null) ? (b.f - a.f) : null;
-    const dtSec = dtTicks != null && dtTicks > 0 ? dtTicks / 240
-      : (b.t - a.t) / 1000;
-    if (dtSec > 0) velY = (b.y - a.y) / dtSec;
-  }
-  // Extrapolate the server's altitude to "now" to cancel snapshot staleness.
-  // Staleness = the one-way delay (snapshots are captured at send time),
-  // measured by ping/pong; fall back to the old fixed guess until the first
-  // pong lands. A fixed guess under-corrects high-latency players — their
-  // bird gets dragged toward a stale, lower position.
-  const stalenessMs = Math.min(500, pingLagMs ?? SYNC_STALENESS_FALLBACK_MS);
-  const targetY = m.y + velY * (stalenessMs / 1000);
-  const errY = targetY - sim.birdY;
-  if (Math.abs(errY) > SYNC_Y_THRESHOLD) {
-    // baseY = the server's altitude predicted at atMs; it keeps drifting with
-    // velY as time passes (see applyPositionSync).
-    syncY = { velY, baseY: targetY, atMs: performance.now() };
-  } else if (syncY && Math.abs(errY) < SYNC_Y_RELEASE) {
-    syncY = null;   // re-synced: stop correcting
-  }
-}
-
-// Map a LOCAL sim frame onto the server's recorded bird path (our own ghost
-// snapshot buffer, stamped with server frames). Returns { y, v } at that
-// frame, or null when the buffer can't say (no snapshots yet). Used to ride
-// the bird along the server's timeline during a catch-up fast-forward, so it
-// never freezes mid-air while the world scrolls and drops back into pipes.
-function ownGhostTrack(localFrame) {
-  const g = ghosts.get(myName);
-  if (!g || g.buf.length < 2) return null;
-  const buf = g.buf;
-  const last = buf[buf.length - 1];
-  if (last.lf == null || last.f == null) return null;
-  // Local frame L corresponds to server frame L + Δ, where Δ is the offset
-  // between the newest snapshot's server frame and our frame when it landed.
-  const target = localFrame + (last.f - last.lf);
-  let i = buf.length - 1;
-  while (i > 0 && buf[i - 1].f > target) i--;
-  if (i === 0) return { y: buf[0].y, v: 0 };          // before the buffer: hold
-  const b = buf[i], a = buf[i - 1];
-  if (b.f <= a.f) return null;
-  const v = Math.max(-450, Math.min(450, (b.y - a.y) / ((b.f - a.f) / 240)));
-  if (target >= b.f) {                                 // past the buffer: extrapolate
-    const dt = (target - b.f) / 240;
-    return { y: b.y + v * dt, v };
-  }
-  const f = (target - a.f) / (b.f - a.f);
-  return { y: a.y + (b.y - a.y) * f, v };
-}
-
-// Per-frame application of the queued corrections (called from loop()).
-function applyPositionSync(dtMs) {
-  if (!sim || mySpectating || sim.state !== PHASE.Playing) return;
-
-  // X: drain the queued world fast-forward, spread over frames at up to 3x
-  // normal speed so the catch-up reads as a brief fast-forward, not a teleport.
-  // The bird rides the server's recorded path (ownGhostTrack) instead of
-  // freezing, so collisions after catch-up stay fair.
-  if (syncCatchUp > 0) {
-    const normal = Math.max(1, Math.round(dtMs / (1000 / 240)));
-    const chunk = Math.min(syncCatchUp, Math.max(2, normal * 3));
-    sim.fastForward(chunk, ownGhostTrack);
-    syncCatchUp -= chunk;
-  }
-
-  // Y: glide the bird (and nudge its velocity toward the server's) onto the
-  // server's track. The target keeps moving with the server's vertical speed.
-  if (syncY) {
-    const ageSec = (performance.now() - syncY.atMs) / 1000;
-    if (ageSec > 0.6) {
-      // Stale extrapolation (a stall or a dropped snapshot stream): the
-      // longer it lives, the more baseY + velY·age flies apart from reality
-      // — a wild yank. Drop it; the next snapshot re-establishes it if the
-      // error is still there.
-      syncY = null;
-    } else {
-      const targetY = syncY.baseY + syncY.velY * ageSec;
-      const errY = targetY - sim.birdY;
-      if (Math.abs(errY) > 2) {
-        const k = Math.min(1, 6 * dtMs / 1000);
-        sim.birdY += errY * k;
-        sim.birdV += (syncY.velY - sim.birdV) * Math.min(1, 3 * dtMs / 1000);
-      }
-    }
-  }
-}
-
 function loop(now) {
   requestAnimationFrame(loop);
   animateMenu(now);
   let dtMs = now - last; last = now;
   if (!sim || screen !== 'game') return;
 
-  // A hidden tab (or a struggling device) can freeze requestAnimationFrame
-  // for seconds. The old 250 ms cap DISCARDED the backlog, so the client sim
-  // fell permanently behind the server's — and every sync mechanism (flap
-  // alignment, catch-up, Y correction) assumes client frame ≈ server frame
-  // minus a constant. Catch the FULL backlog up instead: stepping is cheap
-  // (µs per tick), so the one-off burst on resume is a few ms — and a world
-  // that fast-forwards through the missed seconds reads far better than a
-  // sim that stays diverged for the rest of the round.
-  if (dtMs > 60000) dtMs = 60000;   // hidden >60 s: let ghost sync clean up the rest
-  const stalled = dtMs > 500;       // a real stall: any queued sync state is stale
-  acc += dtMs;
-  const stepMs = 1000 / 240;
-  let steps = 0;
-  while (acc >= stepMs && steps < 14400) { sim.step(); acc -= stepMs; steps++; }
-  if (steps === 14400) acc = 0;     // >60 s backlog: the remainder is the server's to arbitrate
-  if (stalled) {
-    // Queued fast-forwards were measured against a frame count that just
-    // jumped by thousands of ticks — draining them now would double-correct
-    // the world past the server. A stale syncY would extrapolate velY over
-    // the whole stall and yank the bird out of the sky. Both are stale; drop
-    // them. The next ghost snapshot re-measures from a clean slate.
-    syncCatchUp = 0;
-    syncY = null;
+  // Snapshots make recovery from a suspended tab independent of wall-clock backlog.
+  dtMs = Math.max(0, dtMs);
+  if (round) {
+    round.advance(now);
+    sim.roundFrame = round.timeline(now);
+    sim.renderY = sim.birdY + round.yOffset;
+    sim.renderV = sim.birdV + round.vOffset;
+  } else {
+    acc += Math.min(dtMs, 60000);
+    const stepMs = 1000 / TICK;
+    while (acc >= stepMs) { sim.step(); acc -= stepMs; }
   }
 
-  pingTick(now);
-
-  // MP: keep our predictor bird on the server's authoritative track — drain any
-  // queued world fast-forward (we fell behind on ticks) and glide our altitude
-  // back onto the server's. No-op in SP / while spectating / when dead.
-  if (mp) applyPositionSync(dtMs);
+  if (mp) pingTick(now);
 
   // SP: report the run's score once, for the all-time leaderboard
   if (!mp && sim.state === PHASE.Dead && !spScoreSent) {
@@ -1235,53 +945,26 @@ function loop(now) {
     submitSpScore();
   }
 
-  // MP: positions, deaths and scores are computed by the SERVER's sim and
-  // arrive as 5 Hz ghost snapshots (interpolated below). The client only sends
-  // flap commands — never its own position — so cheaters can't claim a spot.
-  let leaderName = null;
+  let leader = null;
+  const watching = !!round && (round.spectating || sim.state === PHASE.Dead);
+  const remoteFrame = round?.renderFrame(now);
 
-  // music state machine: dead -> dead track, MP waiting room -> lobby,
-  // otherwise gameplay music follows the difficulty level (pipes/4, the same
-  // value that ramps pipe speed/gap/spacing). ?musicLevel=N overrides it for
-  // quickly auditioning any recorded phase.
-  if (sim.state === PHASE.Dead) audio.setTrack('dead');
+  if (sim.state === PHASE.Dead || round?.finished) audio.setTrack('dead');
   else if (mp && !roundStarted) audio.setTrack('lobby');
   else audio.setGameplay(musicLevel() ?? sim.level());
 
-  // Spectate camera: after dying in MP, glide the view toward whoever is in
-  // the lead (highest score, survivors preferred) instead of staring at an
-  // empty frozen field.
-  if (mp && sim.state === PHASE.Dead) {
-    // Spectate living players only. When nobody is left alive (you were the
-    // last bird standing, round over) there is no one to spectate: freeze the
-    // world and glide back to your own death spot instead of watching a
-    // corpse fly around.
-    let lead = null;
+  if (watching) {
     for (const g of ghosts.values()) {
-      if (g.Name === myName || g.Dead) continue;
-      if (!lead || g.Score > lead.Score) lead = g;
+      if (g.id === myPlayerId || g.dead) continue;
+      if (!leader || g.score > leader.score) leader = g;
     }
-    // A spectator always keeps the world scrolling (their hidden bird died
-    // long ago); a living player spectates only while someone is left to watch.
-    sim.spectate = mySpectating ? true : !!lead;
-    const leadPos = lead ? ghostRenderPos(lead, now) : null;
-    // Same camera as a player's: the watched bird sits pinned at the exact
-    // screen spot its own bird would occupy, so the course ahead of it is
-    // always the same width players see. (The old centered view showed pipes
-    // creeping in late at the screen edge.)
-    const target = leadPos ? leadPos.x - BIRD_X + W - viewW : sim.distance + W - viewW;
-    camPan += (target - camPan) * Math.min(1, (dtMs / 1000) * 3);
-    if (lead) leaderName = lead.Name;
+    const leadPos = leader ? ghostPosition(leader, remoteFrame) : null;
+    const anchor = leadPos ? leadPos.x - BIRD_X
+      : sim.deathWorldX != null ? sim.deathWorldX - BIRD_X : sim.distance;
+    camPan += (anchor + W - viewW - camPan) * Math.min(1, dtMs / 1000 * 3);
   } else {
-    // World X at the left edge of the view. Widescreen shifts it left of the
-    // bird so the extra width reveals the path already flown; the bird stays
-    // pinned at the same spot relative to the RIGHT edge (see render.js).
     camPan = sim.distance + W - viewW;
   }
-  // Pipe culling follows the camera, not the bird: spectating pans the view
-  // away from sim.distance, and a bird-relative cull unrendered pipes while
-  // they were still on screen.
-  sim.cullLeft = camPan - sim.distance;
 
   // overlay text
   let overlay = null;
@@ -1292,22 +975,16 @@ function loop(now) {
     const wantReadyup = readyupShouldShow();
     if (wantReadyup && $('readyup').hidden) { $('readyup').hidden = false; updateReadyButtons(); }
     else $('readyup').hidden = !wantReadyup;
-    if (wantReadyup) {
-      // The ready-up screen carries the hint; nothing to draw on the canvas.
-    }
-    else if (performance.now() - lastGhostMs < 1500) {
-      overlay = 'Round in progress — tap or SPACE to ready up for the next round';
-    }
-    else overlay = myReady ? 'Ready! Waiting for others…' : 'Tap or press SPACE to ready up';
+    if (!wantReadyup) overlay = myReady ? 'Ready! Waiting for others…' : 'Tap or press SPACE to ready up';
   }
-  else if (mp && sim.state === PHASE.Dead) {
+  else if (mp && watching) {
     // Deliberately static: this draws through the semi-transparent results
     // overlay, and swapping it with the ready state read as "the background
     // text keeps changing". Readiness shows as the green READY stamp + roster.
-    const who = leaderName ? `Spectating ${leaderName}… ` : '';
+    const who = leader ? `Spectating ${leader.name}… ` : '';
     overlay = mySpectating
       ? who + 'hit “Join next game” to fly the next round'
-      : who + '(tap or SPACE to ready up)';
+      : who + (!round.spectating ? '(tap or SPACE to ready up)' : '');
   }
 
   // The ready-up and results overlays each carry their own "Main Menu"
@@ -1318,35 +995,28 @@ function loop(now) {
   // the ready-up / results overlays' own copies, so it hides whenever either
   // overlay is up (that copy is the visible one). Players never see it.
   $('btn-join-next').hidden = !mp || !mySpectating || !$('readyup').hidden || !$('results').hidden;
-  // Hide our own bird while spectating (we have no sim of our own to fly);
-  // re-applied every frame so it also covers between-round sims.
-  if (sim) sim.hideBird = mySpectating;
+  sim.hideBird = round?.spectating ?? mySpectating;
 
-  // Interpolate ghost snapshots into this frame's positions; prune anyone the
-  // server stopped reporting (they left or the round ended).
-  const s = cv.width / viewW;   // backing-store px per world px (DPI-aware)
+  const s = cv.width / viewW;
   ctx.setTransform(s, 0, 0, s, 0, 0);
   const ghostList = [];
-  for (const g of [...ghosts.values()]) {
-    if (g.Name === myName) continue;
-    if (!g.buf.length || now - g.buf[g.buf.length - 1].t > 3000) { ghosts.delete(g.Name); continue; }
-    const pos = ghostRenderPos(g, now);
-    ghostList.push({
-      Name: g.Name, Y: pos.y, Dead: g.Dead, ScreenX: pos.x - camPan,
-      Leader: g.Name === leaderName, Skin: g.Skin,
-    });
+  if (round) {
+    for (const g of ghosts.values()) {
+      if (g.id === myPlayerId) continue;
+      const pos = ghostPosition(g, remoteFrame);
+      ghostList.push({
+        Name: g.name, Y: pos.y, Dead: pos.dead, ScreenX: pos.x - camPan,
+        Leader: g === leader, Skin: g.skin,
+      });
+    }
   }
-  // Real-time roster: repaint whenever fresh ghost scores have landed since
-  // the last frame (the lobby panel used to lag until the round ended). Our
-  // OWN score changes count too — a solo round gets no ghosts at all.
-  if (mp && sim.score !== lastRosterScore) { lastRosterScore = sim.score; rosterDirty = true; }
   if (mp && rosterDirty) {
     rosterDirty = false;
     const merged = mergeLiveScores(lastLobbyPlayers.filter(p => !p.spectator));
     if (!$('sidebar').hidden) renderPlayerList($('roster'), merged);
   }
   draw(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, camPan, mySkin(), viewW,
-       liveScoreEnabled && !mySpectating);
+       liveScoreEnabled && !sim.hideBird);
 
   frames++;
   if (now - fpsAt >= 500) { fps = Math.round(frames * 1000 / (now - fpsAt)); frames = 0; fpsAt = now; }
