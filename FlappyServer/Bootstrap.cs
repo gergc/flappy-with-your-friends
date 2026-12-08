@@ -31,7 +31,15 @@ public static class Bootstrap
 
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
         app.UseDefaultFiles();
-        app.UseStaticFiles();
+        // no-cache: browsers must revalidate on every load (ETag/Last-Modified
+        // still allow cheap 304s). Without this they heuristically cache the
+        // JS/CSS for days, so a deploy ships a new version badge while players
+        // keep running yesterday's script — the source of "the new settings
+        // toggle does nothing" reports.
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-cache",
+        });
 
         app.Map("/ws", async ctx =>
         {

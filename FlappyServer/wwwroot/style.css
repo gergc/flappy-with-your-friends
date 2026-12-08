@@ -397,15 +397,24 @@ body { background: #123; }
   border-left: 4px solid #0a222b;
 }
 #sidebar h2 { font-size: 18px; letter-spacing: 1px; text-transform: uppercase; color: #8fd6e0; margin-bottom: 12px; }
-#roster { list-style: none; display: flex; flex-direction: column; gap: 8px; }
-#roster li {
+/* Shared player list (sidebar roster + ready-up score board). Rows are
+   absolutely positioned and animate their `top`, so the live board visibly
+   reshuffles: survivors climb, dead birds sink as their scores freeze. */
+.plist { list-style: none; position: relative; }
+.plist li {
+  position: absolute; left: 0; right: 0; height: 44px;
   background: #0d2b36; border: 1px solid #1d4a5a; border-radius: 8px;
-  padding: 8px 10px; font-size: 15px; display: flex; justify-content: space-between; gap: 8px;
+  padding: 0 10px; font-size: 15px;
+  display: flex; align-items: center; gap: 8px;
+  transition: top .45s cubic-bezier(.25, .9, .3, 1.1);
 }
-#roster li .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#roster li .score { color: #ffd27d; font-weight: 700; }
-#roster li.me { border-color: #ffb534; }
-#roster li .ready { color: #7ce27c; }
+.plist li .bird { width: 30px; height: 30px; flex: none; }
+.plist li .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.plist li .lvl { font: 700 11px "Segoe UI", sans-serif; color: #8fd6e0; background: #123540; border: 1px solid #1d4a5a; border-radius: 999px; padding: 2px 7px; flex: none; }
+.plist li .score { color: #ffd27d; font-weight: 700; flex: none; }
+.plist li.me { border-color: #ffb534; }
+.plist li.dead { opacity: .62; }
+.plist li.dead .score { color: #9fb6bf; }
 
 /* ---------- results overlay ---------- */
 /* Positioned inside #field-wrap so it covers (and centers on) just the
@@ -436,8 +445,15 @@ body { background: #123; }
 .settings-box label { text-align: right; white-space: nowrap; }
 .settings-box input[type="range"] { width: 100%; accent-color: #ff9d2e; cursor: pointer; }
 .settings-box span { min-width: 34px; text-align: right; color: #ffd27d; }
-/* FPS-counter toggle: compact pill centered in the control column */
-#fps-toggle { justify-self: center; padding: 9px 26px; font-size: 14px; border-radius: 10px; }
+/* FPS-counter and live-scores toggles: compact pills centered in the control column */
+#fps-toggle, #live-toggle { justify-self: center; padding: 9px 26px; font-size: 14px; border-radius: 10px; }
+#btn-ready.on, #btn-readyup.on {
+  background: linear-gradient(#9fe8a0 0%, #4fc45e 45%, #2fae44 50%, #4fc45e 100%);
+  border-color: #1e5c33;
+  box-shadow: 0 5px 0 #1e5c33, 0 10px 18px rgba(0,0,0,.3), inset 0 2px 3px rgba(255,255,255,.7);
+  color: #06230f; text-shadow: 0 1px 1px rgba(255,255,255,.35);
+}
+#btn-ready.on:active, #btn-readyup.on:active { box-shadow: 0 1px 0 #1e5c33, 0 4px 8px rgba(0,0,0,.3); }
 
 /* ---------- leaderboard ---------- */
 #leaderboard { background: linear-gradient(#8ed6df, #c9eef2 70%, #dfe8c8 100%); }
@@ -463,15 +479,10 @@ body { background: #123; }
   display: flex; flex-direction: column; align-items: center; gap: 12px;
 }
 /* The toggle reads as "off" (grey) until you ready up, then flips to the
-   same green the old stamp used, so the state is unmistakable. */
-#btn-ready { min-width: 220px; }
-#btn-ready.on {
-  background: linear-gradient(#9fe8a0 0%, #4fc45e 45%, #2fae44 50%, #4fc45e 100%);
-  border-color: #1e5c33;
-  box-shadow: 0 5px 0 #1e5c33, 0 10px 18px rgba(0,0,0,.3), inset 0 2px 3px rgba(255,255,255,.7);
-  color: #06230f; text-shadow: 0 1px 1px rgba(255,255,255,.35);
-}
-#btn-ready.on:active { box-shadow: 0 1px 0 #1e5c33, 0 4px 8px rgba(0,0,0,.3); }
+   same green the old stamp used, so the state is unmistakable. (The green
+   ".on" styling itself lives next to the settings toggles, shared with
+   #btn-readyup.) */
+#btn-ready, #btn-readyup { min-width: 220px; }
 /* Smaller, quieter secondary action tucked under the toggle. */
 .results-menu-btn {
   font: 600 13px "Segoe UI", sans-serif; color: #dfeff2;
@@ -480,6 +491,57 @@ body { background: #123; }
 }
 .results-menu-btn:hover { background: rgba(255,255,255,.18); }
 .results-menu-btn:active { transform: translateY(1px); }
+
+/* ---------- ready-up screen (waiting room between rounds) ---------- */
+/* Player cards (bird, name, level, ready stamp) on the left; a live score
+   board on the right that reshuffles as scores change. Tap anywhere to
+   toggle ready, same gesture language as the results screen. */
+#readyup {
+  position: absolute; inset: 0; z-index: 20;
+  background: rgba(6, 26, 34, .82);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  cursor: pointer; padding: 14px; overflow-y: auto;
+}
+#readyup-body {
+  margin-top: 2vmin; z-index: 2;
+  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: center;
+  gap: 18px; max-width: 100%;
+}
+#readyup-players {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 10px;
+  max-width: min(52vw, 480px);
+}
+.ru-card {
+  width: 104px;
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  background: #0d2b36; border: 2px solid #1d4a5a; border-radius: 12px;
+  padding: 10px 6px 8px;
+}
+.ru-card.me { border-color: #ffb534; }
+.ru-card canvas { width: 52px; height: 52px; }
+.ru-name {
+  font: 700 13px "Segoe UI", sans-serif; color: #dfeff2;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ru-level { font: 600 11px "Segoe UI", sans-serif; color: #8fd6e0; min-height: 14px; }
+.ru-status {
+  font: 800 10px "Segoe UI", sans-serif; letter-spacing: 1px;
+  border-radius: 999px; padding: 3px 10px; margin-top: 2px;
+}
+.ru-status.ready { color: #06230f; background: #4fc45e; }
+.ru-status.wait { color: #9fb6bf; background: #123540; border: 1px solid #2a5666; }
+#readyup-board-wrap {
+  background: rgba(13, 43, 54, .8); border: 2px solid #1d4a5a; border-radius: 12px;
+  padding: 12px; width: min(38vw, 260px);
+}
+#readyup-board-wrap h2 {
+  font: 800 13px "Segoe UI", sans-serif; letter-spacing: 2px;
+  color: #8fd6e0; text-align: center; margin-bottom: 8px;
+}
+#readyup-board { max-height: 46vh; overflow-y: auto; }
+/* The hint sits on the dark overlay: give it the results screen's warm
+   color (the plain .foot grey is unreadable here). */
+#readyup-hint { margin-top: 3vmin; z-index: 2; color: #ffd27d; font-size: 16px; font-weight: 600; text-align: center; padding: 0 16px; }
 
 /* ---------- narrow screens: roster becomes a bottom strip ---------- */
 @media (max-width: 719px) {
@@ -491,6 +553,12 @@ body { background: #123; }
     padding: 10px 12px;
   }
   #sidebar h2 { display: none; }
-  #roster { flex-direction: row; flex-wrap: wrap; gap: 6px; }
-  #roster li { padding: 5px 8px; font-size: 13px; }
+  /* The animated absolute rows don't fit a wrapping strip: fall back to
+     plain flow layout (and undo the JS-set height) on narrow screens. */
+  .plist { display: flex; flex-direction: row; flex-wrap: wrap; gap: 6px; height: auto !important; }
+  .plist li { position: static; transition: none; height: auto; padding: 5px 8px; font-size: 13px; }
+  .plist li .bird { width: 22px; height: 22px; }
+  #readyup-body { flex-direction: column; align-items: center; }
+  #readyup-players { max-width: 92vw; }
+  #readyup-board-wrap { width: min(88vw, 300px); }
 }

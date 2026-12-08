@@ -21,6 +21,8 @@ let ghosts = new Map();
 const GHOST_INTERP_DELAY = 250;   // render this far behind the newest snapshot
 let lastLobbyPlayers = [];        // latest lobby snapshot, for live score merging
 let rosterDirty = false;          // new ghost scores landed; repaint next frame
+let lastRosterScore = 0;          // own score at the last roster repaint
+let lastGhostMs = 0;              // when the last ghost snapshot landed (round activity)
 let fps = 0, frames = 0, fpsAt = performance.now();
 let camPan = 0;               // spectate camera pan in world px (MP, after death)
 let spScoreSent = false;
@@ -160,8 +162,8 @@ let viewW = 360;               // visible world width in world px (set by fit)
 // stays crisp under OS display scaling, browser zoom, and high-DPI screens.
 function fit() {
   const narrow = window.innerWidth < 720;
-  const sideW = narrow ? 0 : 280;          // desktop: roster beside the field
-  const sideH = narrow ? 138 : 0;          // mobile: roster strip below it
+  const sideW = (narrow || !liveScoreEnabled) ? 0 : 280;   // desktop: roster beside the field
+  const sideH = (narrow && liveScoreEnabled) ? 138 : 0;    // mobile: roster strip below it
   const availW = Math.max(1, window.innerWidth - sideW);
   const availH = Math.max(1, window.innerHeight - sideH);
   const scale = Math.min(availW / 360, availH / 600);
@@ -195,7 +197,7 @@ function show(name) {
   $('join').hidden = name !== 'join';
   $('leaderboard').hidden = name !== 'leaderboard';
   $('skins').hidden = name !== 'skins';
-  if (name === 'menu') { $('results').hidden = true; $('sidebar').hidden = true; syncMenuName(); refreshChat(); }
+  if (name === 'menu') { $('results').hidden = true; $('sidebar').hidden = true; $('readyup').hidden = true; syncMenuName(); refreshChat(); }
 }
 
 // ---------- bird skins (customization page) ----------
@@ -409,6 +411,7 @@ function startSP() {
   sim = new Sim(Sim.randomSeed());
   $('sidebar').hidden = true;
   $('results').hidden = true;
+  $('readyup').hidden = true;
   show('game');
   fit();
   audio.resume();
@@ -423,10 +426,13 @@ function startMP() {
   ghosts.clear();
   lastLobbyPlayers = [];
   rosterDirty = false;
+  lastRosterScore = 0;
+  recentFlaps.length = 0;
   sim = new Sim(0);
   sim.state = PHASE.Ready;
-  $('sidebar').hidden = false;
+  $('sidebar').hidden = !liveScoreEnabled;
   $('results').hidden = true;
+  $('readyup').hidden = true;          // appears once the first lobby lands
   show('game');
   fit();
   connect();
@@ -452,7 +458,8 @@ function handleMessage(m) {
       break;
     case 'lobby':
       lastLobbyPlayers = m.players;
-      renderRoster(m.players);
+      renderPlayerList($('roster'), mergeLiveScores(m.players));
+      refreshReadyup();
       break;
     case 'roundStart': {
       sim = new Sim(m.seed);
@@ -466,7 +473,9 @@ function handleMessage(m) {
       myReady = false;
       ghosts.clear();
       camPan = 0;
+      lastRosterScore = 0;
       $('results').hidden = true;
+      $('readyup').hidden = true;
       audio.resume();
       audio.startRun();                // new MP round: fresh phase-1 entry
       break;
@@ -475,6 +484,15 @@ function handleMessage(m) {
       // Server-authoritative position snapshots arrive at 5 Hz; keep the last
       // two and interpolate between them for smooth ghost motion.
       const t = performance.now();
+      lastGhostMs = t;
+      if (m.name === myName && m.dead && sim && sim.state !== PHASE.Dead) {
+        // The server's authoritative sim says OUR bird died, but the local one
+        // is still flying (rate-limited/dropped flaps, a lagging tab, clock
+        // drift). The server wins: end the run here instead of letting the
+        // player keep flying a ghost round past "round over".
+        sim.deathWorldX ??= sim.worldX();
+        sim.state = PHASE.Dead;
+      }
       let g = ghosts.get(m.name);
       if (!g) {
         g = { Name: m.name, Skin: m.skin || 'default', Dead: m.dead, Score: m.score, prev: null, cur: null };
@@ -495,6 +513,14 @@ function handleMessage(m) {
       audio.quack();   // hear every player's quack
       break;
     case 'roundResult': {
+      // The server ended the round. If the local sim is somehow still flying
+      // (server/client drift), end it now — nobody keeps playing behind the
+      // results screen.
+      if (mp && sim && sim.state !== PHASE.Dead) {
+        sim.deathWorldX ??= sim.worldX();
+        sim.state = PHASE.Dead;
+      }
+      $('readyup').hidden = true;
       renderResults(m.standings);
       creditRoundXp();   // the server just credited this round's XP — show it
       break;
@@ -505,23 +531,116 @@ function handleMessage(m) {
   }
 }
 
-function renderRoster(players) {
-  const ul = $('roster');
-  ul.textContent = '';
-  const sorted = [...players].sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
-  for (const p of sorted) {
-    const li = document.createElement('li');
-    if (p.name === myName) li.className = 'me';
-    const name = document.createElement('span');
-    name.className = 'name';
-    name.textContent = (p.ready ? '✔ ' : '') + p.name
-      + (p.level != null ? `  ·  Lv ${p.level}` : '');   // account level, guests have none
-    const score = document.createElement('span');
-    score.className = 'score';
-    score.textContent = roundStarted || p.finished ? String(p.score) : (p.ready ? 'ready' : '…');
-    li.append(name, score);
-    ul.append(li);
+// ---------- player lists (sidebar roster + ready-up score board) ----------
+// One renderer feeds both panels: rows are keyed by player name and reused,
+// with the row's `top` animated by CSS, so the board visibly reshuffles as
+// scores change — survivors climb, dead birds sink as their scores freeze.
+const PLIST_ROW = 50;   // 44 px row + 6 px gap (must match style.css)
+
+function sortLivePlayers(players) {
+  // Still-flying birds first (they can still outscore everyone), then by
+  // score, then alphabetically. Between rounds everyone is "finished", so
+  // this is simply best score first.
+  return [...players].sort((a, b) => {
+    const ad = a.finished ? 1 : 0, bd = b.finished ? 1 : 0;
+    if (ad !== bd) return ad - bd;
+    return b.score - a.score || a.name.localeCompare(b.name);
+  });
+}
+
+function renderPlayerList(ul, players) {
+  const sorted = sortLivePlayers(players);
+  let rows = ul._rows;
+  if (!rows) rows = ul._rows = new Map();
+  // Drop rows for players who left.
+  for (const [name, li] of rows) {
+    if (!sorted.some(p => p.name === name)) { li.remove(); rows.delete(name); }
   }
+  sorted.forEach((p, i) => {
+    let li = rows.get(p.name);
+    if (!li) {
+      li = document.createElement('li');
+      li._bird = document.createElement('canvas');
+      li._bird.className = 'bird';
+      li._name = document.createElement('span');
+      li._name.className = 'name';
+      li._lvl = document.createElement('span');
+      li._lvl.className = 'lvl';
+      li._score = document.createElement('span');
+      li._score.className = 'score';
+      li.append(li._bird, li._name, li._lvl, li._score);
+      rows.set(p.name, li);
+      ul.append(li);
+    }
+    const skin = p.skin || 'default';
+    if (li._skin !== skin) {           // repaint the bird sprite only on change
+      li._skin = skin;
+      li._bird.width = 60; li._bird.height = 60;   // 2x the 30 px CSS box
+      const c = li._bird.getContext('2d');
+      c.setTransform(1.6, 0, 0, 1.6, 26, 30);      // world units -> backing px, bird centered
+      drawBirdSprite(c, skin);
+    }
+    li.classList.toggle('me', p.name === myName);
+    li.classList.toggle('dead', !!p.finished);
+    li._name.textContent = p.name;
+    li._lvl.textContent = p.level != null ? 'Lv ' + p.level : '';
+    li._lvl.hidden = p.level == null;
+    li._score.textContent = roundStarted || p.finished
+      ? String(p.score) : (p.ready ? 'ready' : '…');
+    li.style.top = (i * PLIST_ROW) + 'px';
+  });
+  ul.style.height = Math.max(1, sorted.length * PLIST_ROW - 6) + 'px';
+}
+
+// ---------- ready-up screen (waiting room between rounds) ----------
+// Player cards (bird sprite, name, level, ready stamp) plus the live score
+// board on the right. Re-rendered whenever the lobby snapshot or a ghost
+// score changes; tapping anywhere on it toggles ready.
+function renderReadyupPlayers(players) {
+  const wrap = $('readyup-players');
+  wrap.textContent = '';
+  for (const p of sortLivePlayers(players)) {
+    const card = document.createElement('div');
+    card.className = 'ru-card' + (p.name === myName ? ' me' : '');
+    const cvs = document.createElement('canvas');
+    cvs.width = 104; cvs.height = 104;            // 2x the 52 px CSS box
+    const c = cvs.getContext('2d');
+    c.setTransform(2, 0, 0, 2, 44, 52);           // world units -> backing px
+    drawBirdSprite(c, p.skin || 'default');
+    const name = document.createElement('div');
+    name.className = 'ru-name';
+    name.textContent = p.name;
+    const lvl = document.createElement('div');
+    lvl.className = 'ru-level';
+    lvl.textContent = p.level != null ? 'Level ' + p.level : 'Guest';
+    const st = document.createElement('div');
+    st.className = 'ru-status ' + (p.ready ? 'ready' : 'wait');
+    st.textContent = p.ready ? 'READY' : 'NOT READY';
+    card.append(cvs, name, lvl, st);
+    wrap.append(card);
+  }
+}
+
+// The ready-up screen owns the waiting room — and ONLY the waiting room:
+// not during a round (roundStarted), not behind the results screen, and not
+// while a round is in progress that this client joined late for (ghosts are
+// flowing — the player watches the live round with a hint instead).
+function readyupShouldShow() {
+  if (!mp || roundStarted) return false;
+  if (!$('results').hidden) return false;
+  if (!lastLobbyPlayers.length) return false;
+  if (performance.now() - lastGhostMs < 1500) return false;
+  return true;
+}
+
+function refreshReadyup() {
+  const want = readyupShouldShow();
+  $('readyup').hidden = !want;
+  if (!want) return;
+  const merged = mergeLiveScores(lastLobbyPlayers);
+  renderReadyupPlayers(merged);
+  renderPlayerList($('readyup-board'), merged);
+  updateReadyButtons();
 }
 
 function renderResults(standings) {
@@ -532,18 +651,21 @@ function renderResults(standings) {
     li.textContent = `${s.name}${s.level != null ? ` (Lv ${s.level})` : ''} — ${s.score}`;
     ol.append(li);
   });
-  updateResultsHint();
+  updateReadyButtons();
   $('results').hidden = false;
 }
 
 // The results screen used to swallow every tap, so touch players could never
 // ready up for the next round and the screen hung forever. Tapping it (or
 // pressing SPACE) toggles ready — and ready is also a real toggle button now
-// (the big green stamp is gone), which mirrors the current state.
-function updateResultsHint() {
-  const b = $('btn-ready');
-  b.textContent = myReady ? '✔ Ready' : 'Not Ready';
-  b.classList.toggle('on', myReady);
+// (the big green stamp is gone), which mirrors the current state. Both the
+// results screen and the ready-up screen carry such a button.
+function updateReadyButtons() {
+  for (const id of ['btn-ready', 'btn-readyup']) {
+    const b = $(id);
+    b.textContent = myReady ? '✔ Ready' : 'Not Ready';
+    b.classList.toggle('on', myReady);
+  }
 }
 
 // Live roster scores: ghost snapshots carry everyone else's server-side score
@@ -610,6 +732,8 @@ function flashJoin(msg) {
 }
 
 // ---------- input ----------
+// Arrival times (ms) of recent MP flaps, for the client-side 20/s cap below.
+const recentFlaps = [];
 function flapInput() {
   audio.resume();
   if (screen !== 'game' || !sim) return;
@@ -618,10 +742,22 @@ function flapInput() {
     // waiting room / after death / results screen: toggle ready for next round
     myReady = !myReady;
     send({ type: 'ready', ready: myReady });
-    if (!$('results').hidden) updateResultsHint();
+    if (!$('results').hidden) updateReadyButtons();
+    if (!$('readyup').hidden) updateReadyButtons();
     return;
   }
   if (sim.state === PHASE.Dead) { startSP(); return; }   // SP retry
+
+  if (mp) {
+    // Mirror the server's 20-flaps-per-second cap locally: a flap the server
+    // would drop must ALSO be dropped here, or the two sims diverge — the
+    // server's bird dies while ours lives on ("round over… but I kept
+    // playing"). Same cap, same drops, no drift.
+    const nowMs = performance.now();
+    while (recentFlaps.length && nowMs - recentFlaps[0] >= 1000) recentFlaps.shift();
+    if (recentFlaps.length >= 20) return;
+    recentFlaps.push(nowMs);
+  }
 
   sim.flap();
   audio.quack();
@@ -640,17 +776,20 @@ window.addEventListener('keydown', e => {
   if (e.code === 'Escape' && !typing && screen === 'game') leaveToMenu();
 });
 cv.addEventListener('pointerdown', e => { e.preventDefault(); flapInput(); });
-// Taps on the results overlay must reach the ready-up handler too — the
-// overlay covers the canvas, and ignoring its taps is what used to leave
+// Taps on the results / ready-up overlays must reach the ready handler too —
+// the overlays cover the canvas, and ignoring their taps is what used to leave
 // players stuck on "ROUND OVER" forever.
-$('results').addEventListener('pointerdown', e => { e.preventDefault(); flapInput(); });
-// The ready toggle and the results-screen "Main Menu" button are real
-// buttons now; their presses must not bubble into the overlay's tap handler
-// (the toggle would flip twice per click).
-for (const id of ['btn-ready', 'btn-results-menu'])
+for (const id of ['results', 'readyup'])
+  $(id).addEventListener('pointerdown', e => { e.preventDefault(); flapInput(); });
+// The ready toggles and the "Main Menu" buttons are real buttons; their
+// presses must not bubble into the overlay's tap handler (the toggle would
+// flip twice per click).
+for (const id of ['btn-ready', 'btn-results-menu', 'btn-readyup', 'btn-readyup-menu'])
   $(id).addEventListener('pointerdown', e => e.stopPropagation());
 $('btn-ready').addEventListener('click', () => flapInput());
 $('btn-results-menu').addEventListener('click', () => leaveToMenu());
+$('btn-readyup').addEventListener('click', () => flapInput());
+$('btn-readyup-menu').addEventListener('click', () => leaveToMenu());
 
 // ---------- game loop ----------
 // Rendering runs on requestAnimationFrame, i.e. vsync: the game draws once
@@ -738,7 +877,21 @@ function loop(now) {
 
   // overlay text
   let overlay = null;
-  if (mp && !roundStarted) overlay = myReady ? 'Ready! Waiting for others…' : 'Tap or press SPACE to ready up';
+  sim.mpWaiting = mp && !roundStarted;   // suppress the canvas ready hint (the ready-up screen owns it)
+  if (mp && !roundStarted) {
+    // Re-evaluate the ready-up screen every frame: it appears when the
+    // waiting room is truly idle and steps aside while a round is live.
+    const wantReadyup = readyupShouldShow();
+    if (wantReadyup && $('readyup').hidden) { $('readyup').hidden = false; updateReadyButtons(); }
+    else $('readyup').hidden = !wantReadyup;
+    if (wantReadyup) {
+      // The ready-up screen carries the hint; nothing to draw on the canvas.
+    }
+    else if (performance.now() - lastGhostMs < 1500) {
+      overlay = 'Round in progress — tap or SPACE to ready up for the next round';
+    }
+    else overlay = myReady ? 'Ready! Waiting for others…' : 'Tap or press SPACE to ready up';
+  }
   else if (mp && sim.state === PHASE.Dead) {
     // Deliberately static: this draws through the semi-transparent results
     // overlay, and swapping it with the ready state read as "the background
@@ -762,10 +915,14 @@ function loop(now) {
     });
   }
   // Real-time roster: repaint whenever fresh ghost scores have landed since
-  // the last frame (the lobby panel used to lag until the round ended).
+  // the last frame (the lobby panel used to lag until the round ended). Our
+  // OWN score changes count too — a solo round gets no ghosts at all.
+  if (mp && sim.score !== lastRosterScore) { lastRosterScore = sim.score; rosterDirty = true; }
   if (mp && rosterDirty) {
     rosterDirty = false;
-    renderRoster(mergeLiveScores(lastLobbyPlayers));
+    const merged = mergeLiveScores(lastLobbyPlayers);
+    if (!$('sidebar').hidden) renderPlayerList($('roster'), merged);
+    if (!$('readyup').hidden) renderPlayerList($('readyup-board'), merged);
   }
   draw(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, camPan, mySkin(), viewW);
 
@@ -878,6 +1035,27 @@ $('fps-toggle').addEventListener('click', () => {
   applyFpsSetting();
 });
 applyFpsSetting();
+
+// ---------- settings: live score panel (MP sidebar) on/off ----------
+// Hides the players/scores sidebar so the field gets the whole window;
+// persisted like the FPS setting. The ready-up screen's own score board is
+// part of that screen and stays.
+const LIVE_KEY = 'fwyf-live-scores';
+let liveScoreEnabled = true;
+try { liveScoreEnabled = localStorage.getItem(LIVE_KEY) !== '0'; } catch { }
+function applyLiveSetting() {
+  $('live-toggle').textContent = liveScoreEnabled ? 'On' : 'Off';
+  if (screen === 'game' && mp) {
+    $('sidebar').hidden = !liveScoreEnabled;
+    fit();   // the field reclaims the space the sidebar gave up
+  }
+}
+$('live-toggle').addEventListener('click', () => {
+  liveScoreEnabled = !liveScoreEnabled;
+  try { localStorage.setItem(LIVE_KEY, liveScoreEnabled ? '1' : '0'); } catch { }
+  applyLiveSetting();
+});
+applyLiveSetting();
 
 // ---------- main-screen name editor ----------
 // The cookie is the single source of truth: the join screen prefills from it

@@ -82,10 +82,29 @@
         </div>
         <p class="foot" id="results-hint">Tap anywhere (or press SPACE) to ready up for the next round</p>
       </div>
+
+      <!-- ready-up screen: every player's bird, level and ready status on the
+           left, a live-updating score board on the right (survivors rise, the
+           dead sink). Tapping anywhere toggles ready, same as the results. -->
+      <div id="readyup" class="screen" hidden>
+        <h1 class="title small">READY UP</h1>
+        <div id="readyup-body">
+          <div id="readyup-players" aria-label="Players"></div>
+          <div id="readyup-board-wrap">
+            <h2>SCORES</h2>
+            <ul id="readyup-board" class="plist"></ul>
+          </div>
+        </div>
+        <div class="results-actions">
+          <button id="btn-readyup" class="glossy alt">Not Ready</button>
+          <button id="btn-readyup-menu" class="results-menu-btn">Main Menu</button>
+        </div>
+        <p class="foot" id="readyup-hint">Tap anywhere (or press SPACE) to ready up</p>
+      </div>
     </div>
     <div id="sidebar" hidden>
       <h2>Players</h2>
-      <ul id="roster"></ul>
+      <ul id="roster" class="plist"></ul>
     </div>
   </div>
 
@@ -136,6 +155,10 @@
 
       <label for="fps-toggle">FPS counter</label>
       <button id="fps-toggle" class="glossy alt small">On</button>
+      <span></span>
+
+      <label for="live-toggle">Live scores</label>
+      <button id="live-toggle" class="glossy alt small">On</button>
       <span></span>
     </div>
     <div class="menu-buttons">

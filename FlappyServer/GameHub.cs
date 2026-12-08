@@ -216,6 +216,9 @@ public class GameHub
         // Each client is told its OWN start offset (the server's choice).
         foreach (var (c, offset) in startOffsets)
             await c.SendAsync(Protocol.Serialize(new Protocol.RoundStartMsg { Seed = seed, StartYOffset = offset }));
+        // Ready flags just reset for the new round — push a fresh lobby so
+        // every client's roster/ready-up screen clears them immediately.
+        BroadcastLobby();
         _ = RunRoundSimsAsync(round);
     }
 
@@ -329,20 +332,33 @@ public class GameHub
                 X = Math.Round(sim.DeathWorldX ?? sim.WorldX),
                 Skin = c.Skin,
             });
+            // Everyone — INCLUDING the owner. The server's sim is the only
+            // source of truth for death, and a client whose local sim drifts
+            // (dropped flaps, a lagging tab) would otherwise never learn its
+            // bird died here. Clients reconcile on their own ghost's dead flag.
             foreach (var o in Snapshot())
-                if (!ReferenceEquals(o, c)) await o.SendAsync(json);
+                await o.SendAsync(json);
         }
     }
 
     private async Task CheckRoundEndAsync()
     {
-        bool allDone;
+        bool allDone, nobodyInRound = false;
         lock (_lock)
         {
             if (_roundActive && _clients.Count == 0) _roundActive = false;
             var players = _clients.Where(c => c.InRound).ToList();
+            if (_roundActive && players.Count == 0)
+            {
+                // Everybody who took part in the round left and only mid-round
+                // joiners remain: close the round, or _roundActive would block
+                // every future round forever.
+                _roundActive = false;
+                nobodyInRound = true;
+            }
             allDone = _roundActive && players.Count > 0 && players.All(c => c.Finished);
         }
+        if (nobodyInRound) { BroadcastLobby(); return; }
         if (!allDone) return;
 
         // Small settle delay so late score messages arrive.

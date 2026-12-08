@@ -212,6 +212,14 @@ async Task AutoFlyAsync(WsClient cl, long seed, int startYOffset, int flyMs, Can
     var g = await b.RecvType("ghost", 15000);
     Check(g.GetProperty("name").GetString() == "Ann", "server broadcasts Ann's position as a ghost");
 
+    // Ghosts go to EVERYONE including the owner: the server's authoritative
+    // death has to reach the client whose local sim drifted (dropped flaps,
+    // lagging tab), or the player keeps flying a dead round — the "round
+    // over … but I kept playing" bug.
+    var selfGhost = await a.RecvType("ghost", 15000);
+    Check(selfGhost.GetProperty("name").GetString() == "Ann",
+        "clients receive their own authoritative ghost (drift/death sync)");
+
     await a.Send(new Protocol.FlapMsg { F = 0 });
     var f = await b.RecvType("flap");
     Check(f.GetProperty("type").GetString() == "flap", "flap relay reaches other players");
@@ -349,7 +357,25 @@ async Task AutoFlyAsync(WsClient cl, long seed, int startYOffset, int flyMs, Can
         Check(me2.StatusCode == HttpStatusCode.Unauthorized, "me is guest again after logout");
     }
 
+    // ---- round teardown edge: every in-round player leaves and only a
+    //      mid-round joiner remains. The round must still close — a stuck
+    //      _roundActive would block every future round forever.
     a.Dispose(); b.Dispose(); c.Dispose();
+    var d = new WsClient(); var e = new WsClient();
+    await d.Connect(wsUrl); await e.Connect(wsUrl);
+    await d.Send(new Protocol.JoinMsg { Name = "Dana" });
+    await d.RecvType("joined");
+    await d.Send(new Protocol.ReadyMsg { Ready = true });
+    await d.RecvType("roundStart");
+    await e.Send(new Protocol.JoinMsg { Name = "Eli" });
+    await e.RecvType("joined");
+    d.Dispose();                                   // last in-round player leaves
+    await e.Send(new Protocol.ReadyMsg { Ready = true });
+    var rd2 = await e.RecvType("roundStart", 15000);
+    Check(rd2.TryGetProperty("seed", out _),
+        "a new round starts after every in-round player left a late joiner behind");
+    e.Dispose();
+
     await app.StopAsync();
     File.Delete(lbPath);
     File.Delete(chatPath);
