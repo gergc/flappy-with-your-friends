@@ -43,6 +43,7 @@ function pingTick(now) {
 let lastLobbyPlayers = [];        // latest lobby snapshot, for live score merging
 let lobbyMode = 'race';
 let lobbyHost = null;
+let lobbyMinPlayers = 2;
 let rosterDirty = false;          // new ghost scores landed; repaint next frame
 let fps = 0, frames = 0, fpsAt = performance.now();
 let camPan = 0;               // spectate camera pan in world px (MP, after death)
@@ -250,9 +251,19 @@ function show(name) {
 }
 
 // ---------- bird skins (customization page) ----------
-// Catalog comes from the server (GET /api/skins); each card previews the bird
+// Catalog comes from the server; each card previews the bird
 // with the same sprite the game draws. Locked skins show their unlock level;
 // equipping is verified server-side against the account's level.
+let skinCatalog;
+function loadSkinCatalog() {
+  return skinCatalog ??= fetch('/api/skins')
+    .then(async response => {
+      if (!response.ok) throw new Error('Skin catalog unavailable');
+      return (await response.json()).skins;
+    })
+    .catch(error => { skinCatalog = undefined; throw error; });
+}
+
 async function showSkins() {
   show('skins');
   const list = $('skin-list');
@@ -261,11 +272,7 @@ async function showSkins() {
   $('skins-hint').textContent = signedIn
     ? `Level ${account.level} — earn XP by flying, longer runs earn more`
     : 'Log in to unlock and equip bird skins';
-  let skins = [];
-  try {
-    const res = await fetch('/api/skins');
-    skins = (await res.json()).skins || [];
-  } catch { /* fall through: empty list below */ }
+  const skins = await loadSkinCatalog().catch(() => []);
   if (!skins.length) {
     const p = document.createElement('p');
     p.className = 'skin-state';
@@ -285,7 +292,7 @@ async function showSkins() {
     const cctx = cvs.getContext('2d');
     cctx.setTransform(3, 0, 0, 3, 62, 72);       // world units -> backing px, bird centered
     cctx.rotate(-0.12);
-    drawBirdSprite(cctx, s.id);
+    drawBirdSprite(cctx, s.id, myAdmin);
 
     const name = document.createElement('div');
     name.className = 'skin-name';
@@ -519,7 +526,7 @@ function renderProfile(d) {
   c.clearRect(0, 0, cvs.width, cvs.height);
   c.setTransform(3, 0, 0, 3, 62, 72);
   c.rotate(-0.12);
-  drawBirdSprite(c, d.skin || 'default');
+  drawBirdSprite(c, d.skin || 'default', d.admin);
 
   if (d.level != null) {
     $('profile-level').hidden = false;
@@ -672,7 +679,7 @@ function openStatsStream() {
 }
 async function refreshStats() {
   try {
-    const res = await fetch('/api/stats');
+    const res = await fetch('/api/stats', { cache: 'no-store' });
     if (res.ok) paintStats(await res.json());
   } catch { /* server unreachable: keep whatever is on screen */ }
 }
@@ -712,6 +719,7 @@ function startMP() {
   lastLobbyPlayers = [];
   lobbyMode = 'race';
   lobbyHost = null;
+  lobbyMinPlayers = 2;
   rosterDirty = false;
   sim = new Sim(0);
   sim.state = PHASE.Ready;
@@ -764,7 +772,12 @@ function handleMessage(m) {
       lastLobbyPlayers = m.players;
       lobbyMode = m.mode;
       lobbyHost = m.hostId;
+      lobbyMinPlayers = m.minPlayers ?? 2;
       const mine = m.players.find(p => p.playerId === myPlayerId);
+      if (typeof mine?.admin === 'boolean' && myAdmin !== mine.admin) {
+        myAdmin = mine.admin;
+        applyAccountUI();
+      }
       mySpectating = !!mine?.spectator;
       myReady = !!mine?.ready;
       renderPlayerList($('roster'), mergeLiveScores(m.players.filter(p => !p.spectator)));
@@ -892,12 +905,13 @@ function renderPlayerList(ul, players) {
       ul.append(li);
     }
     const skin = p.skin || 'default';
-    if (li._skin !== skin) {           // repaint the bird sprite only on change
+    if (li._skin !== skin || li._admin !== p.admin) {
       li._skin = skin;
+      li._admin = p.admin;
       li._bird.width = 60; li._bird.height = 60;   // 2x the 30 px CSS box
       const c = li._bird.getContext('2d');
       c.setTransform(1.6, 0, 0, 1.6, 26, 30);      // world units -> backing px, bird centered
-      drawBirdSprite(c, skin);
+      drawBirdSprite(c, skin, p.admin);
     }
     li.classList.toggle('me', p.playerId === myPlayerId);
     li.classList.toggle('dead', !!p.finished);
@@ -927,7 +941,7 @@ function renderReadyupPlayers(players) {
     cvs.width = 104; cvs.height = 104;            // 2x the 52 px CSS box
     const c = cvs.getContext('2d');
     c.setTransform(2, 0, 0, 2, 44, 52);           // world units -> backing px
-    drawBirdSprite(c, p.skin || 'default');
+    drawBirdSprite(c, p.skin || 'default', p.admin);
     const name = document.createElement('div');
     name.className = 'ru-name';
     name.textContent = p.name;
@@ -953,6 +967,14 @@ function readyupShouldShow() {
   return true;
 }
 
+function eligiblePlayers() {
+  return lastLobbyPlayers.filter(p => !p.spectator);
+}
+
+function waitingForPlayers(count) {
+  return count < lobbyMinPlayers ? `Waiting for players… (${count}/${lobbyMinPlayers})` : '';
+}
+
 function refreshReadyup() {
   const want = readyupShouldShow();
   $('readyup').hidden = !want;
@@ -970,9 +992,10 @@ function refreshReadyup() {
   $('btn-force-start-ru').hidden = !myAdmin;
   $('readyup-hint').textContent = mySpectating
     ? 'You’re spectating — hit “Join next game” to fly the next round.'
-    : lobbyMode === ENDURANCE
+    : myReady ? waitingForPlayers(eligiblePlayers().length) || 'Waiting for other players to ready up.'
+    : (lobbyMode === ENDURANCE
       ? 'Two or more players. Share one bird and pass control during the run.'
-      : 'Everyone must ready up before the round starts.';
+      : 'At least two players must join and everyone must ready up.');
   refreshModeControls();
 }
 
@@ -1038,7 +1061,7 @@ function renderResults(standings) {
     cvs.width = 104; cvs.height = 104;            // 2x the 52 px CSS box
     const c = cvs.getContext('2d');
     c.setTransform(2, 0, 0, 2, 44, 52);           // world units -> backing px
-    drawBirdSprite(c, s.skin || 'default');
+    drawBirdSprite(c, s.skin || 'default', s.admin);
     const rank = document.createElement('div');
     rank.className = 'ru-rank';
     rank.textContent = '#' + (i + 1);
@@ -1072,8 +1095,6 @@ function renderResults(standings) {
   // "Join next game" button instead.
   $('btn-ready').hidden = mySpectating;
   $('btn-join-next-rs').hidden = !mySpectating;
-  // Admins get the red Force Start button on the results screen too.
-  $('btn-force-start-rs').hidden = !myAdmin;
   $('results').hidden = false;
   stampResultsReady();
 }
@@ -1086,11 +1107,13 @@ function renderResults(standings) {
 function stampResultsReady() {
   if ($('results').hidden) return;
   updateReadyButtons();
-  const eligible = lastLobbyPlayers.filter(p => !p.spectator);
+  const eligible = eligiblePlayers();
   const ready = eligible.filter(p => p.ready).length;
+  $('btn-force-start-rs').hidden = !myAdmin;
   $('results-hint').textContent = mySpectating
     ? 'Select “Join next game” to fly the next round.'
-    : ready ? ready + ' of ' + eligible.length + ' ready for the rematch' : 'Ready up to play another round.';
+    : (myReady && waitingForPlayers(eligible.length))
+      || (ready ? ready + ' of ' + eligible.length + ' ready for the rematch' : 'Ready up to play another round.');
   for (const li of $('standings').children) {
     const st = li.querySelector('.ru-status');
     if (!st) continue;
@@ -1130,11 +1153,20 @@ async function creditRoundXp() {
   const beforeLevel = account ? account.level : 0;
   await refreshAccount();
   if (beforeXp === null || !account || account.xp <= beforeXp) return;
-  const gained = account.xp - beforeXp;
-  if (account.level > beforeLevel)
-    showToast(`⭐ LEVEL UP! You reached level ${account.level} — check the Skins page`);
-  else
-    showToast(`+${gained} XP  (${account.xpIntoLevel}/${account.xpForNextLevel} to level ${account.level + 1})`);
+  announceXp(beforeLevel, account, account.xp - beforeXp);
+}
+
+async function announceXp(beforeLevel, progress, gained) {
+  if (progress.level > beforeLevel) {
+    const skins = await loadSkinCatalog().catch(() => []);
+    const unlocked = skins.filter(s => s.unlockLevel > beforeLevel && s.unlockLevel <= progress.level);
+    const message = unlocked.length ? ` Unlocked ${unlocked.map(s => s.name).join(', ')}. Check Skins.` : '';
+    showToast(`⭐ Level ${progress.level}!` + message);
+    return;
+  }
+  showToast(progress.xpForNextLevel > 0
+    ? `+${gained} XP (${progress.xpIntoLevel}/${progress.xpForNextLevel} to level ${progress.level + 1})`
+    : `+${gained} XP · Max level`);
 }
 
 function submitSpScore() {
@@ -1142,11 +1174,12 @@ function submitSpScore() {
   // persistent anonymous name (saved in the cookie) on their first run.
   if (!sim) return;
   let name = accountName || rememberedName();
+  const beforeLevel = account?.level ?? 0;
   if (!name) { name = 'Bird' + Math.floor(Math.random() * 900 + 100); setCookie(NAME_COOKIE, name); }
   fetch('/api/score', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    // flaps: this run's flap count (the sim's) — feeds the profile page.
+    // The sim reports this run's flaps for the global total and profile.
     body: JSON.stringify({ name, score: sim.score, flaps: sim.flaps }),
   })
     .then(r => (r.ok ? r.json() : null))
@@ -1154,8 +1187,7 @@ function submitSpScore() {
       // Signed-in runs also earn XP; celebrate gains and level-ups.
       if (!d || !d.xpGained) return;
       refreshAccount();
-      if (d.levelUp) showToast(`⭐ LEVEL UP! You reached level ${d.level} — check the Skins page`);
-      else showToast(`+${d.xpGained} XP  (${d.xpIntoLevel}/${d.xpForNextLevel} to level ${d.level + 1})`);
+      announceXp(d.levelBefore ?? (d.levelUp ? beforeLevel : d.level), d, d.xpGained);
     })
     .catch(() => { });
 }
@@ -1267,12 +1299,16 @@ $('btn-force-start-rs').addEventListener('click', forceStart);
 let acc = 0, last = performance.now();
 const scoreFeedback = new ScoreFeedback();
 let lastImpact = null, impactAt = 0;
-const IMPACT_MS = 700;
+const IMPACT_MS = 390;
+const STILL_IMPACT_MS = 220;
 
 function loop(now) {
   requestAnimationFrame(loop);
   animateMenu(now);
-  if (screen === 'menu') drawMenuWorld(now);
+  if (screen === 'menu') {
+    drawMenuWorld(now);
+    if ($('menu').hidden) $('menu').hidden = false;
+  }
   else lastMenuTick = null;
   let dtMs = now - last; last = now;
   if (!sim || screen !== 'game') return;
@@ -1297,7 +1333,9 @@ function loop(now) {
     impactAt = now;
   }
   const impactAge = now - impactAt;
-  const impact = lastImpact && impactAge < IMPACT_MS ? lastImpact : null;
+  const reducedMotion = !!motionPreference?.matches;
+  const impactDuration = reducedMotion ? STILL_IMPACT_MS : IMPACT_MS;
+  const impact = lastImpact && impactAge < impactDuration ? lastImpact : null;
 
   // SP: report the run's score once, for the all-time leaderboard
   if (!mp && sim.state === PHASE.Dead && !spScoreSent) {
@@ -1347,7 +1385,7 @@ function loop(now) {
     const wantReadyup = readyupShouldShow();
     if (wantReadyup && $('readyup').hidden) { $('readyup').hidden = false; updateReadyButtons(); }
     else $('readyup').hidden = !wantReadyup;
-    if (!wantReadyup) overlay = myReady ? 'Ready! Waiting for others…' : 'Tap or press SPACE to ready up';
+    if (!wantReadyup && !lastLobbyPlayers.length) overlay = 'Connecting to lobby…';
   }
   else if (mp && watching) {
     // Deliberately static: this draws through the semi-transparent results
@@ -1379,7 +1417,7 @@ function loop(now) {
       const pos = ghostPosition(g, remoteFrame);
       ghostList.push({
         Name: g.name, Y: pos.y, Angle: pos.angle, Dead: pos.dead, ScreenX: pos.x - camPan,
-        Leader: g === leader, Skin: g.skin,
+        Leader: g === leader, Skin: g.skin, Admin: g.admin,
       });
     }
   }
@@ -1389,12 +1427,13 @@ function loop(now) {
     if (!$('sidebar').hidden) renderPlayerList($('roster'), merged);
   }
   const showScore = liveScoreEnabled && !sim.hideBird;
-  const score = scoreFeedback.update(sim, now, showScore && !motionPreference?.matches);
+  const score = scoreFeedback.update(sim, now, showScore && !reducedMotion);
   const crash = impact && {
     impact, cameraX: camPan,
-    alpha: motionPreference?.matches ? 1 : Math.min(1, (IMPACT_MS - impactAge) / 180),
+    progress: reducedMotion ? 0.25 : impactAge / impactDuration,
   };
-  world.game(sim, viewW, camPan, shared?.skin ?? mySkin(), ghostList);
+  const appearance = shared ?? ghosts.get(myPlayerId);
+  world.game(sim, viewW, camPan, appearance?.skin ?? mySkin(), ghostList, appearance?.admin ?? myAdmin, !reducedMotion);
   drawOverlay(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, viewW, showScore ? score : null, crash);
 
   frames++;
@@ -1412,7 +1451,7 @@ function drawMenuWorld(now) {
   const width = H * menuCanvas.width / menuCanvas.height;
 
   // The title scenery is a static 3D backdrop. Avoid repainting it while
-  // the foreground birds follow the display refresh.
+  // the foreground birds and sun follow the display refresh.
   const backdrop = viewport + '/' + menuWorld.revision;
   if (menuWorldFrame !== backdrop) {
     menuWorldFrame = backdrop;
@@ -1421,7 +1460,7 @@ function drawMenuWorld(now) {
   const birds = viewport + '/' + menuBirds.revision;
   if (!stationary || menuBirdFrame !== birds) {
     menuBirdFrame = birds;
-    menuBirds.drawMenuBirds(width, menuSeconds);
+    menuBirds.drawMenuForeground(width, menuSeconds);
   }
 }
 requestAnimationFrame(loop);

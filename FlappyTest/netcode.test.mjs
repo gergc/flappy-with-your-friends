@@ -8,10 +8,11 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { PHASE, Sim, COUNTDOWN, TICK, BIRD_X, BIRD_R, PIPE_W, W, MAX_VIEW_WIDTH } from '../FlappyServer/wwwroot/js/sim.js';
+import { PHASE, Sim, COUNTDOWN, TICK, BIRD_X, BIRD_R, PIPE_W, W, H, GROUND, MAX_VIEW_WIDTH } from '../FlappyServer/wwwroot/js/sim.js';
 import { MULTIPLAYER_VERSION, ServerClock, RoundPrediction, ghostPosition, updateGhosts } from '../FlappyServer/wwwroot/js/netcode.js';
-import { ScoreFeedback } from '../FlappyServer/wwwroot/js/render.js';
+import { drawOverlay, ScoreFeedback } from '../FlappyServer/wwwroot/js/render.js';
 import { birdModel } from '../FlappyServer/wwwroot/js/birds.js';
+import { DEPTH_Y, bakeMeshSprite, makeMesh } from '../FlappyServer/wwwroot/js/mesh.js';
 
 const start = { roundId: 10, seed: 1234, startAtMs: 5000, startYOffset: 0, spectating: false };
 const at = frame => frame * 1000 / TICK + 0.01;
@@ -203,8 +204,35 @@ test('the solo crash marker identifies the pipe edge that hit the original bird 
   assert.equal(sim.impact, impact);
 });
 
+test('impact rays spread from the contact point into open space and fade', () => {
+  function burst(impact, progress) {
+    const rays = [];
+    let start;
+    const ctx = {
+      clearRect() {}, save() {}, restore() {}, beginPath() {}, stroke() {},
+      moveTo(x, y) { start = { x, y }; },
+      lineTo(x, y) { rays.push({ start, end: { x, y } }); },
+    };
+    drawOverlay(ctx, { state: PHASE.Playing }, null, [], null, W, null, { impact, cameraX: 100, progress });
+    return { rays, alpha: ctx.globalAlpha };
+  }
+
+  const floor = H - GROUND;
+  const ground = { surface: 'ground', x: 170, y: floor - BIRD_R, edgeY: floor };
+  const early = burst(ground, 0);
+  const late = burst(ground, 0.85);
+  assert.equal(early.rays.length, 7);
+  assert.ok(early.rays.every(ray => ray.end.y < ray.start.y && ray.start.y < floor));
+  assert.ok(late.rays[3].start.y < early.rays[3].start.y);
+  assert.ok(late.alpha < early.alpha);
+
+  const pipe = { surface: 'upperPipe', x: 194, y: 250, edgeY: 280, pipeX: 200 };
+  assert.ok(burst(pipe, 0).rays.every(ray => ray.end.x < ray.start.x && ray.start.x < 100));
+  assert.ok(burst({ ...pipe, x: 212, y: 285 }, 0).rays.every(ray => ray.end.y > ray.start.y && ray.start.y > 280));
+});
+
 test('each equipped species has a distinct finite 3D mesh', () => {
-  const ids = ['default', 'pigeon', 'robin', 'cardinal', 'raven', 'falcon', 'hawk', 'eagle',
+  const ids = ['default', 'pigeon', 'robin', 'cardinal', 'raven', 'falcon', 'goose', 'hawk', 'eagle',
     'albatross', 'cassowary', 'ostrich', 'quetzalcoatlus'];
   const shapes = new Set();
   for (const id of ids) {
@@ -213,10 +241,60 @@ test('each equipped species has a distinct finite 3D mesh', () => {
     assert.ok(mesh.length > 0 && mesh.every(Number.isFinite));
     const positions = mesh.filter((_, i) => i % 6 < 3);
     assert.ok(positions.some((n, i) => i % 3 === 2 && n > 0));
+    const crowned = birdModel(id, true);
+    assert.ok(crowned.length > mesh.length && crowned.every(Number.isFinite));
+    assert.deepEqual(crowned.slice(-mesh.length), mesh, `${id} retains its body geometry when crowned`);
     shapes.add(positions.join(','));
   }
   assert.equal(shapes.size, ids.length);
   assert.equal(birdModel('unknown-species'), birdModel('default'));
+});
+
+test('rounded meshes share lighting at their seams and retain hard edges at pipe caps', () => {
+  const oval = makeMesh(m => m.oval(0, 0, 0, 8, 4, 2, '#ffbb55', 0.3));
+  const colors = new Map();
+  for (let i = 0; i < oval.length; i += 6) {
+    const point = oval.slice(i, i + 3).join(',');
+    const color = oval.slice(i + 3, i + 6).join(',');
+    if (colors.has(point)) assert.equal(color, colors.get(point));
+    colors.set(point, color);
+  }
+  assert.ok(new Set(colors.values()).size > 8);
+  assert.ok(Array.from({ length: oval.length / 18 }, (_, face) => {
+    const i = face * 18;
+    return oval[i + 3] !== oval[i + 9] && oval[i + 9] !== oval[i + 15];
+  }).some(Boolean));
+
+  const pipe = makeMesh(m => m.cylinder(30, 18, '#47ac83'));
+  assert.deepEqual(pipe.slice(0, 3), pipe.slice(42, 45), 'the top cap and side share the same rim');
+  assert.notDeepEqual(pipe.slice(3, 6), pipe.slice(45, 48), 'the cap and wall have different surface normals');
+});
+
+test('fallback sprites blend vertex colors and hide farther surfaces', () => {
+  let image;
+  const canvas = { getContext: () => ({
+    createImageData: (width, height) => ({ width, height, data: new Uint8ClampedArray(width * height * 4) }),
+    putImageData: pixels => { image = pixels; },
+  }) };
+  const vertices = new Float32Array([
+    0, -5 * DEPTH_Y, 5, 1, 0, 0,
+    12, -5 * DEPTH_Y, 5, 0, 1, 0,
+    0, 12 - 5 * DEPTH_Y, 5, 1, 0, 0,
+    0, 0, 0, 0, 0, 1,
+    12, 0, 0, 0, 0, 1,
+    0, 12, 0, 0, 0, 1,
+  ]);
+  const bounds = bakeMeshSprite({ createElement: () => canvas }, vertices);
+  function sample(x, y) {
+    const column = Math.floor((x - bounds.left) * image.width / bounds.width);
+    const row = Math.floor((y - bounds.top) * image.height / bounds.height);
+    const index = (row * image.width + column) * 4;
+    return image.data.slice(index, index + 4);
+  }
+  const [r1, g1, b1, alpha1] = sample(2, 2);
+  const [r2, g2, b2, alpha2] = sample(8, 2);
+  assert.ok(r1 > r2 && g1 < g2);
+  assert.deepEqual([b1, b2, alpha1, alpha2], [0, 0, 255, 255]);
 });
 
 test('single-player pipe history survives widening the view', () => {

@@ -7,6 +7,7 @@ namespace FlappyCore;
 public static class Protocol
 {
     public const int MaxPlayers = 8;
+    public const int MinPlayers = 2;
     public const int MultiplayerVersion = 4;
     public const string Race = "race";
     public const string Endurance = "endurance";
@@ -132,7 +133,7 @@ public static class Protocol
     public sealed record CourseState(double Distance, int Spawned, int RngState, PipeState[] Pipes);
     public sealed record PipeState(double X, double GapY, double Gap);
     public sealed record BirdState(int PlayerId, string Name, string Skin, double X, double Y,
-        double V, double Angle, int Score, int? DeathFrame, int InputAck, ImpactState? Impact = null);
+        double V, double Angle, int Score, int? DeathFrame, int InputAck, ImpactState? Impact = null, bool Admin = false);
     public sealed record ImpactState(string Surface, double X, double Y, double EdgeY, double? PipeX = null);
     public sealed record TeamState(int PilotId, int ControlEpoch, int[] PlayerIds, int BestScore = 0);
 
@@ -180,6 +181,7 @@ public static class Protocol
         public override string Type => "lobby";
         public string Mode { get; set; } = Race;
         public int? HostId { get; set; }
+        public int MinPlayers { get; set; } = Protocol.MinPlayers;
         public List<PlayerInfo> Players { get; set; } = new();
     }
     public class RoundCanceledMsg : Message
@@ -225,6 +227,7 @@ public static class Protocol
         public int? Level { get; set; }
         /// <summary>Equipped bird skin id (default when unset/guest).</summary>
         public string? Skin { get; set; }
+        public bool Admin { get; set; }
         /// <summary>True = watching, not playing: no ready-up required and
         /// doesn't block round start.</summary>
         public bool Spectator { get; set; }

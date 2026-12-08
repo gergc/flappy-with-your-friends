@@ -48,7 +48,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         {
             PlayerId = Id, Name = Name, Level = Level, Skin = Skin,
             Spectator = Spectator, Ready = Ready, Score = Score, Finished = Finished,
-            Flaps = Flaps,
+            Flaps = Flaps, Admin = IsAdmin,
         };
     }
 
@@ -89,8 +89,9 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         // acknowledge an earlier input that is still waiting for its tick.
         public int InputAck => Pending.TryPeek(out var next) ? next.Seq - 1 : LastReceived;
 
-        public Protocol.BirdState Snapshot() => new(Client.Id, Client.Name, Client.Skin,
-            Sim.DeathWorldX ?? Sim.WorldX, Sim.BirdY, Sim.BirdV, Sim.BirdAngle, Sim.Score, DeathFrame, InputAck, Sim.Impact);
+        public Protocol.BirdState Snapshot(bool? admin = null) => new(Client.Id, Client.Name, Client.Skin,
+            Sim.DeathWorldX ?? Sim.WorldX, Sim.BirdY, Sim.BirdV, Sim.BirdAngle, Sim.Score, DeathFrame, InputAck,
+            Sim.Impact, admin ?? Client.IsAdmin);
     }
 
     public int PlayerCount() { lock (_gate) return _clients.Count; }
@@ -116,17 +117,17 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
 
             var name = (accountName ?? join.Name).Trim();
             if (name.Length > 16) name = name[..16];
-            var profile = accountName is null ? null : accounts.GetProfile(accountName);
             lock (_gate)
             {
                 if (_clients.Count < Protocol.MaxPlayers)
                 {
+                    var profile = accounts.GetProfile(accountName);
                     client = new Client(++_nextPlayerId, name, accountName, outbox)
                     {
                         Spectator = _round is not null,
                         Level = profile?.Level,
                         Skin = profile?.Skin ?? Skins.DefaultId,
-                        IsAdmin = accountName is not null && accounts.IsAdmin(accountName),
+                        IsAdmin = profile?.Admin == true,
                     };
                     _clients.Add(client);
                     Send(client, new Protocol.JoinedMsg { PlayerId = client.Id, Version = Protocol.MultiplayerVersion });
@@ -218,7 +219,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private void TryStartRound()
     {
         if (_round is not null || _startScheduled) return;
-        if (_clients.Count(c => !c.Spectator) < MinimumPlayers || _clients.Any(c => !c.Spectator && !c.Ready)) return;
+        if (_clients.Count(c => !c.Spectator) < Protocol.MinPlayers || _clients.Any(c => !c.Spectator && !c.Ready)) return;
         _startScheduled = true;
         _ = StartAfterReadyWindowAsync();
     }
@@ -259,7 +260,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         // The force path is the admin override (see ForceStartRound): ready
         // state and the minimum player count do not apply. An admin alone in
         // an empty lobby starts a solo race.
-        if (!force && (players.Length < MinimumPlayers || players.Any(c => !c.Ready))) return;
+        if (!force && (players.Length < Protocol.MinPlayers || players.Any(c => !c.Ready))) return;
         if (players.Length == 0) return;   // nobody to fly — even an admin can't start nothing
 
         var round = new Round(++_nextRoundId, (uint)Random.Shared.NextInt64(),
@@ -295,7 +296,20 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         _ = RunRoundAsync(round);
     }
 
-    private int MinimumPlayers => _mode == Protocol.Endurance ? 2 : 1;
+    public void RefreshAdmin(string? accountName)
+    {
+        lock (_gate)
+        {
+            if (!accounts.IsAdmin(accountName)) return;
+            var promoted = _clients.Where(c => !c.IsAdmin &&
+                string.Equals(c.AccountName, accountName, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (promoted.Length == 0) return;
+            foreach (var client in promoted) client.IsAdmin = true;
+            BroadcastLobby();
+            if (_round is { } round) Publish(round);
+        }
+    }
+
     private Client? Host() => _clients.FirstOrDefault(c => !c.Spectator) ?? _clients.FirstOrDefault();
 
     private static Racer CreateRacer(Round round, Client client, bool fixedDifficulty)
@@ -346,12 +360,6 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         racer.LastScheduledFrame = frame;
         racer.Recent.Enqueue(frame);
         racer.Pending.Enqueue(new Input(flap.Seq, frame));
-        // The all-time flap counter (main-menu plate): one per flap the
-        // authoritative sim accepts. Rejected inputs above never count. The
-        // sender's per-player profile counters move with it.
-        _stats?.AddFlaps();
-        client.Flaps++;
-        _stats?.AddUserFlaps(client.Name);
     }
 
     private void ReceivePass(Client client, Protocol.PassControlMsg pass)
@@ -474,21 +482,24 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     {
         foreach (var racer in round.Racers.Values)
         {
-            bool flapped = false;
+            int flaps = 0;
             while (racer.Pending.TryPeek(out var input) && input.Frame <= round.Frame)
             {
                 racer.Pending.Dequeue();
                 if (racer.Sim.State == GameSim.Phase.Playing)
                 {
                     racer.Sim.Flap();
-                    flapped = true;
+                    flaps++;
                 }
             }
-            if (flapped)
+            if (flaps > 0)
             {
+                var pilot = round.Shared is null ? racer.Client : round.Team.First(c => c.Id == round.PilotId);
+                pilot.Flaps += flaps;
+                _stats?.RecordFlaps(pilot.Name, flaps);
                 var sound = Protocol.Serialize(new Protocol.FlapSoundMsg { RoundId = round.Id });
                 foreach (var peer in _clients)
-                    if (peer.Id != (round.Shared is null ? racer.Client.Id : round.PilotId)) peer.Outbox.PlaySound(sound);
+                    if (peer.Id != pilot.Id) peer.Outbox.PlaySound(sound);
             }
 
             racer.Sim.Step();
@@ -518,7 +529,9 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     {
         RoundId = round.Id, Frame = round.Frame, ServerTimeMs = Environment.TickCount64,
         Course = round.Racers.Values.First().Sim.CaptureCourse(),
-        Players = round.Racers.Values.Select(r => r.Snapshot()).ToArray(),
+        Players = round.Shared is { } shared
+            ? [shared.Snapshot(round.Team.Any(c => c.Id == round.PilotId && c.IsAdmin))]
+            : round.Racers.Values.Select(r => r.Snapshot()).ToArray(),
         Team = round.Shared is null ? null : new(round.PilotId, round.ControlEpoch, round.Team.Select(c => c.Id).ToArray(), round.CrewBest),
     };
 

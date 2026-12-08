@@ -22,10 +22,21 @@ internal static class MultiplayerTimingTests
         try
         {
             pilot.Input(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Pilot" });
-            slow.Input(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Slow" });
             var pilotId = (await pilot.Receive("joined", timeout.Token)).GetProperty("playerId").GetInt32();
-            var slowId = (await slow.Receive("joined", timeout.Token)).GetProperty("playerId").GetInt32();
             pilot.Input(new Protocol.ReadyMsg { Ready = true });
+            var waiting = await pilot.Receive("lobby", timeout.Token,
+                m => m.GetProperty("players")[0].GetProperty("ready").GetBoolean());
+            bool startedAlone = false;
+            using (var alone = new CancellationTokenSource(TimeSpan.FromMilliseconds(700)))
+            {
+                try { await pilot.Receive("roundStart", alone.Token); startedAlone = true; }
+                catch (OperationCanceledException) when (alone.IsCancellationRequested) { }
+            }
+            check(!startedAlone && waiting.GetProperty("minPlayers").GetInt32() == 2,
+                "one ready Race player waits for a second participant");
+
+            slow.Input(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Name = "Slow" });
+            var slowId = (await slow.Receive("joined", timeout.Token)).GetProperty("playerId").GetInt32();
             slow.Input(new Protocol.ReadyMsg { Ready = true });
 
             var start = await pilot.Receive("roundStart", timeout.Token);
@@ -104,16 +115,20 @@ internal static class MultiplayerTimingTests
         var store = Directory.CreateTempSubdirectory("flappy-endurance-");
         var leaderboard = new Leaderboard(Path.Combine(store.FullName, "scores.json"));
         var recordsPath = Path.Combine(store.FullName, "endurance.json");
-        var crew = CrewRecords.Key([(null, "Pilot"), (null, "Crew")]);
-        check(crew == CrewRecords.Key([(null, "crew"), (null, "PILOT")])
-            && crew != CrewRecords.Key([("pilot", "Pilot"), (null, "Crew")]),
+        var crew = CrewRecords.Key([("Pilot", "Pilot"), (null, "Crew")]);
+        check(crew == CrewRecords.Key([(null, "crew"), ("pilot", "PILOT")])
+            && crew != CrewRecords.Key([(null, "Pilot"), (null, "Crew")]),
             "crew records normalize join order and case and distinguish accounts from guests");
         File.WriteAllText(recordsPath, JsonSerializer.Serialize(new Dictionary<string, int> { [crew] = 4 }));
         var records = new CrewRecords(recordsPath);
         check(records.Best(crew) == 4 && records.Top(10).Count == 0,
             "the legacy score file keeps the private crew best without inventing its roster");
-        var hub = new GameHub(_ => { }, leaderboard, new Accounts(Path.Combine(store.FullName, "accounts.json")), records);
-        var sessions = new[] { hub.HandleAsync(first), hub.HandleAsync(second), hub.HandleAsync(spectator) };
+        var accounts = new Accounts(Path.Combine(store.FullName, "accounts.json"));
+        accounts.Signup("Pilot", "test");
+        accounts.AddAdmin("Pilot");
+        using var stats = new Stats(Path.Combine(store.FullName, "flaps.json"));
+        var hub = new GameHub(_ => { }, leaderboard, accounts, records, stats);
+        var sessions = new[] { hub.HandleAsync(first, "Pilot"), hub.HandleAsync(second), hub.HandleAsync(spectator) };
         async Task<int> Join(TestSocket socket, string name)
         {
             socket.Input(new Protocol.JoinMsg { Name = name, Version = Protocol.MultiplayerVersion });
@@ -157,6 +172,9 @@ internal static class MultiplayerTimingTests
             var passed = await first.Receive("roundState", token, s => Epoch(s) >= 2);
             check(Epoch(passed) == 2 && Pilot(passed) == secondId && Frame(passed) < GameSim.CountdownTicks,
                 "only the current pilot can pass to a teammate, including during countdown");
+            check(Bird(initial, firstId).GetProperty("admin").GetBoolean()
+                && !Bird(passed, firstId).GetProperty("admin").GetBoolean(),
+                "the shared bird wears a crown only while piloted by an admin");
 
             const int planned = GameSim.CountdownTicks + 26;
             await second.Receive("roundState", token, s => Frame(s) >= GameSim.CountdownTicks - 45);
@@ -183,6 +201,8 @@ internal static class MultiplayerTimingTests
                 s => Bird(s, firstId).GetProperty("inputAck").GetInt32() == 1 && Frame(s) > Frame(canceled));
             check(Bird(flown, firstId).GetProperty("v").GetDouble() < 0,
                 "only a flap in the pilot’s current control epoch changes the shared bird");
+            check(stats.Flaps == 1 && stats.GetUser("Pilot")?.Flaps == 1 && stats.GetUser("Crew") is null,
+                "Endurance totals include only applied flaps and credit the active pilot");
 
             first.Dispose();
             var takeover = await second.Receive("roundState", token, s => Epoch(s) == 4);
@@ -221,6 +241,7 @@ internal static class MultiplayerTimingTests
             second.Dispose();
             spectator.Dispose();
             await Task.WhenAll(sessions).WaitAsync(token);
+            stats.Dispose();
             store.Delete(recursive: true);
         }
     }

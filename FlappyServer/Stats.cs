@@ -4,8 +4,8 @@ namespace FlappyServer;
 
 /// <summary>
 /// Live server counters shown on the main menu: the all-time flap total
-/// (every flap the authoritative sim accepted, persisted to a small JSON
-/// file so it survives restarts — mount a volume in Docker, mirroring
+/// (applied multiplayer flaps and reported single-player flaps, persisted
+/// to a small JSON file so it survives restarts — mount a volume in Docker, mirroring
 /// ACCOUNTS_FILE / CHAT_FILE; see FLAPS_FILE) and the number of users
 /// online right now. The same file also carries the per-player counters
 /// behind the profile page (flaps flown, MP rounds played, race wins, pipes
@@ -22,6 +22,7 @@ public sealed class Stats : IDisposable
     private readonly object _lock = new();
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _flusher;
+    private int _disposed;
 
     private long _flaps;         // in-memory truth (Interlocked; never locked)
     private long _savedFlaps;    // last value written to disk
@@ -32,7 +33,8 @@ public sealed class Stats : IDisposable
     // same name the leaderboards use. Persisted alongside the flap total in
     // the same file (one debounced flush covers both).
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, UserCounters> _users = new(StringComparer.OrdinalIgnoreCase);
-    private bool _usersDirty;    // pending user-counter writes (checked under _lock)
+    private long _userRevision;
+    private long _savedUserRevision;
 
     // Presence fallback: a browser behind a proxy (or one that refuses to
     // hold SSE) never opens the chat stream, but the main-menu plate keeps
@@ -44,9 +46,9 @@ public sealed class Stats : IDisposable
 
     public Stats(string? path = null)
     {
-        _path = path
+        _path = Path.GetFullPath(path
             ?? Environment.GetEnvironmentVariable("FLAPS_FILE")
-            ?? Path.Combine(AppContext.BaseDirectory, "data", "flaps.json");
+            ?? Path.Combine(AppContext.BaseDirectory, "data", "flaps.json"));
         Load();
         _flusher = Task.Run(FlushLoopAsync);
     }
@@ -61,9 +63,6 @@ public sealed class Stats : IDisposable
     /// the stream never opened.
     /// </summary>
     public int Viewers => Volatile.Read(ref _viewers);
-
-    /// <summary>Register one more flap (called by the authoritative sim).</summary>
-    public void AddFlaps(int count = 1) => Interlocked.Add(ref _flaps, count);
 
     /// <summary>Track an open (or closed) chat stream for the online counter.</summary>
     public void AddViewers(int count) => Interlocked.Add(ref _viewers, count);
@@ -83,14 +82,18 @@ public sealed class Stats : IDisposable
             Volatile.Read(ref Wins), Interlocked.Read(ref Pipes));
     }
 
-    /// <summary>Register flaps for one player (MP: server-validated; SP: the
-    /// client-reported run count, same trust as the SP score).</summary>
-    public void AddUserFlaps(string? name, int count = 1)
+    /// <summary>Register flaps in the server total and the player's profile.</summary>
+    public void RecordFlaps(string? name, int count = 1)
     {
-        if (string.IsNullOrWhiteSpace(name) || count <= 0) return;
-        var stat = _users.GetOrAdd(name.Trim(), _ => new UserCounters());
-        Interlocked.Add(ref stat.Flaps, Math.Min(count, 100_000));   // one run can't exceed this
-        _usersDirty = true;
+        count = Math.Clamp(count, 0, 100_000);
+        if (count == 0) return;
+        Interlocked.Add(ref _flaps, count);
+        if (string.IsNullOrWhiteSpace(name)) return;
+        var displayName = name.Trim();
+        if (displayName.Length > Accounts.MaxNameLength) displayName = displayName[..Accounts.MaxNameLength];
+        var stat = _users.GetOrAdd(displayName, _ => new UserCounters());
+        Interlocked.Add(ref stat.Flaps, count);
+        Interlocked.Increment(ref _userRevision);
     }
 
     /// <summary>Record one completed MP round for a player: rounds +1, race
@@ -102,7 +105,7 @@ public sealed class Stats : IDisposable
         Interlocked.Increment(ref stat.Rounds);
         if (score > 0) Interlocked.Add(ref stat.Pipes, score);
         if (won) Interlocked.Increment(ref stat.Wins);
-        _usersDirty = true;
+        Interlocked.Increment(ref _userRevision);
     }
 
     /// <summary>Snapshot of one player's counters, or null when unknown.</summary>
@@ -141,10 +144,11 @@ public sealed class Stats : IDisposable
     /// flusher and tests/shutdown call this; safe to call any time).</summary>
     public void Flush()
     {
-        long snapshot = Interlocked.Read(ref _flaps);
         lock (_lock)
         {
-            if (snapshot == _savedFlaps && !_usersDirty) return;
+            long snapshot = Flaps;
+            long userRevision = Interlocked.Read(ref _userRevision);
+            if (snapshot == _savedFlaps && userRevision == _savedUserRevision) return;
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
@@ -161,7 +165,7 @@ public sealed class Stats : IDisposable
                 File.WriteAllText(tmp, JsonSerializer.Serialize(payload));
                 File.Move(tmp, _path, overwrite: true);
                 _savedFlaps = snapshot;
-                _usersDirty = false;
+                _savedUserRevision = userRevision;
             }
             catch { /* best effort — never crash the server over the counter */ }
         }
@@ -215,6 +219,7 @@ public sealed class Stats : IDisposable
 
     public void Dispose()
     {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         _cts.Cancel();
         try { _flusher.Wait(TimeSpan.FromSeconds(2)); } catch { /* ignore */ }
         Flush();
