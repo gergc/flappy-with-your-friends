@@ -284,7 +284,10 @@ export class WorldRenderer {
       this.add(birdModel(skin, admin, wing), x, visibleY - 28 * DEPTH_Y, 28, 1, 1, 1, clampBirdAngle(sim.renderAngle ?? sim.birdAngle));
     }
     for (const ghost of ghosts) {
-      this.add(birdModel(ghost.Skin, ghost.Admin, ghost.Wing), ghost.ScreenX, ghost.Y - 25 * DEPTH_Y, 25, 1, 1, 1, ghost.Angle, 0.58);
+      // Rivals are solid birds, not translucent ghosts — and they sit well
+      // behind the local bird (player z=28) so overlaps read as depth,
+      // never as "am I in front of myself?" confusion.
+      this.add(birdModel(ghost.Skin, ghost.Admin, ghost.Wing), ghost.ScreenX, ghost.Y - 12 * DEPTH_Y, 12, 1, 1, 1, ghost.Angle);
     }
     this.paint(width);
   }
