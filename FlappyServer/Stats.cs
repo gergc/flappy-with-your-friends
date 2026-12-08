@@ -25,6 +25,14 @@ public sealed class Stats : IDisposable
     private long _savedFlaps;    // last value written to disk
     private int _viewers;        // open chat streams = users attached right now (Interlocked)
 
+    // Presence fallback: a browser behind a proxy (or one that refuses to
+    // hold SSE) never opens the chat stream, but the main-menu plate keeps
+    // polling /api/stats every few seconds while the menu is up. Treat a
+    // recent poll as "still online" so the counter never sits at 0 while
+    // someone is plainly looking at it.
+    private const long PollWindowMs = 15_000;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _pollers = new();
+
     public Stats(string? path = null)
     {
         _path = path
@@ -50,6 +58,31 @@ public sealed class Stats : IDisposable
 
     /// <summary>Track an open (or closed) chat stream for the online counter.</summary>
     public void AddViewers(int count) => Interlocked.Add(ref _viewers, count);
+
+    /// <summary>Stamp a client that just polled /api/stats (the presence
+    /// signal of a tab whose SSE died). Key: account name when signed in,
+    /// else the remote IP.</summary>
+    public void NotePoll(string key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return;
+        var now = Environment.TickCount64;
+        _pollers[key] = now;
+        foreach (var (k, t) in _pollers)   // one entry per active tab: sweep is cheap
+            if (now - t > PollWindowMs) _pollers.TryRemove(k, out _);
+    }
+
+    /// <summary>Clients that polled /api/stats within the presence window.</summary>
+    public int Pollers()
+    {
+        var now = Environment.TickCount64;
+        int n = 0;
+        foreach (var (k, t) in _pollers)
+        {
+            if (now - t > PollWindowMs) _pollers.TryRemove(k, out _);
+            else n++;
+        }
+        return n;
+    }
 
     /// <summary>Write any pending increments to disk now (the debounced
     /// flusher and tests/shutdown call this; safe to call any time).</summary>

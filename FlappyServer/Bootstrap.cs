@@ -35,9 +35,10 @@ public static class Bootstrap
 
         // Users online right now: one open chat stream per browser tab (the
         // stream rides along with the page through menu and game), with the
-        // live WebSocket roster as a fallback for networks where the stream
-        // never opened. The max avoids double-counting the players in a lobby.
-        int OnlinePlayers() => Math.Max(stats.Viewers, hub.PlayerCount());
+        // live WebSocket roster and the menu's /api/stats poll as fallbacks
+        // for networks where the stream never opened. The max avoids
+        // double-counting the same tab across signals.
+        int OnlinePlayers() => Math.Max(stats.Viewers, Math.Max(hub.PlayerCount(), stats.Pollers()));
 
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
         app.UseDefaultFiles();
@@ -128,6 +129,14 @@ public static class Bootstrap
         // closing an idle connection.
         app.MapGet("/api/chat/stream", async (HttpContext ctx, CancellationToken ct) =>
         {
+            // SSE headers: browsers refuse an event stream whose MIME type is
+            // not text/event-stream, and proxies must not buffer the frames
+            // (the same trio the stats stream sets). Without these a strict
+            // browser or proxy drops the stream and the online counter — fed
+            // by the stream below — never sees the tab.
+            ctx.Response.ContentType = "text/event-stream";
+            ctx.Response.Headers.CacheControl = "no-cache";
+            ctx.Response.Headers["X-Accel-Buffering"] = "no";   // no proxy buffering
             // Every open stream is one user attached to the game right now
             // (the stream rides along with the page). The online counter on
             // the main menu reads this.
@@ -160,7 +169,14 @@ public static class Bootstrap
         // users online + the all-time flap total. GET for the polling
         // fallback; the SSE stream pushes changes the moment they happen so
         // the plates tick in near-real time while the menu is up.
-        app.MapGet("/api/stats", () => Results.Json(new { players = OnlinePlayers(), flaps = stats.Flaps }));
+        app.MapGet("/api/stats", (HttpContext ctx) =>
+        {
+            // The menu polls this every few seconds while its streams are
+            // quiet — stamp the caller so a tab whose SSE died still counts
+            // as online.
+            stats.NotePoll(ResolveAccountName(ctx, accounts) ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "anon");
+            return Results.Json(new { players = OnlinePlayers(), flaps = stats.Flaps });
+        });
 
         app.MapGet("/api/stats/stream", async (HttpContext ctx, CancellationToken ct) =>
         {

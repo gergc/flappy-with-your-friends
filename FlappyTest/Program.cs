@@ -358,6 +358,16 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         Check(statsDoc.GetProperty("players").GetInt32() >= 1,
             "the online counter sees attached clients");
 
+        // A tab whose SSE died still counts: the menu's /api/stats poll is a
+        // presence signal on its own, no stream or socket required.
+        using (var pol = new HttpClient { BaseAddress = new Uri(url) })
+        {
+            await pol.GetStringAsync("/api/stats");
+            var pollDoc = JsonDocument.Parse(await pol.GetStringAsync("/api/stats")).RootElement;
+            Check(pollDoc.GetProperty("players").GetInt32() >= 1,
+                "a stats poll counts as presence even with no streams or sockets");
+        }
+
         var man = await http.GetStringAsync("/api/music");
         using var manDoc = JsonDocument.Parse(man);
         Check(manDoc.RootElement.TryGetProperty("phases", out _),
@@ -432,6 +442,8 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         Check(ssePost.IsSuccessStatusCode, "SSE test: post accepted");
         using var sse = await auth.GetAsync("/api/chat/stream", HttpCompletionOption.ResponseHeadersRead);
         Check(sse.StatusCode == HttpStatusCode.OK, "GET /api/chat/stream opens");
+        Check(sse.Content.Headers.ContentType?.MediaType == "text/event-stream",
+            "chat stream declares text/event-stream (browsers refuse other MIME types)");
         await using var sseStream = await sse.Content.ReadAsStreamAsync();
         using var sseReader = new StreamReader(sseStream);
         using var sseCts = new CancellationTokenSource(8000);
