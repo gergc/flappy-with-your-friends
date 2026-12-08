@@ -173,11 +173,12 @@ async function authSubmit(kind) {
   }
 }
 
-$('btn-login').addEventListener('click', () => {
+function openAuth() {
   $('auth-err').textContent = '';
   $('auth').hidden = false;
   $('auth-user').focus();
-});
+}
+$('btn-login').addEventListener('click', openAuth);
 $('btn-auth-back').addEventListener('click', () => { $('auth').hidden = true; });
 $('btn-auth-login').addEventListener('click', () => authSubmit('login'));
 $('btn-auth-signup').addEventListener('click', () => authSubmit('signup'));
@@ -1603,7 +1604,9 @@ $('btn-join').addEventListener('click', doJoin);
 $('name').addEventListener('keydown', e => { if (e.key === 'Enter') doJoin(); });
 $('btn-join-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
 $('btn-menu').addEventListener('click', leaveToMenu);
-$('btn-skins').addEventListener('click', showSkins);
+// Skins are account-only: guests get pointed at the login overlay instead of
+// the (read-only) catalog, so the menu never shows a page they can't use.
+$('btn-skins').addEventListener('click', () => { if (account) showSkins(); else openAuth(); });
 $('btn-skins-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
 $('btn-lb').addEventListener('click', showLeaderboard);
 $('btn-lb-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
