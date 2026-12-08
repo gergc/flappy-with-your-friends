@@ -455,17 +455,21 @@ body { background: #123; }
 #coop-target { max-width: 135px; }
 .round-mode { display: flex; align-items: center; justify-content: center; gap: 8px; color: #fff1ce; }
 #team-result { color: #ffe28d; font: 800 clamp(20px, 4vmin, 32px) "Segoe UI", sans-serif; }
-/* z-index sits ABOVE the round-results overlay (#results, z-20) so the Menu
-   button stays clickable while the results screen is up. Settings moved to
-   the overlays' action rows (beside Main Menu); the corner stack is Menu
-   only now. */
-.corner {
+/* Keep the mode visible over the ready-up and round-results overlays. */
+.game-corner {
   position: absolute; top: 10px; left: 10px; z-index: 25;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
+  max-width: calc(50% - 34px); pointer-events: none;
+}
+#game-mode, #btn-menu {
   font: 600 13px "Segoe UI", sans-serif; color: #fff;
   background: rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.4);
-  border-radius: 8px; padding: 6px 12px; cursor: pointer;
+  border-radius: 8px;
 }
-.corner:hover { background: rgba(0,0,0,.55); }
+#game-mode { padding: 4px 8px; background: rgba(6,26,34,.85); }
+#game-mode:empty { display: none; }
+#btn-menu { padding: 6px 12px; cursor: pointer; pointer-events: auto; }
+#btn-menu:hover { background: rgba(0,0,0,.55); }
 /* The spectator's "Join next game" during a LIVE round: centered on the
    field, wearing the Ready button's glossy alt skin and its 220px width so
    the two read as the same kind of control. The :active press-down keeps

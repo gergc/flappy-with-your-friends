@@ -1,4 +1,4 @@
-import { BIRD_X, BIRD_R, GROUND, H, PHASE, PIPE_W, TICK, W, clampBirdAngle } from './sim.js';
+import { BIRD_R, GROUND, H, PHASE, PIPE_W, TICK, W, clampBirdAngle } from './sim.js';
 import { birdModel, wingBeat } from './birds.js';
 import { DEPTH_Y, bakeMeshSprite, makeMesh } from './mesh.js';
 
@@ -278,7 +278,7 @@ export class WorldRenderer {
 
     if (!sim.hideBird) {
       const worldX = sim.renderX ?? sim.deathWorldX;
-      const x = worldX == null ? width - (W - BIRD_X) : worldX - cameraX;
+      const x = worldX == null ? width - (W - sim.birdX) : worldX - cameraX;
       const y = sim.renderY ?? sim.birdY;
       const visibleY = sim.multiplayer && sim.state === PHASE.Playing ? Math.max(-BIRD_R, Math.min(FLOOR - BIRD_R, y)) : y;
       this.add(birdModel(skin, admin, wing), x, visibleY - 28 * DEPTH_Y, 28, 1, 1, 1, clampBirdAngle(sim.renderAngle ?? sim.birdAngle));

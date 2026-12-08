@@ -4,7 +4,7 @@ import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGho
 import { drawOverlay, ScoreFeedback } from './render.js';
 import { drawBirdSprite, wingBeat } from './birds.js';
 import { WorldRenderer } from './world3d.js';
-import { AudioEngine, TITLE_BPM } from './audio.js';
+import { AudioEngine, MUSIC_MAX_LEVEL, TITLE_BPM } from './audio.js';
 
 const $ = id => document.getElementById(id);
 const audio = new AudioEngine();
@@ -41,7 +41,7 @@ function pingTick(now) {
 }
 
 let lastLobbyPlayers = [];        // latest lobby snapshot, for live score merging
-let lobbyMode = 'race';
+let lobbyMode = null;
 let lobbyHost = null;
 let lobbyMinPlayers = 2;
 let rosterDirty = false;          // new ghost scores landed; repaint next frame
@@ -722,11 +722,13 @@ function startSP(difficulty = 'easy') {
   $('sidebar').hidden = true;
   $('results').hidden = true;
   $('readyup').hidden = true;
+  refreshModeLabel();
   show('game');
   fit();
   audio.resume();
-  audio.startRun();                    // fresh run: clear transitions, phase 1 entry
-  audio.setGameplay(musicLevel() ?? sim.level());
+  const level = gameplayMusicLevel();
+  audio.startRun(sim.hardSolo ? level : 0);
+  audio.setGameplay(level);
 }
 
 function startMP() {
@@ -741,7 +743,7 @@ function startMP() {
   mySpectating = false;
   ghosts.clear();
   lastLobbyPlayers = [];
-  lobbyMode = 'race';
+  lobbyMode = null;
   lobbyHost = null;
   lobbyMinPlayers = 2;
   rosterDirty = false;
@@ -752,6 +754,7 @@ function startMP() {
   $('sidebar').hidden = false;
   $('results').hidden = true;
   $('readyup').hidden = true;          // appears once the first lobby lands
+  refreshModeLabel();
   show('game');
   fit();
   connect();
@@ -808,6 +811,7 @@ function handleMessage(m) {
       refreshReadyup();
       stampResultsReady();
       refreshModeControls();
+      refreshModeLabel();
       refreshCrew();
       break;
     }
@@ -823,6 +827,7 @@ function handleMessage(m) {
       camPan = 0;
       $('results').hidden = true;
       $('readyup').hidden = true;
+      refreshModeLabel();
       refreshCrew();
       audio.resume();
       audio.startRun();
@@ -855,6 +860,7 @@ function handleMessage(m) {
       sim = new Sim(0);
       $('results').hidden = true;
       refreshReadyup();
+      refreshModeLabel();
       refreshCrew();
       break;
     case 'flapSound':
@@ -1037,6 +1043,18 @@ function refreshModeControls() {
     picker.value = lobbyMode;
     picker.disabled = lobbyHost !== myPlayerId || !!round && !round.finished;
   }
+}
+
+function refreshModeLabel() {
+  const label = $('game-mode');
+  if (!mp) {
+    label.textContent = sim.hardSolo ? 'Single - Hard' : 'Single - Easy';
+    return;
+  }
+  const mode = round ? (round.endurance ? ENDURANCE : 'race') : lobbyMode;
+  const text = mode === ENDURANCE ? 'Multiplayer - Endurance Co-op'
+    : mode === 'race' ? 'Multiplayer - Race' : '';
+  if (label.textContent !== text) label.textContent = text;
 }
 
 function refreshCrew() {
@@ -1404,7 +1422,7 @@ function loop(now) {
 
   if (sim.state === PHASE.Dead || round?.finished) audio.setTrack('dead');
   else if (mp && !roundStarted) audio.setTrack('lobby');
-  else audio.setGameplay(musicLevel() ?? sim.level());
+  else audio.setGameplay(gameplayMusicLevel());
 
   if (watching) {
     for (const g of ghosts.values()) {
@@ -1715,6 +1733,9 @@ const queryParams = new URLSearchParams(location.search);
 function musicLevel() {
   const v = parseInt(queryParams.get('musicLevel'), 10);
   return Number.isFinite(v) ? v : null;
+}
+function gameplayMusicLevel() {
+  return musicLevel() ?? (sim.hardSolo ? MUSIC_MAX_LEVEL : sim.level());
 }
 // Console access for debugging: flappyAudio.debugState()
 window.flappyAudio = audio;

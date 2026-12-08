@@ -12,6 +12,8 @@ export const COUNTDOWN = 240 * 3, GO_SHOW = 144;
 export const PHASE = { Ready: 0, Countdown: 1, Playing: 2, Dead: 3 };
 const MAX_SPEED_BOOST = 0.8;
 const MULTIPLAYER_PIPE_HISTORY = 1600;
+const HARD_BIRD_X = 44;
+const HARD_FIRST_PIPE_LEAD = 120;
 
 export function clampBirdAngle(angle) {
   return Math.max(-0.5, Math.min(1.2, angle));
@@ -46,16 +48,19 @@ export class Sim {
 
   baseY() { return H / 2 - 40 + this.startYOffset; }
 
+  get hardSolo() { return !this.multiplayer && this.difficulty === 'hard'; }
+  get birdX() { return this.hardSolo ? HARD_BIRD_X : BIRD_X; }
+
   level() { return this.fixedDifficulty ? 0 : Math.floor(this.spawned / 4); }
   speed() {
-    const boost = !this.multiplayer && this.difficulty === 'hard'
+    const boost = this.hardSolo
       ? MAX_SPEED_BOOST : Math.min(MAX_SPEED_BOOST, this.level() * 0.08);
     return PIPE_SPEED * (1 + boost);
   }
   gapSize() { return Math.max(110, PIPE_GAP - this.level() * 8); }
   spacing() { return Math.max(330, PIPE_SPACING - this.level() * 10); }
   timeSeconds() { return this.frame / TICK; }
-  worldX() { return this.distance + BIRD_X; }
+  worldX() { return this.distance + this.birdX; }
 
   // SP rounds start with a fresh random seed; MP uses the server's.
   static randomSeed() {
@@ -120,13 +125,16 @@ export class Sim {
 
     if (this.state === PHASE.Playing) this.advanceBird();
 
+    const birdX = this.birdX;
     const last = this.pipes.length ? this.pipes[this.pipes.length - 1] : null;
-    if (!last || last.X < W - this.spacing()) this.addPipe(last ? last.X + this.spacing() : W + 40);
+    // Leave room after the opening flap for the bird to descend into low gaps.
+    if (!last) this.addPipe(W + (this.hardSolo ? HARD_FIRST_PIPE_LEAD : 40));
+    else if (last.X < W - this.spacing()) this.addPipe(last.X + this.spacing());
 
     this.distance += this.speed() * DT;
     for (const p of this.pipes) {
       p.X -= this.speed() * DT;
-      if (!this.multiplayer && !p.passed && p.X + PIPE_W < BIRD_X - BIRD_R) {
+      if (!this.multiplayer && !p.passed && p.X + PIPE_W < birdX - BIRD_R) {
         p.passed = true;
         this.score++;
       }
@@ -145,7 +153,7 @@ export class Sim {
       return;
     }
     for (const p of this.pipes) {
-      const withinX = BIRD_X + BIRD_R > p.X && BIRD_X - BIRD_R < p.X + PIPE_W;
+      const withinX = birdX + BIRD_R > p.X && birdX - BIRD_R < p.X + PIPE_W;
       if (withinX && (this.birdY - BIRD_R < p.GapY || this.birdY + BIRD_R > p.GapY + p.Gap)) {
         const upper = this.birdY - BIRD_R < p.GapY;
         this.crash(upper ? 'upperPipe' : 'lowerPipe', upper ? p.GapY : p.GapY + p.Gap, this.distance + p.X);

@@ -79,7 +79,10 @@
     <div id="field-wrap">
       <canvas id="world-cv" aria-hidden="true"></canvas>
       <canvas id="cv" aria-label="Game field"></canvas>
-      <button id="btn-menu" class="corner" title="Back to menu">Menu</button>
+      <div class="game-corner">
+        <span id="game-mode" aria-live="polite"></span>
+        <button id="btn-menu" title="Back to menu">Menu</button>
+      </div>
       <div id="coop-controls" hidden>
         <span id="coop-status" aria-live="polite"></span>
         <span id="crew-best"></span>

@@ -34,7 +34,7 @@ export const TITLE_BPM = 128;
 // evenly across that range: with 5 phases the boundaries are levels
 // 0 / 3 / 5 / 8 / 10 (music advances every 12 / 20 / 32 / 40 pipes). Any
 // phase count the audio folder contains maps the same way.
-const MUSIC_MAX_LEVEL = 10;
+export const MUSIC_MAX_LEVEL = 10;
 
 function phaseForLevel(level, phaseCount) {
   if (phaseCount <= 1) return 0;
@@ -156,8 +156,8 @@ export class AudioEngine {
 
   // ---- gameplay: phase chain ----
 
-  // New run: clear any pending transitions and start fresh at phase 1's entry.
-  startRun() {
+  // New run: clear pending transitions and start at the requested tempo.
+  startRun(level = 0) {
     if (!this.ctx || !this.phases.length) return;
     // Coming from the main menu: pause briefly before the first entry so the
     // title cue gets a clean exit (other sources, e.g. the dead track, keep
@@ -165,8 +165,9 @@ export class AudioEngine {
     const fromTitle = this.cur?.kind === 'track' && this.cur.name === 'title';
     this.mode = 'gameplay';
     this._clearQueue();
-    this.pending = 0;
-    this._playClip('entry', 0, fromTitle ? MENU_GAP : 0);
+    const phase = phaseForLevel(level, this.phases.length);
+    this.pending = phase;
+    this._playClip('entry', phase, fromTitle ? MENU_GAP : 0);
   }
 
   // Called every frame with the sim's difficulty level (pipes spawned / 4).

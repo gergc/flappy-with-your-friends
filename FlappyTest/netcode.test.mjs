@@ -14,6 +14,7 @@ import { drawOverlay, ScoreFeedback } from '../FlappyServer/wwwroot/js/render.js
 import { birdModel, wingBeat } from '../FlappyServer/wwwroot/js/birds.js';
 import { DEPTH_Y, bakeMeshSprite, makeMesh } from '../FlappyServer/wwwroot/js/mesh.js';
 import { WorldRenderer } from '../FlappyServer/wwwroot/js/world3d.js';
+import { AudioEngine, MUSIC_MAX_LEVEL } from '../FlappyServer/wwwroot/js/audio.js';
 
 const start = { roundId: 10, seed: 1234, startAtMs: 5000, startYOffset: 0, spectating: false };
 const at = frame => frame * 1000 / TICK + 0.01;
@@ -430,7 +431,7 @@ test('single-player pipe history survives widening the view', () => {
   assert.equal(sim.score, 0, 'keeping a passed pipe does not score it again');
 });
 
-test('Hard solo starts at the speed cap while Easy and multiplayer retain the regular start', () => {
+test('Hard solo gets a longer approach at the speed cap while Easy and multiplayer retain the regular start', () => {
   const easy = new Sim(42);
   const hard = new Sim(42, { difficulty: 'hard' });
   easy.flap();
@@ -441,11 +442,49 @@ test('Hard solo starts at the speed cap while Easy and multiplayer retain the re
   assert.equal(hard.speed(), PIPE_SPEED * 1.8);
   assert.ok(hard.distance > easy.distance);
   assert.equal(hard.pipes[0].Gap, easy.pipes[0].Gap);
+  assert.equal(hard.pipes[0].GapY, easy.pipes[0].GapY);
   assert.equal(hard.birdY, easy.birdY);
+  assert.equal(easy.birdX, BIRD_X);
+  assert.ok(Math.abs(easy.pipes[0].X + easy.distance - (W + 40)) < 0.001);
+  assert.ok(hard.birdX < easy.birdX);
+  assert.equal(hard.worldX(), hard.distance + hard.birdX);
+  assert.ok((hard.pipes[0].X - hard.birdX - BIRD_R) / hard.speed() > 1);
   hard.reset();
   assert.equal(hard.speed(), PIPE_SPEED * 1.8);
   hard.multiplayer = true;
   assert.equal(hard.speed(), PIPE_SPEED);
+  assert.equal(hard.birdX, BIRD_X);
+});
+
+test('Hard solo can clear first pipes near both extremes of the gap range', () => {
+  const openings = [
+    { seed: 307, flaps: [60, 96], checkGap: y => y < 61 },
+    { seed: 43, flaps: [276], checkGap: y => y > 299 },
+  ];
+  for (const { seed, flaps, checkGap } of openings) {
+    const hard = new Sim(seed, { difficulty: 'hard' });
+    hard.flap();
+    hard.step();
+    assert.ok(checkGap(hard.pipes[0].GapY));
+    while (hard.frame < TICK * 2 && hard.state === PHASE.Playing && hard.score === 0) {
+      if (flaps.includes(hard.frame)) hard.flap();
+      hard.step();
+    }
+    assert.equal(hard.score, 1, 'first pipe cleared for seed ' + seed);
+  }
+});
+
+test('A run can start directly at the fastest recorded music phase', () => {
+  const audio = new AudioEngine();
+  const clips = [];
+  audio.ctx = {};
+  audio.phases = Array.from({ length: 5 }, (_, i) => ({ number: i + 1 }));
+  audio._playClip = (...args) => clips.push(args);
+  audio.startRun(MUSIC_MAX_LEVEL);
+  assert.equal(audio.pending, 4);
+  audio.startRun();
+  assert.equal(audio.pending, 0);
+  assert.deepEqual(clips, [['entry', 4, 0], ['entry', 0, 0]]);
 });
 
 function orderedDelay(pattern) {
