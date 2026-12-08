@@ -526,13 +526,18 @@ body { background: #123; }
 .round-hint { max-width: 38ch; color: #ffd27d; font-size: 15px; font-weight: 600; text-align: center; }
 .round-mode { display: flex; align-items: center; gap: 8px; color: #fff1ce; font-size: 15px; font-weight: 600; }
 .game-actions {
-  display: flex; flex-wrap: wrap; justify-content: center; gap: 10px;
-  width: min(100%, 320px); padding-bottom: 5px;
+  gap: 10px; padding-bottom: 5px;
+}
+.round-panel .game-actions {
+  display: flex; justify-content: center; gap: clamp(4px, 1.4vw, 10px);
+  width: min(100%, 540px);
 }
 .game-actions .glossy, .round-admin {
   min-width: 0; min-height: 44px; padding: 7px 10px; border-radius: 10px; font-size: 15px;
 }
-.game-actions .glossy { flex: 0 0 calc((100% - 10px) / 2); }
+.round-panel .game-actions .glossy {
+  flex: 1; max-width: 132px; padding-inline: 4px; font-size: clamp(12px, 3.8vw, 15px);
+}
 .game-actions button:focus-visible, .round-admin:focus-visible {
   outline: 2px solid #fff1ce; outline-offset: 3px;
 }

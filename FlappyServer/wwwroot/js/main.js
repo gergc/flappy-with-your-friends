@@ -1158,6 +1158,7 @@ function stampResultsReady() {
   if ($('results').hidden) return;
   updateReadyButtons();
   $('btn-ready').hidden = mySpectating;
+  $('btn-spectate-rs').hidden = mySpectating;
   $('btn-join-next-rs').hidden = !mySpectating;
   const eligible = eligiblePlayers();
   const ready = eligible.filter(p => p.ready).length;
@@ -1177,10 +1178,11 @@ function stampResultsReady() {
 }
 
 function updateReadyButtons() {
-  $('btn-ready').textContent = myReady ? 'Cancel rematch' : 'Run it back';
-  $('btn-readyup').textContent = myReady ? '✔ Ready' : 'Not Ready';
-  $('btn-ready').classList.toggle('on', myReady);
-  $('btn-readyup').classList.toggle('on', myReady);
+  for (const id of ['btn-readyup', 'btn-ready']) {
+    const button = $(id);
+    button.classList.toggle('on', myReady);
+    button.setAttribute('aria-pressed', String(myReady));
+  }
 }
 
 function mergeLiveScores(players) {
@@ -1314,12 +1316,15 @@ $('btn-readyup-menu').addEventListener('click', () => leaveToMenu());
 // "Join next game" leaves it and readies up for the round about to start.
 // Three copies exist — the centered float over a live round and one inside
 // each overlay — and they all run this same handler.
-$('btn-spectate').addEventListener('click', () => {
+function spectateNextRound() {
   send({ type: 'ready', ready: false, spectate: true });
   mySpectating = true;
   myReady = false;
   refreshReadyup();
-});
+  stampResultsReady();
+}
+$('btn-spectate').addEventListener('click', spectateNextRound);
+$('btn-spectate-rs').addEventListener('click', spectateNextRound);
 function joinNextGame() {
   send({ type: 'ready', ready: true, spectate: false });
   mySpectating = false;
