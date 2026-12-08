@@ -10,7 +10,7 @@ export const PIPE_W = 60, PIPE_GAP = 160, PIPE_SPACING = 420, PIPE_SPEED = 210;
 export const BIRD_X = 90, BIRD_R = 14;
 export const COUNTDOWN = 240 * 3, GO_SHOW = 144;
 export const PHASE = { Ready: 0, Countdown: 1, Playing: 2, Dead: 3 };
-const MAX_SPEED_BOOST = 0.8;
+const MAX_SPEED_LEVEL = 10;
 const MULTIPLAYER_PIPE_HISTORY = 1600;
 const HARD_BIRD_X = 44;
 const HARD_FIRST_PIPE_LEAD = 120;
@@ -53,13 +53,10 @@ export class Sim {
   get birdX() { return this.hardSolo ? HARD_BIRD_X : BIRD_X; }
 
   level() { return this.fixedDifficulty ? 0 : Math.floor(this.spawned / 4); }
-  speed() {
-    const boost = this.hardSolo
-      ? MAX_SPEED_BOOST : Math.min(MAX_SPEED_BOOST, this.level() * 0.08);
-    return PIPE_SPEED * (1 + boost);
-  }
+  speedLevel() { return this.hardSolo ? MAX_SPEED_LEVEL : Math.min(MAX_SPEED_LEVEL, this.level()); }
+  speed() { return PIPE_SPEED * (1 + this.speedLevel() * 0.08); }
   gapSize() { return Math.max(110, PIPE_GAP - this.level() * 8); }
-  spacing() { return Math.max(330, PIPE_SPACING - this.level() * 10); }
+  spacing() { return Math.max(330, PIPE_SPACING - this.speedLevel() * 10); }
   timeSeconds() { return this.frame / TICK; }
   worldX() { return this.distance + this.birdX; }
 

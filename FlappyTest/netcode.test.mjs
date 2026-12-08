@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { PHASE, Sim, COUNTDOWN, TICK, BIRD_X, BIRD_R, PIPE_W, PIPE_SPEED, W, H, GROUND, MAX_VIEW_WIDTH } from '../FlappyServer/wwwroot/js/sim.js';
+import { PHASE, Sim, COUNTDOWN, TICK, BIRD_X, BIRD_R, PIPE_W, PIPE_SPEED, PIPE_SPACING, W, H, GROUND, MAX_VIEW_WIDTH } from '../FlappyServer/wwwroot/js/sim.js';
 import { MULTIPLAYER_VERSION, ServerClock, RoundPrediction, ghostPosition, ghostFlapFrame, updateGhosts } from '../FlappyServer/wwwroot/js/netcode.js';
 import { drawOverlay, ScoreFeedback } from '../FlappyServer/wwwroot/js/render.js';
 import { birdModel, wingBeat } from '../FlappyServer/wwwroot/js/birds.js';
@@ -474,6 +474,26 @@ test('Hard solo can clear first pipes near both extremes of the gap range', () =
   }
 });
 
+test('Pipe spacing follows scroll speed from the beginning of a Hard run', () => {
+  const easy = new Sim(43);
+  const hard = new Sim(43, { difficulty: 'hard' });
+  for (let level = 0; level <= 12; level++) {
+    easy.spawned = hard.spawned = level * 4;
+    assert.equal(easy.speed(), PIPE_SPEED * (1 + Math.min(0.8, level * 0.08)));
+    assert.equal(easy.spacing(), Math.max(330, PIPE_SPACING - level * 10));
+    assert.equal(hard.speed(), PIPE_SPEED * 1.8);
+    assert.equal(hard.spacing(), 330);
+  }
+  hard.reset();
+  hard.flap();
+  while (hard.pipes.length < 2 && hard.frame < TICK * 2 && hard.state === PHASE.Playing) {
+    if (hard.frame === 276) hard.flap();
+    hard.step();
+  }
+  assert.equal(hard.pipes.length, 2);
+  assert.ok(Math.abs(hard.pipes[1].X - hard.pipes[0].X - 330) < 0.001);
+});
+
 test('Only Hard solo caps vertical changes between pipe opening centers', () => {
   const gapCenter = pipe => pipe.GapY + pipe.Gap / 2;
   for (const seed of [42, 43, 307]) {
@@ -486,8 +506,6 @@ test('Only Hard solo caps vertical changes between pipe opening centers', () => 
       for (const sim of [easy, hard, multiplayer]) sim.addPipe(W);
       const pipe = hard.pipes[i];
       assert.equal(pipe.Gap, easy.pipes[i].Gap);
-      assert.equal(hard.spacing(), easy.spacing());
-      assert.equal(hard.speed(), PIPE_SPEED * 1.8);
       assert.deepEqual(multiplayer.pipes[i], easy.pipes[i]);
       if (i === 0) {
         assert.deepEqual(pipe, easy.pipes[i]);
