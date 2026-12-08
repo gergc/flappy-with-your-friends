@@ -8,9 +8,9 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { PHASE, Sim, COUNTDOWN, TICK, BIRD_X, BIRD_R, PIPE_W, W, MAX_VIEW_WIDTH } from '../FlappyServer/wwwroot/js/sim.js';
+import { PHASE, Sim, COUNTDOWN, TICK, BIRD_X, BIRD_R, PIPE_W, W, H, GROUND, MAX_VIEW_WIDTH } from '../FlappyServer/wwwroot/js/sim.js';
 import { MULTIPLAYER_VERSION, ServerClock, RoundPrediction, ghostPosition, updateGhosts } from '../FlappyServer/wwwroot/js/netcode.js';
-import { ScoreFeedback } from '../FlappyServer/wwwroot/js/render.js';
+import { drawOverlay, ScoreFeedback } from '../FlappyServer/wwwroot/js/render.js';
 import { birdModel } from '../FlappyServer/wwwroot/js/birds.js';
 
 const start = { roundId: 10, seed: 1234, startAtMs: 5000, startYOffset: 0, spectating: false };
@@ -201,6 +201,33 @@ test('the solo crash marker identifies the pipe edge that hit the original bird 
   const impact = sim.impact;
   sim.step();
   assert.equal(sim.impact, impact);
+});
+
+test('impact rays spread from the contact point into open space and fade', () => {
+  function burst(impact, progress) {
+    const rays = [];
+    let start;
+    const ctx = {
+      clearRect() {}, save() {}, restore() {}, beginPath() {}, stroke() {},
+      moveTo(x, y) { start = { x, y }; },
+      lineTo(x, y) { rays.push({ start, end: { x, y } }); },
+    };
+    drawOverlay(ctx, { state: PHASE.Playing }, null, [], null, W, null, { impact, cameraX: 100, progress });
+    return { rays, alpha: ctx.globalAlpha };
+  }
+
+  const floor = H - GROUND;
+  const ground = { surface: 'ground', x: 170, y: floor - BIRD_R, edgeY: floor };
+  const early = burst(ground, 0);
+  const late = burst(ground, 0.85);
+  assert.equal(early.rays.length, 7);
+  assert.ok(early.rays.every(ray => ray.end.y < ray.start.y && ray.start.y < floor));
+  assert.ok(late.rays[3].start.y < early.rays[3].start.y);
+  assert.ok(late.alpha < early.alpha);
+
+  const pipe = { surface: 'upperPipe', x: 194, y: 250, edgeY: 280, pipeX: 200 };
+  assert.ok(burst(pipe, 0).rays.every(ray => ray.end.x < ray.start.x && ray.start.x < 100));
+  assert.ok(burst({ ...pipe, x: 212, y: 285 }, 0).rays.every(ray => ray.end.y > ray.start.y && ray.start.y > 280));
 });
 
 test('each equipped species has a distinct finite 3D mesh', () => {

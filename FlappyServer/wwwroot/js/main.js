@@ -1299,7 +1299,8 @@ $('btn-force-start-rs').addEventListener('click', forceStart);
 let acc = 0, last = performance.now();
 const scoreFeedback = new ScoreFeedback();
 let lastImpact = null, impactAt = 0;
-const IMPACT_MS = 700;
+const IMPACT_MS = 390;
+const STILL_IMPACT_MS = 220;
 
 function loop(now) {
   requestAnimationFrame(loop);
@@ -1332,7 +1333,9 @@ function loop(now) {
     impactAt = now;
   }
   const impactAge = now - impactAt;
-  const impact = lastImpact && impactAge < IMPACT_MS ? lastImpact : null;
+  const reducedMotion = !!motionPreference?.matches;
+  const impactDuration = reducedMotion ? STILL_IMPACT_MS : IMPACT_MS;
+  const impact = lastImpact && impactAge < impactDuration ? lastImpact : null;
 
   // SP: report the run's score once, for the all-time leaderboard
   if (!mp && sim.state === PHASE.Dead && !spScoreSent) {
@@ -1424,13 +1427,13 @@ function loop(now) {
     if (!$('sidebar').hidden) renderPlayerList($('roster'), merged);
   }
   const showScore = liveScoreEnabled && !sim.hideBird;
-  const score = scoreFeedback.update(sim, now, showScore && !motionPreference?.matches);
+  const score = scoreFeedback.update(sim, now, showScore && !reducedMotion);
   const crash = impact && {
     impact, cameraX: camPan,
-    alpha: motionPreference?.matches ? 1 : Math.min(1, (IMPACT_MS - impactAge) / 180),
+    progress: reducedMotion ? 0.25 : impactAge / impactDuration,
   };
   const appearance = shared ?? ghosts.get(myPlayerId);
-  world.game(sim, viewW, camPan, appearance?.skin ?? mySkin(), ghostList, appearance?.admin ?? myAdmin);
+  world.game(sim, viewW, camPan, appearance?.skin ?? mySkin(), ghostList, appearance?.admin ?? myAdmin, !reducedMotion);
   drawOverlay(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, viewW, showScore ? score : null, crash);
 
   frames++;
@@ -1448,7 +1451,7 @@ function drawMenuWorld(now) {
   const width = H * menuCanvas.width / menuCanvas.height;
 
   // The title scenery is a static 3D backdrop. Avoid repainting it while
-  // the foreground birds follow the display refresh.
+  // the foreground birds and sun follow the display refresh.
   const backdrop = viewport + '/' + menuWorld.revision;
   if (menuWorldFrame !== backdrop) {
     menuWorldFrame = backdrop;
@@ -1457,7 +1460,7 @@ function drawMenuWorld(now) {
   const birds = viewport + '/' + menuBirds.revision;
   if (!stationary || menuBirdFrame !== birds) {
     menuBirdFrame = birds;
-    menuBirds.drawMenuBirds(width, menuSeconds);
+    menuBirds.drawMenuForeground(width, menuSeconds);
   }
 }
 requestAnimationFrame(loop);

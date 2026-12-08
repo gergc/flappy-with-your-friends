@@ -5,11 +5,26 @@ import { DEPTH_Y, makeMesh, paintMesh, projectMesh } from './mesh.js';
 const FLOOR = H - GROUND;
 const TITLE_SKINS = ['cardinal', 'pigeon', 'albatross', 'default', 'quetzalcoatlus', 'robin'];
 const PORTRAIT_RADIUS = 40;
+const SUN_DEPTH = -350;
 const sky = new Float32Array([
   0, 0, 0, 0.40, 0.68, 0.79, 1, 0, 0, 0.40, 0.68, 0.79, 1, 1, 0, 0.95, 0.91, 0.76,
   0, 0, 0, 0.40, 0.68, 0.79, 1, 1, 0, 0.95, 0.91, 0.76, 0, 1, 0, 0.95, 0.91, 0.76,
 ]);
-const sun = makeMesh(m => m.oval(0, 0, 0, 31, 31, 18, '#fff1bb', 0, 7, 18));
+const sun = makeMesh(m => {
+  m.oval(0, 0, 0, 29, 29, 13, '#ffb52d', 0, 10, 24);
+  m.oval(-2, -3, 7, 26.5, 26, 11, '#ffdd49', 0, 10, 24);
+});
+const sunRays = makeMesh(m => {
+  for (let i = 0; i < 12; i++) {
+    const angle = i * Math.PI / 6;
+    const dx = Math.cos(angle), dy = Math.sin(angle);
+    const point = (radius, tangent, z) => [radius * dx - tangent * dy, radius * dy + tangent * dx, z];
+    const long = i % 2 === 0;
+    const halfWidth = long ? 6 : 4;
+    m.wedge(point(34, -halfWidth, 0), point(34, halfWidth, 0),
+      point(38, 0, 5), point(long ? 53 : 46, 0, 0), long ? '#ffc035' : '#ffe264');
+  }
+});
 const cloud = makeMesh(m => {
   m.oval(-25, 4, 0, 29, 13, 13, '#eaf7f1');
   m.oval(27, 4, 0, 40, 13, 15, '#eff9f2');
@@ -119,12 +134,20 @@ export class WorldRenderer {
     this.objects.push({ mesh, x, y, z, sx, sy, sz, angle, alpha });
   }
 
-  landscape(width, cameraX, time) {
+  addSun(width, time, horizontal = 0.76) {
+    const x = Math.min(width * horizontal, Math.max(width / 2, width - 60));
+    const y = 90 - SUN_DEPTH * DEPTH_Y;
+    const scale = 1 + Math.sin(time * 2.3) * 0.075;
+    this.add(sunRays, x, y + 6 * DEPTH_Y, SUN_DEPTH - 6, scale, scale, 1, time * 0.24);
+    this.add(sun, x, y, SUN_DEPTH);
+  }
+
+  landscape(width, cameraX, time, sunTime = null) {
     this.objects.length = 0;
     // The sky plane has a depth of its own. Offset its ground-space y so
     // it fills the viewport under the same side-on projection as the meshes.
     this.add(sky, 0, 1250 * DEPTH_Y, -1250, width, H);
-    this.add(sun, width * 0.76, 192, -490);
+    if (sunTime != null) this.addSun(width, sunTime);
     const tile = 285;
     const wrap = (n, size) => ((n % size) + size) % size;
     for (let x = -270 - wrap(cameraX * 0.14, tile); x < width + 240; x += tile) {
@@ -152,8 +175,9 @@ export class WorldRenderer {
     this.paint(width);
   }
 
-  drawMenuBirds(width, time) {
+  drawMenuForeground(width, time) {
     this.objects.length = 0;
+    this.addSun(width, time, 0.87);
     const path = width + 104;
     for (let i = 0; i < TITLE_SKINS.length; i++) {
       const x = ((time * (36 + i * 5) + i * path / TITLE_SKINS.length) % path) - 52;
@@ -164,8 +188,9 @@ export class WorldRenderer {
     this.paint(width);
   }
 
-  game(sim, width, cameraX, skin, ghosts, admin = false) {
-    this.landscape(width, cameraX, sim.timeSeconds());
+  game(sim, width, cameraX, skin, ghosts, admin = false, animateSun = true) {
+    const time = sim.timeSeconds();
+    this.landscape(width, cameraX, time, animateSun ? time : 0);
     const shift = sim.distance - cameraX;
     for (const pipe of sim.pipes) {
       const x = pipe.X + shift + PIPE_W / 2, top = pipe.GapY, bottom = top + pipe.Gap;
@@ -226,30 +251,34 @@ export class WorldRenderer {
     gl.depthMask(true);
   }
 
+  paintSprite(ctx, item) {
+    // Project each model once so the fallback can animate it without
+    // drawing its triangles individually on every frame.
+    const radius = item.mesh === sunRays ? 58 : PORTRAIT_RADIUS;
+    let sprite = this.sprites.get(item.mesh);
+    if (!sprite) {
+      sprite = this.canvas.ownerDocument.createElement('canvas');
+      sprite.width = sprite.height = radius * 4;
+      const portrait = sprite.getContext('2d');
+      portrait.setTransform(2, 0, 0, 2, sprite.width / 2, sprite.height / 2);
+      paintMesh(portrait, projectMesh(item.mesh), 0, 0);
+      this.sprites.set(item.mesh, sprite);
+    }
+    ctx.save();
+    ctx.globalAlpha = item.alpha;
+    ctx.translate(item.x, item.y + item.z * DEPTH_Y);
+    ctx.rotate(item.angle);
+    ctx.scale(item.sx, item.sy);
+    ctx.drawImage(sprite, -radius, -radius, radius * 2, radius * 2);
+    ctx.restore();
+  }
+
   paintFallback(width) {
     const ctx = this.fallback;
     ctx.setTransform(this.canvas.width / width, 0, 0, this.canvas.height / H, 0, 0);
     if (this.transparent) {
       ctx.clearRect(0, 0, width, H);
-      // Cache the projection of each model once, then move and rotate its
-      // image at frame rate on browsers without WebGL.
-      for (const item of this.objects) {
-        let sprite = this.sprites.get(item.mesh);
-        if (!sprite) {
-          sprite = this.canvas.ownerDocument.createElement('canvas');
-          sprite.width = sprite.height = PORTRAIT_RADIUS * 4;
-          const portrait = sprite.getContext('2d');
-          portrait.setTransform(2, 0, 0, 2, sprite.width / 2, sprite.height / 2);
-          paintMesh(portrait, projectMesh(item.mesh), 0, 0);
-          this.sprites.set(item.mesh, sprite);
-        }
-        ctx.save();
-        ctx.translate(item.x, item.y + item.z * DEPTH_Y);
-        ctx.rotate(item.angle);
-        ctx.scale(item.sx, item.sy);
-        ctx.drawImage(sprite, -PORTRAIT_RADIUS, -PORTRAIT_RADIUS, PORTRAIT_RADIUS * 2, PORTRAIT_RADIUS * 2);
-        ctx.restore();
-      }
+      for (const item of this.objects) this.paintSprite(ctx, item);
       return;
     }
 
@@ -259,6 +288,10 @@ export class WorldRenderer {
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, width, H);
     for (const item of this.objects.slice(1).sort((a, b) => a.z - b.z)) {
+      if (item.mesh === sun || item.mesh === sunRays) {
+        this.paintSprite(ctx, item);
+        continue;
+      }
       if (!this.projected.has(item.mesh)) this.projected.set(item.mesh, projectMesh(item.mesh));
       const faces = item.angle ? projectMesh(item.mesh, item.angle) : this.projected.get(item.mesh);
       ctx.globalAlpha = item.alpha;
