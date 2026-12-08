@@ -56,7 +56,7 @@ export class AudioEngine {
     this.lastQuack = 0;
     this.activeQuacks = 0;
     this.musicGain = null;    // user-adjustable music volume bus
-    this.sfxGain = null;      // user-adjustable flap-sound bus
+    this.sfxGain = null;      // user-adjustable sound effects bus
     this.muted = false;       // master mute (menu button); scales both buses
     this._musicPct = 100;     // remembered user settings, re-applied on mute toggle
     this._sfxPct = 100;
@@ -357,6 +357,33 @@ export class AudioEngine {
       tone.stop(start + 0.13);
       tone.onended = () => { tone.disconnect(); gain.disconnect(); };
     }
+  }
+
+  playSfxTone(type, frequency, endFrequency, duration, peak) {
+    if (this.ctx?.state !== 'running' || this.muted || !this._sfxPct) return;
+    const start = this.ctx.currentTime;
+    const end = start + duration;
+    const tone = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    tone.type = type;
+    tone.frequency.setValueAtTime(frequency, start);
+    tone.frequency.exponentialRampToValueAtTime(endFrequency, end);
+    gain.gain.setValueAtTime(0.0001, start);
+    gain.gain.exponentialRampToValueAtTime(peak, start + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0001, end);
+    tone.connect(gain).connect(this.sfxGain);
+    tone.onended = () => { tone.disconnect(); gain.disconnect(); };
+    tone.start(start);
+    tone.stop(end);
+  }
+
+  scoreDing() {
+    this.playSfxTone('sine', 1175, 1120, 0.15, 0.1);
+  }
+
+  pipeBonk() {
+    this.playSfxTone('triangle', 228, 96, 0.14, 0.22);
+    this.playSfxTone('sine', 440, 180, 0.08, 0.08);
   }
 
   quack() {

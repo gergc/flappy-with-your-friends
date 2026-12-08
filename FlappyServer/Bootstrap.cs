@@ -115,7 +115,9 @@ public static class Bootstrap
         app.MapGet("/api/leaderboard", (string? category) => category switch
         {
             null or "all" => Results.Json(new { entries = leaderboard.Top(10, include: isUser) }),
-            "single-player" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.SinglePlayer, isUser) }),
+            "single-player" or "single-player-easy" =>
+                Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.SinglePlayerEasy, isUser) }),
+            "single-player-hard" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.SinglePlayerHard, isUser) }),
             "multiplayer" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.Multiplayer, isUser) }),
             "level" => Results.Json(new { entries = accounts.TopLevels(10) }),
             "endurance" => Results.Json(new { entries = records.Top(10) }),
@@ -230,9 +232,10 @@ public static class Bootstrap
             if (name.Length == 0 || name.Length > Accounts.MaxNameLength) return Results.BadRequest();
             var profile = accounts.GetProfile(name);
             var user = stats.GetUser(name);
-            var solo = leaderboard.Best(name, Leaderboard.ScoreMode.SinglePlayer);
+            var soloEasy = leaderboard.Best(name, Leaderboard.ScoreMode.SinglePlayerEasy);
+            var soloHard = leaderboard.Best(name, Leaderboard.ScoreMode.SinglePlayerHard);
             var race = leaderboard.Best(name, Leaderboard.ScoreMode.Multiplayer);
-            if (profile is null && user is null && solo is null && race is null)
+            if (profile is null && user is null && soloEasy is null && soloHard is null && race is null)
                 return Results.NotFound();
             return Results.Json(new
             {
@@ -247,7 +250,7 @@ public static class Bootstrap
                 rounds = user?.Rounds ?? 0,
                 wins = user?.Wins ?? 0,
                 pipes = user?.Pipes ?? 0,
-                bestSolo = solo?.Score ?? 0,
+                bestSolo = Math.Max(soloEasy?.Score ?? 0, soloHard?.Score ?? 0),
                 bestRace = race?.Score ?? 0,
             }, WebJson);
         });
@@ -316,15 +319,21 @@ public static class Bootstrap
         catch { return Results.BadRequest(); }
         // Signed-in players score under their account name; the posted name is
         // only trusted for guests.
+        Leaderboard.ScoreMode? mode = post?.Difficulty switch
+        {
+            null or "easy" => Leaderboard.ScoreMode.SinglePlayerEasy,
+            "hard" => Leaderboard.ScoreMode.SinglePlayerHard,
+            _ => null,
+        };
         var account = ResolveAccountName(ctx, accounts);
         var name = account ?? post?.Name;
-        if (post is null || string.IsNullOrWhiteSpace(name) ||
+        if (mode is null || post is null || string.IsNullOrWhiteSpace(name) ||
             post.Score < 0 || post.Score > Leaderboard.MaxScore)
             return Results.BadRequest();
         // Users-only boards: guest runs count for flaps (and XP when signed
         // in), but never land on the leaderboard.
         if (account is not null)
-            leaderboard.Submit(account, post.Score, Leaderboard.ScoreMode.SinglePlayer);
+            leaderboard.Submit(account, post.Score, mode.Value);
         // Single-player flaps use the existing run report. Older clients omit it.
         stats.RecordFlaps(name, post.Flaps ?? 0);
         // Runs feed the account's XP/level progression (null for guests).
@@ -400,7 +409,7 @@ public static class Bootstrap
         level = accounts.GetProfile(m.Name)?.Level ?? m.Level,
     };
 
-    private sealed record ScorePost(string? Name, int Score, int? Flaps);
+    private sealed record ScorePost(string? Name, int Score, int? Flaps, string? Difficulty);
     private sealed record ChatPost(string? Name, string? Text);
     private sealed record AuthPost(string? Name, string? Password);
     private sealed record SkinPost(string? Skin);

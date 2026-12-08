@@ -10,8 +10,10 @@ lets everyone on the server talk (history is stored server-side). Player
 accounts (username + password) are optional: sign in to fly under your
 account name everywhere, or stay a guest with the remembered cookie name.
 The leaderboard shows all-time personal scores, account levels (with lifetime
-XP breaking ties), Single Player scores, Multiplayer Race scores, and shared
-Endurance scores by crew. Older personal scores without a recorded mode
+XP breaking ties), Single Player Easy and Hard scores, Multiplayer Race
+scores, and shared Endurance scores by crew. Choose Easy for the regular
+speed ramp or Hard to start at the top pipe speed. Existing solo scores
+appear on Easy. Older personal scores without a recorded mode
 remain on All-Time. The side-on 3D course and species-inspired bird models
 use the original controls and collision geometry. Admins wear a crown, and
 the Goose unlocks at level 55.

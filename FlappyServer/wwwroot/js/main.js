@@ -241,6 +241,7 @@ if (window.matchMedia) {
 function show(name) {
   screen = name;
   $('menu').hidden = name !== 'menu';
+  $('solo').hidden = name !== 'solo';
   $('game').hidden = name !== 'game';
   $('join').hidden = name !== 'join';
   $('leaderboard').hidden = name !== 'leaderboard';
@@ -693,12 +694,12 @@ setInterval(() => {
   if (!$('menu').hidden && Date.now() - lastStatsPush > 10000) refreshStats();
 }, 5000);
 
-function startSP() {
+function startSP(difficulty = 'easy') {
   mp = false;
   roundStarted = false;
   spScoreSent = false;
   ghosts.clear();
-  sim = new Sim(Sim.randomSeed());
+  sim = new Sim(Sim.randomSeed(), { difficulty });
   $('sidebar').hidden = true;
   $('results').hidden = true;
   $('readyup').hidden = true;
@@ -1194,7 +1195,7 @@ function submitSpScore() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     // The sim reports this run's flaps for the global total and profile.
-    body: JSON.stringify({ name, score: sim.score, flaps: sim.flaps }),
+    body: JSON.stringify({ name, score: sim.score, flaps: sim.flaps, difficulty: sim.difficulty }),
   })
     .then(r => (r.ok ? r.json() : null))
     .then(d => {
@@ -1246,7 +1247,7 @@ function flapInput() {
     return;
   }
 
-  if (sim.state === PHASE.Dead) { startSP(); return; }
+  if (sim.state === PHASE.Dead) { startSP(sim.difficulty); return; }
   sim.flap();
   audio.quack();
 }
@@ -1318,6 +1319,7 @@ $('btn-force-start-rs').addEventListener('click', forceStart);
 let acc = 0, last = performance.now();
 const scoreFeedback = new ScoreFeedback();
 let lastImpact = null, impactAt = 0;
+let scoreSoundRun = null, lastScore = 0;
 const IMPACT_MS = 390;
 const STILL_IMPACT_MS = 220;
 
@@ -1347,9 +1349,14 @@ function loop(now) {
 
   if (mp) pingTick(now);
 
+  const playGameSounds = !mp || (!!round && !round.spectating && !mySpectating);
+  if (playGameSounds && scoreSoundRun === sim && sim.score > lastScore) audio.scoreDing();
+  scoreSoundRun = sim;
+  lastScore = sim.score;
   if (lastImpact !== sim.impact) {
     lastImpact = sim.impact;
     impactAt = now;
+    if (playGameSounds && lastImpact?.pipeX != null) audio.pipeBonk();
   }
   const impactAge = now - impactAt;
   const reducedMotion = !!motionPreference?.matches;
@@ -1490,7 +1497,20 @@ function drawMenuWorld(now) {
 requestAnimationFrame(loop);
 
 // ---------- menu wiring ----------
-$('btn-sp').addEventListener('click', () => { audio.init().then(() => { audio.resume(); applyVolumes(); startSP(); }); });
+$('btn-sp').addEventListener('click', () => { show('solo'); $('btn-sp-easy').focus(); });
+for (const difficulty of ['easy', 'hard']) {
+  $('btn-sp-' + difficulty).addEventListener('click', async () => {
+    await audio.init();
+    if (screen !== 'solo') return;
+    applyVolumes();
+    startSP(difficulty);
+  });
+}
+$('btn-sp-back').addEventListener('click', () => {
+  show('menu');
+  $('btn-sp').focus();
+  if (audio.ctx) audio.setTrack('title');
+});
 $('btn-mp').addEventListener('click', () => {
   audio.init().then(() => { audio.resume(); applyVolumes(); });
   if (accountName) {                 // signed in: the account IS the name, no prompt

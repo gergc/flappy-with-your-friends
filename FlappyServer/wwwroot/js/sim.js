@@ -10,6 +10,7 @@ export const PIPE_W = 60, PIPE_GAP = 160, PIPE_SPACING = 420, PIPE_SPEED = 210;
 export const BIRD_X = 90, BIRD_R = 14;
 export const COUNTDOWN = 240 * 3, GO_SHOW = 144;
 export const PHASE = { Ready: 0, Countdown: 1, Playing: 2, Dead: 3 };
+const MAX_SPEED_BOOST = 0.8;
 const MULTIPLAYER_PIPE_HISTORY = 1600;
 
 export function clampBirdAngle(angle) {
@@ -17,8 +18,9 @@ export function clampBirdAngle(angle) {
 }
 
 export class Sim {
-  constructor(seed) {
+  constructor(seed, { difficulty = 'easy' } = {}) {
     this.seed = BigInt.asUintN(32, BigInt(seed));
+    this.difficulty = difficulty;
     this.startYOffset = 0;
     this.multiplayer = false;
     this.fixedDifficulty = false;
@@ -45,7 +47,11 @@ export class Sim {
   baseY() { return H / 2 - 40 + this.startYOffset; }
 
   level() { return this.fixedDifficulty ? 0 : Math.floor(this.spawned / 4); }
-  speed() { return PIPE_SPEED * (1 + Math.min(0.8, this.level() * 0.08)); }
+  speed() {
+    const boost = !this.multiplayer && this.difficulty === 'hard'
+      ? MAX_SPEED_BOOST : Math.min(MAX_SPEED_BOOST, this.level() * 0.08);
+    return PIPE_SPEED * (1 + boost);
+  }
   gapSize() { return Math.max(110, PIPE_GAP - this.level() * 8); }
   spacing() { return Math.max(330, PIPE_SPACING - this.level() * 10); }
   timeSeconds() { return this.frame / TICK; }

@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { PHASE, Sim, COUNTDOWN, TICK, BIRD_X, BIRD_R, PIPE_W, W, H, GROUND, MAX_VIEW_WIDTH } from '../FlappyServer/wwwroot/js/sim.js';
+import { PHASE, Sim, COUNTDOWN, TICK, BIRD_X, BIRD_R, PIPE_W, PIPE_SPEED, W, H, GROUND, MAX_VIEW_WIDTH } from '../FlappyServer/wwwroot/js/sim.js';
 import { MULTIPLAYER_VERSION, ServerClock, RoundPrediction, ghostPosition, ghostFlapFrame, updateGhosts } from '../FlappyServer/wwwroot/js/netcode.js';
 import { drawOverlay, ScoreFeedback } from '../FlappyServer/wwwroot/js/render.js';
 import { birdModel, wingBeat } from '../FlappyServer/wwwroot/js/birds.js';
@@ -428,6 +428,24 @@ test('single-player pipe history survives widening the view', () => {
   assert.ok(behindBird.X + MAX_VIEW_WIDTH - W + PIPE_W > 0, 'the pipe is visible after widening');
   assert.deepEqual(sim.pipes, [behindBird, upcoming]);
   assert.equal(sim.score, 0, 'keeping a passed pipe does not score it again');
+});
+
+test('Hard solo starts at the speed cap while Easy and multiplayer retain the regular start', () => {
+  const easy = new Sim(42);
+  const hard = new Sim(42, { difficulty: 'hard' });
+  easy.flap();
+  hard.flap();
+  easy.step();
+  hard.step();
+  assert.equal(easy.speed(), PIPE_SPEED);
+  assert.equal(hard.speed(), PIPE_SPEED * 1.8);
+  assert.ok(hard.distance > easy.distance);
+  assert.equal(hard.pipes[0].Gap, easy.pipes[0].Gap);
+  assert.equal(hard.birdY, easy.birdY);
+  hard.reset();
+  assert.equal(hard.speed(), PIPE_SPEED * 1.8);
+  hard.multiplayer = true;
+  assert.equal(hard.speed(), PIPE_SPEED);
 });
 
 function orderedDelay(pattern) {

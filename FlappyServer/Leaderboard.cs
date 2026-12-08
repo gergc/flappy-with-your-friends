@@ -15,7 +15,8 @@ public class Leaderboard
 {
     public const int MaxScore = 999_999;
 
-    public enum ScoreMode { Legacy, SinglePlayer, Multiplayer }
+    // Numeric values are stored in the leaderboard file.
+    public enum ScoreMode { Legacy = 0, SinglePlayerEasy = 1, Multiplayer = 2, SinglePlayerHard = 3 }
     public sealed record Entry(string Name, int Score, DateTime WhenUtc);
     private sealed record StoredEntry(string Name, int Score, DateTime WhenUtc, ScoreMode Mode = ScoreMode.Legacy);
 

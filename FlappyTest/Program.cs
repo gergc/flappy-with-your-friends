@@ -377,6 +377,27 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
             .Select(e => e.GetProperty("name").GetString());
         Check(solo.SequenceEqual(new[] { "Zed" }) && race.SequenceEqual(new[] { "Ann", "Bob" }),
             "single-player submissions and server-confirmed Race scores go to their own boards");
+
+        using var hardRun = new HttpRequestMessage(HttpMethod.Post, "/api/score")
+        {
+            Content = new StringContent("""{"score":58,"difficulty":"hard"}""", Encoding.UTF8, "application/json"),
+        };
+        hardRun.Headers.Add("Cookie", zedCookie);
+        using var hardPost = await http.SendAsync(hardRun);
+        await http.PostAsync("/api/score",
+            new StringContent("""{"name":"Zed","score":9999,"difficulty":"hard"}""", Encoding.UTF8, "application/json"));
+        using var easyDoc = JsonDocument.Parse(await http.GetStringAsync("/api/leaderboard?category=single-player-easy"));
+        using var hardDoc = JsonDocument.Parse(await http.GetStringAsync("/api/leaderboard?category=single-player-hard"));
+        using var zedProfile = JsonDocument.Parse(await http.GetStringAsync("/api/profile?name=Zed"));
+        Check(hardPost.IsSuccessStatusCode
+            && easyDoc.RootElement.GetProperty("entries")[0].GetProperty("score").GetInt32() == 42
+            && hardDoc.RootElement.GetProperty("entries").GetArrayLength() == 1
+            && hardDoc.RootElement.GetProperty("entries")[0].GetProperty("score").GetInt32() == 58
+            && zedProfile.RootElement.GetProperty("bestSolo").GetInt32() == 58,
+            "Easy and Hard keep separate signed-in scores, with the previous solo format landing on Easy");
+        using var unsupported = await http.PostAsync("/api/score",
+            new StringContent("""{"name":"Zed","score":100,"difficulty":"turbo"}""", Encoding.UTF8, "application/json"));
+        Check(unsupported.StatusCode == HttpStatusCode.BadRequest, "an unknown solo difficulty is rejected");
         using var unknown = await http.GetAsync("/api/leaderboard?category=unknown");
         Check(unknown.StatusCode == HttpStatusCode.BadRequest, "unknown leaderboard categories are rejected");
 
@@ -947,20 +968,26 @@ await MultiplayerTimingTests.CheckEndurance(Check);
 
 {
     var path = Path.Combine(Path.GetTempPath(), $"flappy-lb-unit-{Guid.NewGuid():N}.json");
-    File.WriteAllText(path, """[{"Name":"Old Bird","Score":18,"WhenUtc":"2026-01-01T00:00:00Z"}]""");
+    File.WriteAllText(path, """
+        [{"Name":"Old Bird","Score":18,"WhenUtc":"2026-01-01T00:00:00Z"},
+         {"Name":"Ann","Score":3,"Mode":1,"WhenUtc":"2026-01-01T00:00:00Z"}]
+        """);
     var lb = new Leaderboard(path);
-    lb.Submit("Ann", 3, Leaderboard.ScoreMode.SinglePlayer);
-    lb.Submit("ann", 7, Leaderboard.ScoreMode.SinglePlayer);
+    Check(lb.Best("Ann", Leaderboard.ScoreMode.SinglePlayerEasy)?.Score == 3,
+        "the previous solo score mode loads as Easy");
+    lb.Submit("ann", 7, Leaderboard.ScoreMode.SinglePlayerEasy);
+    lb.Submit("Ann", 8, Leaderboard.ScoreMode.SinglePlayerHard);
     lb.Submit("Ann", 4, Leaderboard.ScoreMode.Multiplayer);
     lb.Submit("Bob", 10, Leaderboard.ScoreMode.Multiplayer);
     lb.Submit("Bob", 4, Leaderboard.ScoreMode.Multiplayer);
     var top = lb.Top(10);
-    Check(top.Select(e => (e.Name, e.Score)).SequenceEqual(new[] { ("Old Bird", 18), ("Bob", 10), ("ann", 7) }),
+    Check(top.Select(e => (e.Name, e.Score)).SequenceEqual(new[] { ("Old Bird", 18), ("Bob", 10), ("Ann", 8) }),
         "all-time keeps the best per player across the new modes and old unclassified scores");
 
     var reloaded = new Leaderboard(path);
     Check(reloaded.Top(10).SequenceEqual(top)
-        && reloaded.Top(10, Leaderboard.ScoreMode.SinglePlayer).Select(e => e.Score).SequenceEqual(new[] { 7 })
+        && reloaded.Top(10, Leaderboard.ScoreMode.SinglePlayerEasy).Select(e => e.Score).SequenceEqual(new[] { 7 })
+        && reloaded.Top(10, Leaderboard.ScoreMode.SinglePlayerHard).Select(e => e.Score).SequenceEqual(new[] { 8 })
         && reloaded.Top(10, Leaderboard.ScoreMode.Multiplayer).Select(e => e.Score).SequenceEqual(new[] { 10, 4 }),
         "mode-specific scores and legacy scores persist across restarts");
     File.Delete(path);

@@ -64,6 +64,16 @@
     </div>
   </div>
 
+  <!-- ============ solo difficulty ============ -->
+  <div id="solo" class="screen" hidden>
+    <h1 class="title small">SINGLE PLAYER</h1>
+    <div class="menu-buttons">
+      <button id="btn-sp-easy" class="glossy" type="button">Easy</button>
+      <button id="btn-sp-hard" class="glossy" type="button">Hard</button>
+      <button id="btn-sp-back" class="glossy alt" type="button">Back</button>
+    </div>
+  </div>
+
   <!-- ============ game screen ============ -->
   <div id="game" class="screen" hidden>
     <div id="field-wrap">
@@ -160,7 +170,8 @@
     <div id="lb-categories" role="group" aria-label="Leaderboard categories">
       <button type="button" data-category="all" aria-pressed="true">All-Time</button>
       <button type="button" data-category="level" aria-pressed="false">Level</button>
-      <button type="button" data-category="single-player" aria-pressed="false">Single Player</button>
+      <button type="button" data-category="single-player-easy" aria-pressed="false">Single Player - Easy</button>
+      <button type="button" data-category="single-player-hard" aria-pressed="false">Single Player - Hard</button>
       <button type="button" data-category="multiplayer" aria-pressed="false">Multiplayer Race</button>
       <button type="button" data-category="endurance" aria-pressed="false">Endurance</button>
     </div>
@@ -230,7 +241,7 @@
       <input id="vol-music" type="range" min="0" max="100" step="1">
       <span id="vol-music-val">100</span>
 
-      <label for="vol-sfx">Flap sound</label>
+      <label for="vol-sfx">Sound effects</label>
       <input id="vol-sfx" type="range" min="0" max="100" step="1">
       <span id="vol-sfx-val">100</span>
 

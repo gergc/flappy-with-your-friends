@@ -153,7 +153,7 @@ function drawHud(ctx, sim, overlay, fps, vw, scoreFeedback) {
   // mpWaiting: the MP waiting room draws its own ready-up screen over the
   // field, so the canvas's generic "tap to flap" hint would show through it.
   if (sim.state === PHASE.Ready && !sim.mpWaiting) {
-    text(ctx, 'Tap or press Space to flap', cx, 120, 20, '#fff');
+    text(ctx, 'Tap or press Space to flap and start the game', cx, 120, 16, '#fff');
   }
   if (sim.roundFrame != null && sim.roundFrame < COUNTDOWN) {
     const n = Math.ceil((COUNTDOWN - sim.roundFrame) / TICK);

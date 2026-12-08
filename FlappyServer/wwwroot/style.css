@@ -6,7 +6,7 @@ body { background: #123; }
 [hidden] { display: none !important; }
 
 /* ---------- menu ---------- */
-#menu, #join {
+#menu, #join, #solo {
   background: linear-gradient(#8ed6df, #c9eef2 70%, #dfe8c8 100%);
 }
 #menu-world, #menu-birds { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
