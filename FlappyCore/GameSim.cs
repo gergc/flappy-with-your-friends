@@ -46,6 +46,8 @@ public class GameSim
     public Phase State { get; private set; } = Phase.Ready;
     public double BirdY { get; private set; }
     public double BirdV { get; private set; }
+    /// <summary>Clockwise pitch in radians. Birds face forward along the course.</summary>
+    public double BirdAngle => Math.Clamp(BirdV / 400, -0.5, 1.2);
     public int Score { get; private set; }
     public int Frame { get; private set; }
     /// <summary>Simulation time in seconds (Frame / TickRate).</summary>
@@ -92,6 +94,12 @@ public class GameSim
     }
 
     public IReadOnlyList<Pipe> Pipes => _pipes;
+
+    // The spectator camera can trail the simulation and show a wider viewport.
+    private const int MultiplayerPipeHistory = 1600;
+
+    public Protocol.CourseState CaptureCourse() => new(_distance, _spawned, _rngState,
+        _pipes.Select(p => new Protocol.PipeState(p.X, p.GapY, p.Gap)).ToArray());
 
     // ----- difficulty ramp -----
     // Keyed to pipes spawned (the shared world timeline), NOT per-player
@@ -193,11 +201,16 @@ public class GameSim
         }
         if (State == Phase.Dead && !Spectate) return;
 
-        if (State == Phase.Playing)
+        if (State == Phase.Playing || State == Phase.Dead)
         {
-            BirdV += Gravity * Dt;
-            if (BirdV > TerminalVelocity) BirdV = TerminalVelocity;
+            BirdV = Math.Min(TerminalVelocity, BirdV + Gravity * Dt);
             BirdY += BirdV * Dt;
+            double floor = WorldHeight - GroundHeight - BirdRadius;
+            if (State == Phase.Dead && BirdY >= floor)
+            {
+                BirdY = floor;
+                BirdV = 0;
+            }
         }
 
         var last = _pipes.Count > 0 ? _pipes[^1] : null;
@@ -214,11 +227,12 @@ public class GameSim
                 Score++;
             }
         }
-        _pipes.RemoveAll(p => p.X + PipeWidth < -10); // drop pipes fully off the left edge
+        double cullAt = Spectate ? -MultiplayerPipeHistory : -10;
+        _pipes.RemoveAll(p => p.X + PipeWidth < cullAt);
 
         if (State != Phase.Playing) return; // spectating: world keeps scrolling, no collisions
 
-        if (BirdY < -BirdRadius || BirdY > WorldHeight - GroundHeight - BirdRadius)
+        if (BirdY < -BirdRadius || BirdY >= WorldHeight - GroundHeight - BirdRadius)
         {
             DeathWorldX ??= WorldX;
             State = Phase.Dead;

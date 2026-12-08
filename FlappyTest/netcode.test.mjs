@@ -1,0 +1,323 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { test } from 'node:test';
+import { PHASE, Sim, COUNTDOWN, TICK, BIRD_X, BIRD_R, PIPE_W } from '../FlappyServer/wwwroot/js/sim.js';
+import { MULTIPLAYER_VERSION, ServerClock, RoundPrediction, ghostPosition, updateGhosts } from '../FlappyServer/wwwroot/js/netcode.js';
+import { ScoreFeedback } from '../FlappyServer/wwwroot/js/render.js';
+
+const start = { roundId: 10, seed: 1234, startAtMs: 5000, startYOffset: 0, spectating: false };
+const at = frame => frame * 1000 / TICK + 0.01;
+
+function makeRound() {
+  const clock = new ServerClock();
+  clock.observe(5000, 0);
+  clock.sample(0, 80, 5040);
+  return new RoundPrediction(start, 1, clock);
+}
+
+function capture(sim, bird = {}) {
+  return {
+    roundId: start.roundId, frame: sim.frame, serverTimeMs: start.startAtMs + at(sim.frame),
+    course: {
+      distance: sim.distance, spawned: sim.spawned, rngState: sim.rngState,
+      pipes: sim.pipes.map(p => ({ x: p.X, gapY: p.GapY, gap: p.Gap })),
+    },
+    players: [{ playerId: 1, name: 'Pilot', skin: 'default', x: sim.worldX(),
+      y: sim.birdY, v: sim.birdV, angle: sim.birdAngle, score: 0, inputAck: 0, ...bird }],
+  };
+}
+
+function worldAt(frame) {
+  const sim = new Sim(start.seed);
+  sim.multiplayer = true;
+  sim.state = PHASE.Countdown;
+  while (sim.frame < frame) sim.step();
+  return sim;
+}
+
+test('an alive checkpoint replays pending inputs, and an ack removes rejected prediction', () => {
+  const round = makeRound();
+  const server = worldAt(800);
+  server.birdY = 505;
+  server.setBirdVelocity(450);
+  assert.ok(round.reconcile(capture(server), at(800)));
+  assert.ok(round.sim.birdY > 506, 'the prediction crosses a collision boundary');
+  assert.equal(round.sim.state, PHASE.Playing, 'a predicted collision never locks input');
+  const flap = round.flap(at(801));
+  assert.equal(flap.seq, 1);
+  assert.equal(round.sim.birdV, -340, 'the player feels immediate feedback');
+  assert.equal(round.sim.birdAngle, -0.5);
+
+  while (server.frame < 820) server.step();
+  server.birdY = 260;
+  server.setBirdVelocity(35);
+  const live = capture(server);
+  assert.ok(round.reconcile(live, at(830)));
+  assert.deepEqual(round.pending, [flap]);
+  const target = round.sim.frame;
+  const withReplay = worldAt(820);
+  withReplay.birdY = server.birdY;
+  withReplay.setBirdVelocity(server.birdV);
+  while (withReplay.frame < target) {
+    if (withReplay.frame === Math.max(flap.frame, live.frame)) withReplay.flap();
+    withReplay.step();
+  }
+  assert.equal(round.sim.birdY, withReplay.birdY);
+  assert.equal(round.sim.birdV, withReplay.birdV);
+  assert.equal(round.sim.birdAngle, withReplay.birdAngle);
+
+  while (server.frame < target + 1) server.step();
+  const rejected = capture(server, { inputAck: flap.seq, score: 2 });
+  assert.ok(round.reconcile(rejected, at(server.frame)));
+  assert.deepEqual(round.pending, []);
+  while (server.frame < round.sim.frame) server.step();
+  assert.equal(round.sim.birdY, server.birdY);
+  assert.equal(round.sim.birdAngle, server.birdAngle);
+  assert.equal(round.sim.score, 2);
+  assert.equal(round.reconcile(live, at(server.frame)), false, 'ignore an older checkpoint');
+  assert.equal(round.reconcile({ ...rejected, roundId: 9 }, at(server.frame)), false);
+});
+
+test('a suspended client resumes from the new course and only confirmed death ends input', () => {
+  const round = makeRound();
+  const beforeGo = worldAt(COUNTDOWN - 2);
+  assert.ok(round.reconcile(capture(beforeGo), at(beforeGo.frame)));
+  assert.equal(round.flap(at(COUNTDOWN - 1)), null);
+  round.advance(at(36000));
+  assert.ok(round.sim.frame <= beforeGo.frame + TICK, 'cap unsupported speculation');
+  assert.equal(round.flap(at(36000)), null);
+
+  const server = worldAt(36000);
+  server.birdY = 250;
+  server.setBirdVelocity(0);
+  assert.ok(round.reconcile(capture(server), at(server.frame)));
+  while (server.frame < round.sim.frame) server.step();
+  assert.deepEqual(capture(round.sim).course, capture(server).course);
+  assert.ok(round.flap(at(server.frame)));
+  const death = capture(server, { deathFrame: server.frame - 4, y: 65, angle: 0.25, score: 4 });
+  assert.ok(round.reconcile(death, at(server.frame), true));
+  assert.equal(round.sim.state, PHASE.Dead);
+  assert.equal(round.sim.deathWorldX, death.players[0].x);
+  assert.equal(round.sim.birdY, 65);
+  assert.equal(round.sim.birdAngle, 0.25, 'the final pose comes from the server');
+  assert.equal(round.sim.score, 4);
+  assert.equal(round.flap(at(server.frame + 1)), null);
+});
+
+test('coalesced checkpoints keep distinct players and interpolate by tick', () => {
+  const ghosts = new Map();
+  const players = [
+    { playerId: 1, name: 'Bird', x: 100, y: 40, angle: -0.5 },
+    { playerId: 2, name: 'Bird', x: 100, y: 80, angle: -0.25 },
+  ];
+  updateGhosts(ghosts, { frame: 10, players });
+  updateGhosts(ghosts, { frame: 50,
+    players: [
+      { ...players[0], x: 140, y: 80, angle: 0.5 },
+      { ...players[1], x: 120, y: 120, angle: 0.75, deathFrame: 30 },
+    ] });
+  assert.deepEqual(ghostPosition(ghosts.get(1), 30), { x: 120, y: 60, angle: 0, dead: false });
+  assert.deepEqual(ghostPosition(ghosts.get(2), 20), { x: 110, y: 90, angle: 0, dead: false });
+  assert.deepEqual(ghostPosition(ghosts.get(2), 40), { x: 120, y: 110, angle: 0.5, dead: true });
+  assert.deepEqual(ghostPosition(ghosts.get(2), 70), { x: 120, y: 120, angle: 0.75, dead: true });
+  updateGhosts(ghosts, { frame: 60, players: [players[0]] });
+  assert.equal(ghosts.has(2), false);
+
+  const round = makeRound();
+  const first = round.renderFrame(1000);
+  round.clock.sample(1000, 1200, 6100);
+  assert.ok(round.renderFrame(1200) >= first);
+  const previous = round.renderFrame(1200);
+  round.clock.leadMs = 40;
+  assert.ok(round.renderFrame(1216) - previous <= 5, 'buffer changes do not teleport remote birds');
+});
+
+test('score feedback pulses on an increase, resets between runs, and respects reduced motion', () => {
+  const feedback = new ScoreFeedback();
+  const sim = { score: 0 };
+  assert.equal(feedback.update(sim, 0, true).progress, 1);
+  sim.score = 2;
+  assert.deepEqual(feedback.update(sim, 100, true), { delta: 2, progress: 0 });
+  assert.deepEqual(feedback.update(sim, 340, true), { delta: 2, progress: 0.5 });
+  assert.equal(feedback.update(sim, 580, true).progress, 1);
+  sim.score++;
+  assert.equal(feedback.update(sim, 600, false).progress, 1);
+  assert.equal(feedback.update(sim, 601, true).progress, 1);
+  assert.deepEqual(feedback.update({ score: 0 }, 602, true), { delta: 0, progress: 1 });
+});
+
+function orderedDelay(pattern) {
+  const queue = [];
+  let n = 0, through = 0;
+  return {
+    push(value, now) {
+      through = Math.max(through, now + pattern[n++ % pattern.length]);
+      queue.push({ at: through, value });
+    },
+    drain(now, deliver) {
+      while (queue.length && queue[0].at <= now) deliver(queue.shift().value);
+    },
+  };
+}
+
+async function localPort() {
+  const server = createServer().listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const port = server.address().port;
+  await new Promise(resolve => server.close(resolve));
+  return port;
+}
+
+test('browser predictor matches a live C# server through asymmetric latency and jitter',
+  { skip: !process.env.FLAPPY_LIVE_TEST, timeout: 25000 }, async t => {
+    const project = fileURLToPath(new URL('../FlappyServer/', import.meta.url));
+    const dll = join(project, 'bin', 'Debug', 'net8.0', 'FlappyServer.dll');
+    const data = await mkdtemp(join(tmpdir(), 'flappy-netcode-'));
+    const port = await localPort();
+    const child = spawn('dotnet', [dll], {
+      cwd: project,
+      stdio: 'ignore',
+      env: { ...process.env, PORT: String(port), LEADERBOARD_FILE: join(data, 'scores.json'),
+        ACCOUNTS_FILE: join(data, 'accounts.json'), CHAT_FILE: join(data, 'chat.json') },
+    });
+    const exited = once(child, 'exit');
+    const sockets = [];
+    t.after(async () => {
+      for (const socket of sockets) socket.close();
+      child.kill();
+      await exited;
+      await rm(data, { recursive: true, force: true });
+    });
+
+    const url = 'http://127.0.0.1:' + port;
+    for (let i = 0; ; i++) {
+      if (await fetch(url + '/health').then(r => r.ok, () => false)) break;
+      assert.ok(i < 80 && child.exitCode == null, 'the loopback server started');
+      await delay(40);
+    }
+
+    const clock = new ServerClock();
+    // Both queues preserve WebSocket order, including head-of-line blocking.
+    const up = orderedDelay([55, 135, 80, 65, 120, 95, 50]);
+    const down = orderedDelay([75, 40, 105, 45, 60, 85, 55]);
+    const socket = new WebSocket(url.replace('http', 'ws') + '/ws');
+    const peer = new WebSocket(url.replace('http', 'ws') + '/ws');
+    sockets.push(socket, peer);
+    await Promise.all(sockets.map(ws => once(ws, 'open')));
+    socket.onmessage = event => down.push(JSON.parse(event.data), performance.now());
+    const peerCheckpoints = new Map();
+    const checkpointKey = m => m.roundId + '/' + m.frame + '/' + m.serverTimeMs;
+    peer.onmessage = event => {
+      const m = JSON.parse(event.data);
+      if (m.type === 'roundState') peerCheckpoints.set(checkpointKey(m), m.players);
+    };
+    socket.send(JSON.stringify({ type: 'join', name: 'Pilot', version: MULTIPLAYER_VERSION }));
+    peer.send(JSON.stringify({ type: 'join', name: 'Wing', version: MULTIPLAYER_VERSION }));
+    await once(peer, 'message');
+
+    const probes = new Map();
+    const sentInputs = new Map();
+    let playerId, prediction, reference, state, result;
+    let tickMeasured = 0, sharedCheckpoints = 0;
+    let maxPosError = 0, maxVelocityError = 0, maxCourseError = 0, maxAngleError = 0;
+    let nextPing = 0, pingSeq = 0, readyAt = null, ready = false, passAt = null;
+    const deadline = performance.now() + 18500;
+
+    while (!result && performance.now() < deadline) {
+      const now = performance.now();
+      up.drain(now, m => {
+        if (m.type === 'ping') probes.set(m.t, m.sentAt);
+        socket.send(JSON.stringify(m));
+      });
+      down.drain(now, m => {
+        switch (m.type) {
+          case 'joined':
+            assert.equal(m.version, MULTIPLAYER_VERSION);
+            playerId = m.playerId;
+            readyAt = now + 1300;
+            break;
+          case 'pong':
+            clock.sample(probes.get(m.t), now, m.serverTimeMs);
+            probes.delete(m.t);
+            break;
+          case 'roundStart':
+            clock.observe(m.serverTimeMs, now);
+            prediction = new RoundPrediction(m, playerId, clock);
+            reference = new Sim(m.seed);
+            reference.multiplayer = true;
+            reference.startYOffset = m.startYOffset;
+            reference.reset();
+            reference.state = PHASE.Countdown;
+            break;
+          case 'roundState': {
+            state = m;
+            const peerBirds = peerCheckpoints.get(checkpointKey(m));
+            if (peerBirds) {
+              assert.deepEqual(m.players, peerBirds);
+              sharedCheckpoints++;
+            }
+            prediction.reconcile(m, now);
+            const own = m.players.find(p => p.playerId === playerId);
+            if (!own || own.deathFrame != null) break;
+            while (reference.frame < m.frame) {
+              if (sentInputs.has(reference.frame)) reference.flap();
+              reference.step();
+            }
+            maxPosError = Math.max(maxPosError, Math.abs(reference.birdY - own.y));
+            maxVelocityError = Math.max(maxVelocityError, Math.abs(reference.birdV - own.v));
+            maxCourseError = Math.max(maxCourseError, Math.abs(reference.distance - m.course.distance));
+            maxAngleError = Math.max(maxAngleError, Math.abs(reference.birdAngle - own.angle));
+            if (m.frame > COUNTDOWN && own.inputAck > 0) tickMeasured++;
+            if (own.score > 0) passAt ??= now;
+            break;
+          }
+          case 'roundResult':
+            result = m;
+            prediction.reconcile(m.state, now, true);
+            break;
+        }
+      });
+      if (playerId != null && now >= nextPing) {
+        nextPing = now + (ready ? 1000 : 190);
+        up.push({ type: 'ping', t: ++pingSeq, sentAt: now }, now);
+      }
+      if (!ready && readyAt != null && now >= readyAt) {
+        ready = true;
+        up.push({ type: 'ready', ready: true }, now);
+        peer.send(JSON.stringify({ type: 'ready', ready: true }));
+      }
+      if (prediction && !prediction.finished && (passAt == null || now - passAt < 1600)) {
+        prediction.advance(now);
+        const sim = prediction.sim;
+        const pipe = sim.pipes.find(p => p.X + PIPE_W > BIRD_X - BIRD_R);
+        const goal = pipe ? pipe.GapY + pipe.Gap / 2 + 15 : 300;
+        if (sim.birdY > goal && sim.birdV > -100) {
+          const input = prediction.flap(now);
+          if (input) {
+            sentInputs.set(input.frame, input.seq);
+            up.push(input, now);
+          }
+        }
+      }
+      await delay(5);
+    }
+    assert.ok(result && state, 'the real round completed');
+    assert.ok(result.standings[0].score > 0 && result.standings[0].playerId === playerId);
+    assert.ok(tickMeasured > 20, 'compare several seconds of authoritative snapshots');
+    assert.ok(sharedCheckpoints > 20, 'both clients get the same authoritative bird poses at each shared tick');
+    assert.ok(Math.max(maxPosError, maxVelocityError, maxCourseError, maxAngleError) < 1e-8,
+      'intended inputs and authoritative course match across runtimes: ' +
+      JSON.stringify({ maxPosError, maxVelocityError, maxCourseError, maxAngleError }));
+    const final = result.state.players.find(p => p.playerId === playerId);
+    assert.ok(result.state.frame - final.deathFrame >= TICK * 3 / 4);
+    assert.deepEqual(prediction.pending, []);
+    assert.equal(prediction.sim.state, PHASE.Dead);
+    assert.equal(prediction.sim.birdAngle, final.angle);
+  });

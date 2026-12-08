@@ -3,10 +3,11 @@ using System.Text.Json.Serialization;
 
 namespace FlappyCore;
 
-/// <summary>JSON-line protocol messages shared by client and server.</summary>
+/// <summary>JSON messages exchanged over the multiplayer WebSocket.</summary>
 public static class Protocol
 {
     public const int MaxPlayers = 8;
+    public const int MultiplayerVersion = 3;
 
     public static readonly JsonSerializerOptions Json = new()
     {
@@ -29,10 +30,13 @@ public static class Protocol
                 "score" => JsonSerializer.Deserialize<ScoreMsg>(line, Json),
                 "startRound" => new StartRoundMsg(),
                 "ready" => JsonSerializer.Deserialize<ReadyMsg>(line, Json),
-                "ghost" => JsonSerializer.Deserialize<GhostMsg>(line, Json),
+                "roundState" => JsonSerializer.Deserialize<RoundStateMsg>(line, Json),
+                "flapSound" => JsonSerializer.Deserialize<FlapSoundMsg>(line, Json),
                 "ping" => JsonSerializer.Deserialize<PingMsg>(line, Json),
+                "pong" => JsonSerializer.Deserialize<PongMsg>(line, Json),
                 "joined" => JsonSerializer.Deserialize<JoinedMsg>(line, Json),
                 "roundStart" => JsonSerializer.Deserialize<RoundStartMsg>(line, Json),
+                "roundCanceled" => JsonSerializer.Deserialize<RoundCanceledMsg>(line, Json),
                 "lobby" => JsonSerializer.Deserialize<LobbyMsg>(line, Json),
                 "roundResult" => JsonSerializer.Deserialize<RoundResultMsg>(line, Json),
                 "error" => JsonSerializer.Deserialize<ErrorMsg>(line, Json),
@@ -58,19 +62,15 @@ public static class Protocol
     {
         public override string Type => "join";
         public string Name { get; set; } = "";
+        public int Version { get; set; }
     }
     public class FlapMsg : Message
     {
         public override string Type => "flap";
-        /// <summary>Player name, so the server can relay flaps to everyone else.</summary>
-        public string Name { get; set; } = "";
-        /// <summary>
-        /// The sender's sim frame at the moment of the flap. The server replays
-        /// flaps into its own authoritative sim at the matching tick instead of
-        /// trusting client-reported positions, so this timestamp is what keeps
-        /// server and client birds in step.
-        /// </summary>
-        public long F { get; set; }
+        public int RoundId { get; set; }
+        public int Seq { get; set; }
+        /// <summary>Apply before advancing the simulation from this round frame.</summary>
+        public int Frame { get; set; }
     }
     public class ScoreMsg : Message
     {
@@ -92,32 +92,26 @@ public static class Protocol
         /// </summary>
         public bool Spectate { get; set; }
     }
-    /// <summary>
-    /// Server -> client: a player's live bird position. Positions are computed
-    /// by the server's own authoritative simulation (clients never report
-    /// positions), broadcast at 5 Hz, and smoothed client-side by interpolation.
-    /// </summary>
-    public class GhostMsg : Message
+    /// <summary>A complete checkpoint at a single simulation frame.</summary>
+    public class RoundStateMsg : Message
     {
-        public override string Type => "ghost";
-        public string Name { get; set; } = "";
-        public int Y { get; set; }
-        public bool Dead { get; set; }
-        /// <summary>Current score, so the sidebar can show dead players' scores live.</summary>
-        public int Score { get; set; }
-        /// <summary>World X of the bird (frozen at the death spot once dead),
-        /// so survivors see the dead bird stay where it died.</summary>
-        public double X { get; set; }
-        /// <summary>The server sim's frame when this snapshot was taken. The
-        /// client compares it against its own frame to measure how far its
-        /// prediction has drifted behind the authoritative sim, and fast-forwards
-        /// its world (pipes, score) when it falls behind. In healthy sync the
-        /// round-start skew and the network latency cancel, so this delta hovers
-        /// near zero; a growing delta means the client is lagging.</summary>
-        public long Frame { get; set; }
-        /// <summary>Equipped bird skin id (server fills this from the client's
-        /// account, so ghosts render in the right colors).</summary>
-        public string? Skin { get; set; }
+        public override string Type => "roundState";
+        public int RoundId { get; set; }
+        public int Frame { get; set; }
+        public long ServerTimeMs { get; set; }
+        public required CourseState Course { get; set; }
+        public required BirdState[] Players { get; set; }
+    }
+
+    public sealed record CourseState(double Distance, int Spawned, int RngState, PipeState[] Pipes);
+    public sealed record PipeState(double X, double GapY, double Gap);
+    public sealed record BirdState(int PlayerId, string Name, string Skin, double X, double Y,
+        double V, double Angle, int Score, int? DeathFrame, int InputAck);
+
+    public class FlapSoundMsg : Message
+    {
+        public override string Type => "flapSound";
+        public int RoundId { get; set; }
     }
 
     // ---- server -> client ----
@@ -125,11 +119,12 @@ public static class Protocol
     {
         public override string Type => "joined";
         public int PlayerId { get; set; }
-        public int RoundDelayMs { get; set; }
+        public int Version { get; set; }
     }
     public class RoundStartMsg : Message
     {
         public override string Type => "roundStart";
+        public int RoundId { get; set; }
         /// <summary>
         /// Shared round seed. MUST stay within 32 bits (>= 0): the browser
         /// parses JSON numbers as float64, which only represents integers up
@@ -139,12 +134,11 @@ public static class Protocol
         /// </summary>
         public long Seed { get; set; }
         /// <summary>
-        /// The server sim's frame at send time: 0 for a fresh round start,
-        /// &gt; 0 when a spectator/mid-round joiner catches up to a round
-        /// already in progress (the client fast-forwards its own sim that
-        /// many ticks so the course lines up with the ghosts).
+        /// Server monotonic time at frame zero. GO is CountdownTicks later.
         /// </summary>
-        public long Frame { get; set; }
+        public long StartAtMs { get; set; }
+        public long ServerTimeMs { get; set; }
+        public bool Spectating { get; set; }
         /// <summary>
         /// This player's start-height offset, chosen by the SERVER (never the
         /// client) so the authoritative sim and the client sim start at the
@@ -157,9 +151,15 @@ public static class Protocol
         public override string Type => "lobby";
         public List<PlayerInfo> Players { get; set; } = new();
     }
+    public class RoundCanceledMsg : Message
+    {
+        public override string Type => "roundCanceled";
+        public int RoundId { get; set; }
+    }
     public class RoundResultMsg : Message
     {
         public override string Type => "roundResult";
+        public required RoundStateMsg State { get; set; }
         public List<PlayerInfo> Standings { get; set; } = new();
         public int NextRoundInMs { get; set; }
     }
@@ -169,14 +169,7 @@ public static class Protocol
         public string Reason { get; set; } = "";
     }
 
-    /// <summary>
-    /// Client -> server: latency probe, echoed back verbatim as a
-    /// <see cref="PongMsg"/>. Half the round trip estimates the one-way
-    /// delay, which is exactly how stale a ghost snapshot is when it lands
-    /// (snapshots are captured at send time) — the client uses it to
-    /// extrapolate the server's altitude to "now" instead of guessing a
-    /// fixed staleness.
-    /// </summary>
+    /// <summary>Client clock probe. The server stamps receipt in its monotonic clock.</summary>
     public class PingMsg : Message
     {
         public override string Type => "ping";
@@ -187,6 +180,7 @@ public static class Protocol
     {
         public override string Type => "pong";
         public long T { get; set; }
+        public long ServerTimeMs { get; set; }
     }
 
     public class PlayerInfo
