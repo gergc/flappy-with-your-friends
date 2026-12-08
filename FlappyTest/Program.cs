@@ -53,6 +53,37 @@ async Task AutoFlyAsync(WsClient cl, long seed, int startYOffset, int flyMs, Can
     }
 }
 
+// Fly two sims with the same flap script; return whether they stayed
+// bit-identical (course, score, state) for the whole run. This is exactly
+// what MP relies on: the client's local sim — seeded from the seed that
+// crossed the wire — must match the server's authoritative sim frame for
+// frame, or the client dies on pipes it never saw.
+static bool CoursesIdentical(long seedA, long seedB, int ticks)
+{
+    var a = new GameSim(seedA);
+    var b = new GameSim(seedB);
+    a.BeginMultiplayerRound(seedA);
+    b.BeginMultiplayerRound(seedB);
+    for (int i = 0; i < ticks; i++)
+    {
+        if (i % 8 == 0 && a.State == GameSim.Phase.Playing && a.BirdY > 280)
+        {
+            a.Flap(); b.Flap();
+        }
+        a.Step(); b.Step();
+        if (a.State == GameSim.Phase.Dead && b.State == GameSim.Phase.Dead) break;
+    }
+    if (a.Pipes.Count != b.Pipes.Count) return false;
+    for (int i = 0; i < a.Pipes.Count; i++)
+    {
+        var pa = a.Pipes[i]; var pb = b.Pipes[i];
+        if (Math.Abs(pa.X - pb.X) > 1e-9 || Math.Abs(pa.GapY - pb.GapY) > 1e-9
+            || Math.Abs(pa.Gap - pb.Gap) > 1e-9 || pa.Passed != pb.Passed) return false;
+    }
+    return a.Score == b.Score && a.Frame == b.Frame
+        && (a.State == GameSim.Phase.Dead) == (b.State == GameSim.Phase.Dead);
+}
+
 // ============ 1. sim: determinism, ramp, countdown, spectate ============
 
 // Gentle autopilot: flap when sinking below a target height so the bird
@@ -115,6 +146,25 @@ async Task AutoFlyAsync(WsClient cl, long seed, int startYOffset, int flyMs, Can
     double y0 = s.BirdY, d0 = s.Distance;
     for (int i = 0; i < 240; i++) s.Step();
     Check(s.Distance > d0 && Math.Abs(s.BirdY - y0) < 1e-9, "spectate: world scrolls, dead bird frozen");
+}
+
+// ============ 1b. MP seed integrity: the seed crosses the wire as a JSON number ============
+// Browsers parse JSON numbers as float64, so any seed above 2^53 loses its
+// low bits in JSON.parse. The mulberry32 stream is seeded from the seed's
+// low 32 bits, so a corrupted seed makes every client generate a DIFFERENT
+// pipe course than the server's authoritative sim — the "I threaded the gap
+// perfectly but still died in MP" defect. A 32-bit seed survives the round
+// trip exactly and, since the sim only ever consumes 32 bits, loses nothing.
+{
+    long big = 5_238_914_721_383_456_789;            // what NextInt64 returns ~99.9% of the time
+    long viaJson = (long)(double)big;                // what JSON.parse yields in the browser
+    Check(viaJson != big, "a 64-bit seed does NOT survive JSON/float64 (the hazard)");
+    Check(!CoursesIdentical(big, viaJson, 240 * 5),
+        "a corrupted seed flies a different course than the server's");
+
+    long low32 = unchecked((long)(uint)big);         // the low 32 bits — what the server must send
+    Check(CoursesIdentical(big, low32, 240 * 5),
+        "masking a seed to 32 bits loses nothing — identical course");
 }
 
 // ============ 2. soundtrack assets ============
@@ -199,6 +249,17 @@ async Task AutoFlyAsync(WsClient cl, long seed, int startYOffset, int flyMs, Can
     Check(ra.GetProperty("seed").GetInt64() == rb.GetProperty("seed").GetInt64(), "both clients get the same round seed");
     Check(ra.TryGetProperty("startYOffset", out _) && rb.TryGetProperty("startYOffset", out _),
         "roundStart carries the server-chosen start offset");
+
+    // Regression: "dies in MP despite perfect flying". The wire seed must
+    // survive the browser's JSON.parse bit-for-bit — JS numbers are float64,
+    // exact only up to 2^53. A corrupted seed makes the client's sim diverge
+    // from the server's authoritative sim, so a perfectly flown round ends
+    // dead on a pipe the client never saw.
+    long wireSeed = ra.GetProperty("seed").GetInt64();
+    Check((long)(double)wireSeed == wireSeed,
+        "round seed survives the browser's JSON.parse exactly");
+    Check(CoursesIdentical(wireSeed, (long)(double)wireSeed, 240 * 8),
+        "the client's post-JSON-parse seed flies the identical course");
 
     // A late joiner mid-round must NOT block the round from ending — this
     // used to hang everyone on the "round over" screen forever.

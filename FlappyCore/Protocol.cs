@@ -115,6 +115,13 @@ public static class Protocol
     public class RoundStartMsg : Message
     {
         public override string Type => "roundStart";
+        /// <summary>
+        /// Shared round seed. MUST stay within 32 bits (>= 0): the browser
+        /// parses JSON numbers as float64, which only represents integers up
+        /// to 2^53 exactly — a larger seed loses its low bits in JSON.parse
+        /// and every client would generate a different course than the
+        /// server's authoritative sim.
+        /// </summary>
         public long Seed { get; set; }
         /// <summary>
         /// This player's start-height offset, chosen by the SERVER (never the

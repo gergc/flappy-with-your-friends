@@ -191,7 +191,16 @@ public class GameHub
             if (_roundActive || _clients.Count == 0 || !_clients.All(c => c.Ready)) return;
             _roundActive = true;
             round = ++_roundId;
-            seed = Random.Shared.NextInt64();
+            // 32-bit seed, never a full 64-bit one: the seed crosses the wire
+            // as a JSON number, and browsers parse JSON numbers as float64 —
+            // exact only up to 2^53. A 64-bit seed loses its low bits in
+            // JSON.parse, so every client's mulberry32 stream (seeded from the
+            // low 32 bits) diverged from the server's authoritative sim: the
+            // client flew one pipe course while the server killed the bird on
+            // another — "perfect pipe threading still dies in MP". The sim only
+            // ever consumes 32 bits (GameSim.MakeRngSeed), so masking loses
+            // nothing and the value survives the round trip bit-for-bit.
+            seed = (uint)Random.Shared.NextInt64();
             // Only players present at round start can block round-end; anyone
             // who joins mid-round spectates until the next one.
             foreach (var c in _clients)
