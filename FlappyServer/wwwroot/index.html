@@ -132,13 +132,14 @@
             <option value="race">Race</option>
             <option value="endurance">Endurance Co-op</option>
           </select></label>
-          <!-- admins only (red): start the round now — empty lobby or
-               not-yet-ready players included -->
-          <button id="btn-force-start-ru" class="glossy danger" hidden
-            title="Admin: start the round now, regardless of ready state">Force Start</button>
           <button id="btn-join-next-ru" class="glossy alt" hidden>Join next game</button>
           <button id="btn-readyup" class="glossy alt">Not Ready</button>
           <button id="btn-spectate" class="glossy">Spectate</button>
+          <!-- admins only (red): tucked under Spectate so the everyday player
+               actions stay together — start the round now, empty lobby or
+               not-yet-ready players included -->
+          <button id="btn-force-start-ru" class="glossy danger" hidden
+            title="Admin: start the round now, regardless of ready state">Force Start</button>
           <div class="results-subrow">
             <button id="btn-settings-ru" class="results-menu-btn" title="Settings">⚙ Settings</button>
             <button id="btn-readyup-menu" class="results-menu-btn">Main Menu</button>
@@ -203,6 +204,7 @@
     </form>
     <p id="admin-err" class="err" role="alert"></p>
     <div class="menu-buttons">
+      <button id="btn-admin-clear-chat" class="glossy danger" title="Admin: wipe the entire global chat history">Clear Chat</button>
       <button id="btn-admin-back" class="glossy">Back</button>
     </div>
   </div>

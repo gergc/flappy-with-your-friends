@@ -134,6 +134,21 @@ public static class Bootstrap
 
         app.MapPost("/api/chat", (Func<HttpContext, Task<IResult>>)(ctx => PostChatAsync(ctx, chat, accounts)));
 
+        // Admins-only moderation: wipe the entire chat transcript. Every
+        // connected client repaints to the empty log for free — the clear bumps
+        // the same version counter a new message does, so the SSE streams and
+        // the polling fallback both pick it up. Chat/Accounts are captured by
+        // closure (not DI parameters) like every other endpoint here — they
+        // are not registered services.
+        app.MapPost("/api/chat/clear", (HttpContext ctx) =>
+        {
+            var name = ResolveAccountName(ctx, accounts);
+            if (name is null) return Results.Unauthorized();
+            if (!accounts.IsAdmin(name)) return Results.Json(new { error = "Admins only." }, statusCode: StatusCodes.Status403Forbidden);
+            chat.Clear();
+            return Results.Ok();
+        });
+
         // Live chat push (server-sent events): a friend's message reaches every
         // open client the moment it lands, instead of waiting for the next
         // poll. The client keeps a slow polling fallback for networks that

@@ -406,6 +406,25 @@ $('btn-admin').addEventListener('click', showAdmin);
 $('btn-admin-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
 $('admin-form').addEventListener('submit', e => { e.preventDefault(); addAdmin(); });
 
+// Wipe the entire chat history (admins only, server re-checks). Confirmed
+// first — there is no undo. The clear bumps the server's chat version, so
+// every open client's stream/poll repaints to the empty transcript.
+$('btn-admin-clear-chat').addEventListener('click', async () => {
+  if (!confirm('Clear ALL chat history? This cannot be undone.')) return;
+  const btn = $('btn-admin-clear-chat');
+  btn.disabled = true;
+  try {
+    const res = await fetch('/api/chat/clear', { method: 'POST' });
+    if (res.ok) showToast('Chat history cleared');
+    else $('admin-err').textContent = res.status === 401
+      ? 'Sign in as an admin to clear the chat.'
+      : 'Could not clear the chat.';
+  } catch {
+    $('admin-err').textContent = 'Could not reach the server.';
+  }
+  btn.disabled = false;
+});
+
 // ---------- leaderboard ----------
 const leaderboardButtons = [...$('lb-categories').querySelectorAll('button')];
 const leaderboardNumber = new Intl.NumberFormat();
