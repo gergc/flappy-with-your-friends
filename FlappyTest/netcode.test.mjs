@@ -280,35 +280,65 @@ test('a flap drives one downstroke and recovery, then returns to the resting win
   assert.equal(solo.flapFrame, null);
 });
 
-test('the title picks three to six clouds, keeps their layout stable, and animates wings more slowly', t => {
-  let random = 0.01;
-  t.mock.method(Math, 'random', () => random);
+test('the title picks five to ten clouds with varied heights and drift in both directions', t => {
+  let random = () => 0.01;
+  t.mock.method(Math, 'random', () => random());
   const canvas = { getContext: () => null };
   const sparse = new WorldRenderer(canvas, { transparent: true });
-  random = 0.95;
+  random = () => 0.95;
   const dense = new WorldRenderer(canvas, { transparent: true });
-  assert.equal(sparse.titleClouds.length, 3);
-  assert.equal(dense.titleClouds.length, 6);
-  assert.notEqual(sparse.titleClouds[0].y, dense.titleClouds[0].y);
+  assert.equal(sparse.titleClouds.length, 5);
+  assert.equal(dense.titleClouds.length, 10);
+  for (const scene of [sparse, dense]) {
+    assert.ok(scene.titleClouds.some(c => c.speed < 0));
+    assert.ok(scene.titleClouds.some(c => c.speed > 0));
+  }
+  let sample = 0;
+  random = () => (++sample * 37 % 101) / 101;
+  const scattered = new WorldRenderer(canvas, { transparent: true });
+  assert.ok(new Set(scattered.titleClouds.map(c => c.y)).size > 1);
 
   const width = 320;
-  sparse.drawMenuForeground(width, 0);
-  const clouds = sparse.objects.slice(2, 5);
-  const resting = birdModel('cardinal');
-  assert.equal(sparse.objects[5].mesh, resting);
-
-  sparse.drawMenuForeground(width, 0.35);
-  assert.equal(wingBeat(TICK * 0.35, 0), 0);
-  assert.notEqual(sparse.objects[5].mesh, resting, 'the title is still recovering at 350 ms');
-  sparse.drawMenuForeground(width, 0.35, false);
-  assert.equal(sparse.objects[5].mesh, resting, 'reduced motion draws resting wings at the same phase');
-
-  sparse.drawMenuForeground(width, 2);
-  for (const [i, cloud] of sparse.objects.slice(2, 5).entries()) {
-    assert.equal(cloud.y, clouds[i].y);
-    assert.ok(cloud.x > 0 && cloud.x < width);
-    assert.ok(Math.abs(cloud.x - clouds[i].x) > 0 && Math.abs(cloud.x - clouds[i].x) < 12);
+  function visibleClouds(time) {
+    sparse.drawMenuForeground(width, time);
+    return sparse.objects.slice(2, -6).filter(c => c.x >= 0 && c.x < width);
   }
+  const clouds = visibleClouds(0);
+  const moved = visibleClouds(0.75);
+  assert.equal(moved.length, 5);
+  for (const [i, cloud] of moved.entries()) {
+    assert.equal(cloud.y, clouds[i].y);
+    assert.equal(Math.sign(cloud.x - clouds[i].x), Math.sign(sparse.titleClouds[i].speed));
+  }
+  const first = sparse.titleClouds[0];
+  const seam = width * (1 - first.position) / first.speed;
+  for (const time of [seam - 0.1, seam + 0.1]) {
+    assert.equal(visibleClouds(time).length, 5);
+    assert.equal(Math.abs(sparse.objects[2].x - sparse.objects[3].x), width,
+      'a cloud crossing the edge also draws its clipped portion on the opposite edge');
+  }
+});
+
+test('the title birds lift during slower flaps, glide down, and repeat sooner', () => {
+  const scene = new WorldRenderer({ getContext: () => null }, { transparent: true });
+  function pose(time, animate = true) {
+    scene.drawMenuForeground(320, time, animate);
+    return scene.objects.at(-6);
+  }
+  const resting = birdModel('cardinal');
+  const start = pose(0);
+  const lifting = pose(0.2);
+  const crest = pose(0.42);
+  const gliding = pose(0.75);
+  assert.equal(start.mesh, resting);
+  assert.notEqual(lifting.mesh, resting);
+  assert.ok(crest.y < lifting.y && lifting.y < start.y);
+  assert.ok(lifting.angle < 0 && gliding.angle > 0);
+  assert.ok(gliding.y > crest.y && gliding.y < start.y);
+  assert.equal(gliding.mesh, resting);
+  const nextBeat = pose(1.2);
+  assert.notEqual(nextBeat.mesh, resting, 'the next stroke starts sooner than on the prior title build');
+  assert.equal(pose(1.2, false).mesh, resting);
 });
 
 test('rounded meshes share lighting at their seams and retain hard edges at pipe caps', () => {

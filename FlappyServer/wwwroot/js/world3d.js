@@ -6,7 +6,8 @@ const FLOOR = H - GROUND;
 const RIM_HEIGHT = 19;
 const TUBE_INSET = 12;
 const TITLE_SKINS = ['cardinal', 'pigeon', 'albatross', 'default', 'quetzalcoatlus', 'robin'];
-const TITLE_WING_SPEED = 0.4;
+const TITLE_WING_SPEED = 0.55;
+const TITLE_LIFT_SECONDS = 0.42;
 const SUN_DEPTH = -350;
 const SPRITE_VARIANTS = 12;
 const sky = new Float32Array([
@@ -54,16 +55,22 @@ const rim = makeMesh(m => m.cylinder(33, 21, '#7bc792'));
 const band = makeMesh(m => m.cylinder(31, 19, '#2b806b'));
 
 function makeTitleClouds() {
-  const count = 3 + Math.floor(Math.random() * 4);
-  // Randomize within horizontal lanes so even a narrow screen gets clouds
-  // spread across the sky. Keep their drift inside those lanes.
-  return Array.from({ length: count }, (_, i) => ({
+  const count = 5 + Math.floor(Math.random() * 6);
+  // Spread the starting positions across the sky. Each cloud keeps its own
+  // height, speed and direction as it drifts across the title screen.
+  const clouds = Array.from({ length: count }, (_, i) => ({
     position: (i + 0.25 + Math.random() * 0.5) / count,
-    y: 70 + Math.random() * 160,
-    size: 0.58 + Math.random() * 0.38,
-    rate: 0.07 + Math.random() * 0.06,
-    phase: Math.random() * Math.PI * 2,
+    y: 64 + Math.random() * 172,
+    size: 0.5 + Math.random() * 0.36,
+    speed: (4 + Math.random() * 8) * (Math.random() < 0.5 ? -1 : 1),
   }));
+  if (clouds.every(c => Math.sign(c.speed) === Math.sign(clouds[0].speed)))
+    clouds[Math.floor(Math.random() * count)].speed *= -1;
+  return clouds;
+}
+
+function wrap(value, size) {
+  return ((value % size) + size) % size;
 }
 
 function shader(gl, type, source) {
@@ -165,7 +172,6 @@ export class WorldRenderer {
     this.add(sky, 0, 1250 * DEPTH_Y, -1250, width, H);
     if (sunTime != null) this.addSun(width, sunTime);
     const tile = 285;
-    const wrap = (n, size) => ((n % size) + size) % size;
     for (let x = -270 - wrap(cameraX * 0.14, tile); x < width + 240; x += tile) {
       this.add(distantHill, x + 167, 551, -410, 174, 102, 46);
       this.add(hill, x + 48, 566, -220, 186, 100, 55);
@@ -190,23 +196,30 @@ export class WorldRenderer {
   drawMenuForeground(width, time, animate = true) {
     this.objects.length = 0;
     this.addSun(width, time, 0.87);
-    const margin = Math.min(44, width * 0.18);
-    const span = width - margin * 2;
     const cloudDepth = -188;
-    for (const { position, y, size, rate, phase } of this.titleClouds) {
-      const drift = Math.sin(time * rate + phase) * 0.23 / this.titleClouds.length;
-      this.add(cloud, margin + span * (position + drift), y - cloudDepth * DEPTH_Y, cloudDepth,
-        size, size * 0.82, size);
+    for (const { position, y, size, speed } of this.titleClouds) {
+      const x = wrap(width * position + time * speed, width);
+      const height = y - cloudDepth * DEPTH_Y;
+      this.add(cloud, x, height, cloudDepth, size, size * 0.82, size);
+      // Draw the clipped remainder on the opposite edge so wrapping doesn't pop.
+      if (x < 54 * size) this.add(cloud, x + width, height, cloudDepth, size, size * 0.82, size);
+      if (x + 67 * size > width) this.add(cloud, x - width, height, cloudDepth, size, size * 0.82, size);
     }
     const path = width + 104;
     for (let i = 0; i < TITLE_SKINS.length; i++) {
       const x = ((time * (36 + i * 5) + i * path / TITLE_SKINS.length) % path) - 52;
-      const y = 112 + (i % 3) * 118 + Math.sin(time * 1.24 + i) * 12;
       const size = i % 2 ? 0.72 : 1.04;
-      const cycle = (time + i * 0.41) % (1.85 + (i % 3) * 0.2);
+      const period = 1.08 + (i % 3) * 0.16;
+      const cycle = (time + i * 0.41) % period;
+      const lifting = cycle < TITLE_LIFT_SECONDS;
+      const progress = lifting ? cycle / TITLE_LIFT_SECONDS
+        : (cycle - TITLE_LIFT_SECONDS) / (period - TITLE_LIFT_SECONDS);
+      const easing = (1 - Math.cos(progress * Math.PI)) / 2;
+      const lift = 13 * (lifting ? easing : 1 - easing);
+      const y = 112 + (i % 3) * 118 - lift;
+      const pitch = (lifting ? -0.15 : 0.1) * Math.sin(progress * Math.PI);
       const wing = animate ? wingBeat(cycle * TICK * TITLE_WING_SPEED, 0) : 0;
-      this.add(birdModel(TITLE_SKINS[i], false, wing), x, y, -16 + i * 3,
-        size, size, size, Math.sin(time * 1.24 + i) * 0.18);
+      this.add(birdModel(TITLE_SKINS[i], false, wing), x, y, -16 + i * 3, size, size, size, pitch);
     }
     this.paint(width);
   }
