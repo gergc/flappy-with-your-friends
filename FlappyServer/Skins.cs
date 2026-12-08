@@ -4,7 +4,7 @@ namespace FlappyServer;
 /// The bird-skin catalog. Every skin has an id the client renders and an
 /// unlock level: the account must be at least that level to equip it. The
 /// client fetches this list over GET /api/skins, so adding a skin here (and a
-/// matching palette in wwwroot/js/render.js) is all the server needs.
+/// matching model in wwwroot/js/birds.js) is all the server needs.
 /// </summary>
 public sealed record SkinInfo(string Id, string Name, int UnlockLevel);
 

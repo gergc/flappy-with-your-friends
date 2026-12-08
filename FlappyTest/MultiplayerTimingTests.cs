@@ -94,7 +94,110 @@ internal static class MultiplayerTimingTests
         }
     }
 
+    public static async Task CheckEndurance(Action<bool, string> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(18));
+        var token = timeout.Token;
+        using var first = new TestSocket();
+        using var second = new TestSocket();
+        using var spectator = new TestSocket();
+        var store = Directory.CreateTempSubdirectory("flappy-endurance-");
+        var leaderboard = new Leaderboard(Path.Combine(store.FullName, "scores.json"));
+        var hub = new GameHub(_ => { }, leaderboard, new Accounts(Path.Combine(store.FullName, "accounts.json")));
+        var sessions = new[] { hub.HandleAsync(first), hub.HandleAsync(second), hub.HandleAsync(spectator) };
+        async Task<int> Join(TestSocket socket, string name)
+        {
+            socket.Input(new Protocol.JoinMsg { Name = name, Version = Protocol.MultiplayerVersion });
+            return (await socket.Receive("joined", token)).GetProperty("playerId").GetInt32();
+        }
+
+        try
+        {
+            int firstId = await Join(first, "Pilot");
+            int secondId = await Join(second, "Crew");
+            int spectatorId = await Join(spectator, "Watcher");
+            spectator.Input(new Protocol.ReadyMsg { Spectate = true });
+            await spectator.Receive("lobby", token,
+                m => m.GetProperty("players").EnumerateArray().Any(p => p.GetProperty("spectator").GetBoolean()));
+            second.Input(new Protocol.SetModeMsg { Mode = Protocol.Endurance });
+            second.Input(new Protocol.ReadyMsg { Ready = true });
+            var lobby = await first.Receive("lobby", token, m => m.GetProperty("players").EnumerateArray().Any(p =>
+                p.GetProperty("playerId").GetInt32() == secondId && p.GetProperty("ready").GetBoolean()));
+            check(lobby.GetProperty("mode").GetString() == Protocol.Race, "only the lobby host can change the mode");
+            first.Input(new Protocol.SetModeMsg { Mode = Protocol.Endurance });
+            lobby = await first.Receive("lobby", token, m => m.GetProperty("mode").GetString() == Protocol.Endurance);
+            check(lobby.GetProperty("players").EnumerateArray().All(p => !p.GetProperty("ready").GetBoolean()),
+                "a mode change resets readiness");
+
+            first.Input(new Protocol.ReadyMsg { Ready = true });
+            second.Input(new Protocol.ReadyMsg { Ready = true });
+            var start = await first.Receive("roundStart", token);
+            await second.Receive("roundStart", token);
+            var watch = await spectator.Receive("roundStart", token);
+            var initial = await first.Receive("roundState", token);
+            int roundId = start.GetProperty("roundId").GetInt32();
+            check(start.GetProperty("mode").GetString() == Protocol.Endurance && watch.GetProperty("spectating").GetBoolean()
+                && Pilot(initial) == firstId && Epoch(initial) == 1 && initial.GetProperty("players").GetArrayLength() == 1,
+                "Endurance has one shared bird, an initial pilot, and a spectator slot");
+
+            first.Input(new Protocol.PassControlMsg { RoundId = roundId, ControlEpoch = 1, PlayerId = spectatorId });
+            second.Input(new Protocol.PassControlMsg { RoundId = roundId, ControlEpoch = 1, PlayerId = firstId });
+            first.Input(new Protocol.PassControlMsg { RoundId = roundId, ControlEpoch = 1, PlayerId = secondId });
+            var passed = await first.Receive("roundState", token, s => Epoch(s) >= 2);
+            check(Epoch(passed) == 2 && Pilot(passed) == secondId && Frame(passed) < GameSim.CountdownTicks,
+                "only the current pilot can pass to a teammate, including during countdown");
+
+            const int planned = GameSim.CountdownTicks + 26;
+            await second.Receive("roundState", token, s => Frame(s) >= GameSim.CountdownTicks - 45);
+            second.Input(new Protocol.FlapMsg { RoundId = roundId, ControlEpoch = 2, Seq = 1, Frame = planned });
+            second.Input(new Protocol.PassControlMsg { RoundId = roundId, ControlEpoch = 2, PlayerId = firstId });
+            await first.Receive("roundState", token, s => Epoch(s) == 3);
+            var canceled = await first.Receive("roundState", token, s => Frame(s) > planned);
+            check(Pilot(canceled) == firstId && Bird(canceled, firstId).GetProperty("inputAck").GetInt32() == 0
+                && Bird(canceled, firstId).GetProperty("v").GetDouble() > 0,
+                "handoff clears a future flap from the old pilot and keeps the same bird");
+
+            first.Input(new Protocol.FlapMsg { RoundId = roundId, ControlEpoch = 1, Seq = 1, Frame = Frame(canceled) });
+            spectator.Input(new Protocol.FlapMsg { RoundId = roundId, ControlEpoch = 3, Seq = 1, Frame = Frame(canceled) });
+            first.Input(new Protocol.PingMsg { T = 38 });
+            spectator.Input(new Protocol.PingMsg { T = 39 });
+            await first.Receive("pong", token);
+            await spectator.Receive("pong", token);
+            var unchanged = await first.Receive("roundState", token, s => Frame(s) > Frame(canceled));
+            check(Bird(unchanged, firstId).GetProperty("inputAck").GetInt32() == 0
+                && Bird(unchanged, firstId).GetProperty("v").GetDouble() > 0,
+                "stale epochs and spectator flaps cannot move the shared bird");
+            first.Input(new Protocol.FlapMsg { RoundId = roundId, ControlEpoch = 3, Seq = 1, Frame = Frame(unchanged) });
+            var flown = await first.Receive("roundState", token,
+                s => Bird(s, firstId).GetProperty("inputAck").GetInt32() == 1 && Frame(s) > Frame(canceled));
+            check(Bird(flown, firstId).GetProperty("v").GetDouble() < 0,
+                "only a flap in the pilot’s current control epoch changes the shared bird");
+
+            first.Dispose();
+            var takeover = await second.Receive("roundState", token, s => Epoch(s) == 4);
+            check(Pilot(takeover) == secondId && Bird(takeover, firstId).GetProperty("inputAck").GetInt32() == 0
+                && Frame(takeover) >= Frame(flown), "pilot disconnect hands off without restarting the run");
+            var result = await spectator.Receive("roundResult", token);
+            var state = result.GetProperty("state");
+            check(state.GetProperty("players").GetArrayLength() == 1
+                && Bird(state, firstId).TryGetProperty("deathFrame", out _)
+                && result.GetProperty("standings").EnumerateArray().Select(p => p.GetProperty("playerId").GetInt32())
+                    .SequenceEqual(new[] { secondId })
+                && leaderboard.Top(10).Count == 0, "one crash ends the team run and leaves the Race leaderboard alone");
+        }
+        finally
+        {
+            first.Dispose();
+            second.Dispose();
+            spectator.Dispose();
+            await Task.WhenAll(sessions).WaitAsync(token);
+            store.Delete(recursive: true);
+        }
+    }
+
     private static int Frame(JsonElement state) => state.GetProperty("frame").GetInt32();
+    private static int Epoch(JsonElement state) => state.GetProperty("team").GetProperty("controlEpoch").GetInt32();
+    private static int Pilot(JsonElement state) => state.GetProperty("team").GetProperty("pilotId").GetInt32();
 
     private static JsonElement Bird(JsonElement state, int id) =>
         state.GetProperty("players").EnumerateArray().Single(p => p.GetProperty("playerId").GetInt32() == id);

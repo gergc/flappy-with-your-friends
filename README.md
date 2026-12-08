@@ -11,10 +11,17 @@ accounts (username + password) are optional: sign in to fly under your
 account name everywhere, or stay a guest with the remembered cookie name. An
 all-time leaderboard tracks the furthest flyer (single player and multiplayer
 share it), and your name is remembered in a cookie so returning players keep
-it.
+it. The side-on 3D course and species-inspired bird models use the original
+controls and collision geometry.
+
+In multiplayer, the lobby host chooses **Race** or **Endurance Co-op** before
+readying up. Endurance starts with at least two players and gives everyone
+one bird and one score. The pilot can select a teammate and use **Pass
+control** at any time before a crash. The course stays at its starting speed,
+gap and spacing for the entire run. Team runs have their own round result.
 
 One Docker container is the whole game: an ASP.NET Core app serving the web
-client (canvas + WebAudio) and the WebSocket lobby server on a single port.
+client (WebGL + WebAudio) and the WebSocket lobby server on a single port.
 The soundtrack is procedurally synthesized by the same C# synth the original
 desktop builds used, pre-rendered into the image with baked-in seamless loop
 points; the difficulty ramp crossfades the music tempo mid-round.

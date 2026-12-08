@@ -108,7 +108,8 @@ public class GameSim
     private double _distance;
 
     /// <summary>Difficulty level: +1 every 4 pipes spawned.</summary>
-    public int Level => _spawned / 4;
+    public bool FixedDifficulty { get; init; }
+    public int Level => FixedDifficulty ? 0 : _spawned / 4;
     /// <summary>Current pipe speed (capped at +80% over base).</summary>
     public double Speed => PipeSpeed * (1 + Math.Min(0.8, Level * 0.08));
     /// <summary>Current gap height (floor 110 px vs base 160).</summary>

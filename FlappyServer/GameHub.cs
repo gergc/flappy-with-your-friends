@@ -21,6 +21,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private int _nextRoundId;
     private Round? _round;
     private bool _startScheduled;
+    private string _mode = Protocol.Race;
 
     private sealed class Client(int id, string name, string? accountName, GameOutbox outbox)
     {
@@ -42,11 +43,17 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         };
     }
 
-    private sealed class Round(int id, long seed, long startAtMs)
+    private sealed class Round(int id, long seed, long startAtMs, string mode)
     {
         public int Id { get; } = id;
         public long Seed { get; } = seed;
         public long StartAtMs { get; } = startAtMs;
+        public string Mode { get; } = mode;
+        public Racer? Shared;
+        public List<Client> Team { get; } = new();
+        public int PilotId;
+        public int ControlEpoch;
+        public IEnumerable<Client> Participants => Shared is null ? Racers.Values.Select(r => r.Client) : Team;
         public int Frame;
         public int? ResultsFrame;
         public long LastSnapshotMs = startAtMs - CountdownLeadMs;
@@ -149,6 +156,18 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                         case Protocol.FlapMsg flap:
                             ReceiveFlap(client, flap);
                             break;
+                        case Protocol.SetModeMsg mode:
+                            if (_round is null && client == Host() && mode.Mode is Protocol.Race or Protocol.Endurance
+                                && mode.Mode != _mode)
+                            {
+                                _mode = mode.Mode;
+                                foreach (var peer in _clients) peer.Ready = false;
+                                BroadcastLobby();
+                            }
+                            break;
+                        case Protocol.PassControlMsg pass:
+                            ReceivePass(client, pass);
+                            break;
                         case Protocol.PingMsg ping:
                             Send(client, new Protocol.PongMsg { T = ping.T, ServerTimeMs = Environment.TickCount64 });
                             break;
@@ -168,12 +187,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 lock (_gate)
                 {
                     _clients.Remove(client);
-                    if (_round is { } round && round.Racers.Remove(client.Id) && round.Racers.Count == 0)
-                    {
-                        _round = null;
-                        var canceled = Protocol.Serialize(new Protocol.RoundCanceledMsg { RoundId = round.Id });
-                        foreach (var peer in _clients) peer.Outbox.Control(canceled, roundBoundary: true);
-                    }
+                    if (_round is { } round) RemoveFromRound(round, client);
                     BroadcastLobby();
                     TryStartRound();
                 }
@@ -188,7 +202,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private void TryStartRound()
     {
         if (_round is not null || _startScheduled) return;
-        if (!_clients.Any(c => !c.Spectator) || _clients.Any(c => !c.Spectator && !c.Ready)) return;
+        if (_clients.Count(c => !c.Spectator) < MinimumPlayers || _clients.Any(c => !c.Spectator && !c.Ready)) return;
         _startScheduled = true;
         _ = StartAfterReadyWindowAsync();
     }
@@ -209,22 +223,29 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     {
         if (_round is not null) return;
         var players = _clients.Where(c => !c.Spectator).ToArray();
-        if (players.Length == 0 || players.Any(c => !c.Ready)) return;
+        if (players.Length < MinimumPlayers || players.Any(c => !c.Ready)) return;
 
         var round = new Round(++_nextRoundId, (uint)Random.Shared.NextInt64(),
-            Environment.TickCount64 + CountdownLeadMs);
+            Environment.TickCount64 + CountdownLeadMs, _mode);
         _round = round;
+        if (round.Mode == Protocol.Endurance)
+        {
+            round.Team.AddRange(players);
+            round.Shared = CreateRacer(round, players[0], fixedDifficulty: true);
+            round.Racers.Add(players[0].Id, round.Shared);
+            round.PilotId = players[0].Id;
+            round.ControlEpoch = 1;
+        }
+        else
+        {
+            foreach (var player in players)
+                round.Racers.Add(player.Id, CreateRacer(round, player, fixedDifficulty: false));
+        }
         foreach (var client in _clients)
         {
             client.Score = 0;
             client.Finished = false;
             client.Ready = false;
-            if (!client.Spectator)
-            {
-                var sim = new GameSim(round.Seed) { StartYOffset = Random.Shared.Next(-30, 31), Spectate = true };
-                sim.BeginMultiplayerRound(round.Seed);
-                round.Racers.Add(client.Id, new Racer(client, sim));
-            }
             SendStart(client, round);
         }
         BroadcastLobby();
@@ -233,22 +254,40 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         _ = RunRoundAsync(round);
     }
 
+    private int MinimumPlayers => _mode == Protocol.Endurance ? 2 : 1;
+    private Client? Host() => _clients.FirstOrDefault(c => !c.Spectator) ?? _clients.FirstOrDefault();
+
+    private static Racer CreateRacer(Round round, Client client, bool fixedDifficulty)
+    {
+        var sim = new GameSim(round.Seed)
+        {
+            StartYOffset = fixedDifficulty ? 0 : Random.Shared.Next(-30, 31),
+            Spectate = true,
+            FixedDifficulty = fixedDifficulty,
+        };
+        sim.BeginMultiplayerRound(round.Seed);
+        return new Racer(client, sim);
+    }
+
     private static void SendStart(Client client, Round round)
     {
         round.Racers.TryGetValue(client.Id, out var racer);
         Send(client, new Protocol.RoundStartMsg
         {
-            RoundId = round.Id, Seed = round.Seed, StartAtMs = round.StartAtMs,
-            ServerTimeMs = Environment.TickCount64, Spectating = racer is null,
-            StartYOffset = (int)(racer?.Sim.StartYOffset ?? 0),
+            RoundId = round.Id, Mode = round.Mode, Seed = round.Seed, StartAtMs = round.StartAtMs,
+            ServerTimeMs = Environment.TickCount64,
+            Spectating = round.Shared is null ? racer is null : !round.Team.Contains(client),
+            StartYOffset = (int)((round.Shared ?? racer)?.Sim.StartYOffset ?? 0),
         }, roundBoundary: true);
     }
 
     private void ReceiveFlap(Client client, Protocol.FlapMsg flap)
     {
-        if (_round is not { } round || flap.RoundId != round.Id
-            || !round.Racers.TryGetValue(client.Id, out var racer)
-            || flap.Seq <= 0 || flap.Seq - 1 != racer.LastReceived)
+        if (_round is not { } round || flap.RoundId != round.Id || flap.ControlEpoch != round.ControlEpoch) return;
+        var racer = round.Shared is not null
+            ? (client.Id == round.PilotId ? round.Shared : null)
+            : round.Racers.GetValueOrDefault(client.Id);
+        if (racer is null || flap.Seq <= 0 || flap.Seq - 1 != racer.LastReceived)
             return;
 
         racer.LastReceived = flap.Seq;
@@ -266,6 +305,49 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         racer.LastScheduledFrame = frame;
         racer.Recent.Enqueue(frame);
         racer.Pending.Enqueue(new Input(flap.Seq, frame));
+    }
+
+    private void ReceivePass(Client client, Protocol.PassControlMsg pass)
+    {
+        if (_round is not { Shared: { DeathFrame: null } shared } round || pass.RoundId != round.Id
+            || client.Id != round.PilotId || pass.ControlEpoch != round.ControlEpoch || pass.PlayerId == client.Id
+            || !round.Team.Any(peer => peer.Id == pass.PlayerId)) return;
+        TransferControl(round, shared, pass.PlayerId);
+        Publish(round);
+    }
+
+    private static void TransferControl(Round round, Racer shared, int pilotId)
+    {
+        // A handoff takes effect at the next unstepped tick. Commands from
+        // the old control epoch cannot change the shared bird after this point.
+        round.PilotId = pilotId;
+        round.ControlEpoch++;
+        shared.LastReceived = 0;
+        shared.LastScheduledFrame = round.Frame;
+        shared.Pending.Clear();
+        var applied = shared.Recent.Where(frame => frame < round.Frame).ToArray();
+        shared.Recent.Clear();
+        foreach (var frame in applied) shared.Recent.Enqueue(frame);
+    }
+
+    private void RemoveFromRound(Round round, Client client)
+    {
+        if (round.Shared is { } shared)
+        {
+            if (!round.Team.Remove(client)) return;
+            if (round.Team.Count > 0)
+            {
+                if (client.Id == round.PilotId && shared.DeathFrame is null)
+                    TransferControl(round, shared, round.Team[0].Id);
+                Publish(round);
+                return;
+            }
+        }
+        else if (!round.Racers.Remove(client.Id) || round.Racers.Count > 0) return;
+
+        _round = null;
+        var canceled = Protocol.Serialize(new Protocol.RoundCanceledMsg { RoundId = round.Id });
+        foreach (var peer in _clients) peer.Outbox.Control(canceled, roundBoundary: true);
     }
 
     private async Task RunRoundAsync(Round round)
@@ -307,14 +389,17 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         {
             if (_round != round) return;
             var state = Capture(round);
-            foreach (var racer in round.Racers.Values)
+            if (round.Shared is null)
             {
-                var client = racer.Client;
-                var award = accounts.AwardXp(client.AccountName, racer.Sim.Score);
-                if (award is not null) client.Level = award.LevelAfter;
+                foreach (var racer in round.Racers.Values)
+                {
+                    var client = racer.Client;
+                    var award = accounts.AwardXp(client.AccountName, racer.Sim.Score);
+                    if (award is not null) client.Level = award.LevelAfter;
+                }
             }
 
-            var standings = round.Racers.Values.Select(r => r.Client.Info()).OrderByDescending(p => p.Score).ToList();
+            var standings = round.Participants.Select(c => c.Info()).OrderByDescending(p => p.Score).ToList();
             var result = Protocol.Serialize(new Protocol.RoundResultMsg
             {
                 State = state, Standings = standings, NextRoundInMs = 8000,
@@ -345,7 +430,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             {
                 var sound = Protocol.Serialize(new Protocol.FlapSoundMsg { RoundId = round.Id });
                 foreach (var peer in _clients)
-                    if (peer != racer.Client) peer.Outbox.PlaySound(sound);
+                    if (peer.Id != (round.Shared is null ? racer.Client.Id : round.PilotId)) peer.Outbox.PlaySound(sound);
             }
 
             racer.Sim.Step();
@@ -353,9 +438,17 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             {
                 racer.DeathFrame = racer.Sim.Frame;
                 racer.Pending.Clear();
-                racer.Client.Finished = true;
-                int score = racer.Client.Score = racer.Sim.Score;
-                racer.ScoreWrite = Task.Run(() => leaderboard.Submit(racer.Client.Name, score));
+                int score = racer.Sim.Score;
+                if (round.Shared is null)
+                {
+                    racer.Client.Finished = true;
+                    racer.Client.Score = score;
+                    racer.ScoreWrite = Task.Run(() => leaderboard.Submit(racer.Client.Name, score));
+                }
+                else
+                {
+                    foreach (var member in round.Team) { member.Finished = true; member.Score = score; }
+                }
             }
         }
         round.Frame++;
@@ -366,6 +459,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         RoundId = round.Id, Frame = round.Frame, ServerTimeMs = Environment.TickCount64,
         Course = round.Racers.Values.First().Sim.CaptureCourse(),
         Players = round.Racers.Values.Select(r => r.Snapshot()).ToArray(),
+        Team = round.Shared is null ? null : new(round.PilotId, round.ControlEpoch, round.Team.Select(c => c.Id).ToArray()),
     };
 
     private void Publish(Round round)
@@ -376,7 +470,10 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
 
     private void BroadcastLobby(Client? newcomer = null)
     {
-        var json = Protocol.Serialize(new Protocol.LobbyMsg { Players = _clients.Select(c => c.Info()).ToList() });
+        var json = Protocol.Serialize(new Protocol.LobbyMsg
+        {
+            Mode = _mode, HostId = Host()?.Id, Players = _clients.Select(c => c.Info()).ToList(),
+        });
         foreach (var client in _clients)
         {
             if (client == newcomer) client.Outbox.Control(json, roundBoundary: false);

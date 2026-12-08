@@ -1,7 +1,9 @@
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
-import { Sim, PHASE, W, BIRD_X, TICK } from './sim.js';
-import { MULTIPLAYER_VERSION, ServerClock, RoundPrediction, updateGhosts, ghostPosition } from './netcode.js';
-import { draw, drawBirdSprite, birdScreenX, skinColors, ScoreFeedback } from './render.js';
+import { Sim, PHASE, W, H, BIRD_X, TICK, MAX_VIEW_WIDTH } from './sim.js';
+import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGhosts, ghostPosition } from './netcode.js';
+import { drawOverlay, ScoreFeedback } from './render.js';
+import { drawBirdSprite } from './birds.js';
+import { WorldRenderer } from './world3d.js';
 import { AudioEngine, TITLE_BPM } from './audio.js';
 
 const $ = id => document.getElementById(id);
@@ -38,6 +40,8 @@ function pingTick(now) {
 }
 
 let lastLobbyPlayers = [];        // latest lobby snapshot, for live score merging
+let lobbyMode = 'race';
+let lobbyHost = null;
 let rosterDirty = false;          // new ghost scores landed; repaint next frame
 let fps = 0, frames = 0, fpsAt = performance.now();
 let camPan = 0;               // spectate camera pan in world px (MP, after death)
@@ -169,13 +173,18 @@ for (const id of ['auth-user', 'auth-pass'])
 // ---------- canvas ----------
 const cv = $('cv');
 const ctx = cv.getContext('2d');
+const worldCanvas = $('world-cv');
+const menuCanvas = $('menu-world');
+const menuBirdCanvas = $('menu-birds');
+const world = new WorldRenderer(worldCanvas);
+const menuWorld = new WorldRenderer(menuCanvas);
+const menuBirds = new WorldRenderer(menuBirdCanvas, { transparent: true });
 cv.width = 720; cv.height = 1200;   // backing store, resized by fit() for DPI
 
 // Widescreen: the view can widen past the 360-unit world, up to this many
 // world px (2.13:1). Extra width shows more of the path already flown; the
 // bird stays pinned so the course AHEAD of it is always the same width —
 // wide screens can't peek at incoming pipes.
-const MAX_VIEW_W = 1280;
 let viewW = 360;               // visible world width in world px (set by fit)
 
 // Size the canvas to the viewport AND the device pixel ratio, so the game
@@ -191,17 +200,26 @@ function fit() {
   const scale = Math.min(availW / 360, availH / 600);
   // Widescreen support: keep the 600-unit height and widen the view to use
   // the extra room (capped), instead of letterboxing the canvas.
-  viewW = Math.min(MAX_VIEW_W, Math.max(360, availW / scale));
+  viewW = Math.min(MAX_VIEW_WIDTH, Math.max(W, availW / scale));
   const cssW = Math.max(1, Math.floor(viewW * scale));
   const cssH = Math.max(1, Math.floor(600 * scale));
   cv.style.width = cssW + 'px';
   cv.style.height = cssH + 'px';
+  worldCanvas.style.width = cssW + 'px';
+  worldCanvas.style.height = cssH + 'px';
   const dpr = Math.min(window.devicePixelRatio || 1, 3);
   const bw = Math.max(1, Math.round(cssW * dpr));
   const bh = Math.max(1, Math.round(cssH * dpr));
   if (cv.width !== bw || cv.height !== bh) { cv.width = bw; cv.height = bh; }
+  if (worldCanvas.width !== bw || worldCanvas.height !== bh) { worldCanvas.width = bw; worldCanvas.height = bh; }
+  const menuW = Math.max(1, Math.round(window.innerWidth * Math.min(dpr, 2)));
+  const menuH = Math.max(1, Math.round(window.innerHeight * Math.min(dpr, 2)));
+  for (const layer of [menuCanvas, menuBirdCanvas]) {
+    if (layer.width !== menuW || layer.height !== menuH) { layer.width = menuW; layer.height = menuH; }
+  }
 }
 window.addEventListener('resize', fit);
+fit();
 // Re-fit when the user changes display scaling / zoom (dpr changes fire this).
 if (window.matchMedia) {
   let lastDpr = window.devicePixelRatio;
@@ -419,29 +437,6 @@ function openChatStream() {
 refreshChat();
 refreshAccount();
 openChatStream();
-randomizeMenuBirds();
-
-// ---------- ambient menu birds ----------
-// Each drifting bird on the title screen gets a random skin from the server's
-// catalog (GET /api/skins), so new skins show up automatically with an even
-// 1-in-N chance per bird — no client changes needed when the catalog grows.
-// The palette is applied as CSS custom properties consumed by style.css; on a
-// fetch failure the birds keep the classic palette baked into the CSS.
-async function randomizeMenuBirds() {
-  let skins = [];
-  try {
-    const res = await fetch('/api/skins');
-    skins = (await res.json()).skins || [];
-  } catch { return; }
-  if (!skins.length) return;
-  for (const flight of document.querySelectorAll('#menu .mb-flight')) {
-    const c = skinColors(skins[Math.floor(Math.random() * skins.length)].id);
-    flight.style.setProperty('--mb-body', c.body);
-    flight.style.setProperty('--mb-line', c.line);
-    flight.style.setProperty('--mb-wing', c.wing);
-    flight.style.setProperty('--mb-beak', c.beak);
-  }
-}
 setInterval(() => {
   if (!$('menu').hidden && Date.now() - lastChatPush > 10000) refreshChat();
 }, 4000);
@@ -474,6 +469,8 @@ function startMP() {
   mySpectating = false;
   ghosts.clear();
   lastLobbyPlayers = [];
+  lobbyMode = 'race';
+  lobbyHost = null;
   rosterDirty = false;
   sim = new Sim(0);
   sim.state = PHASE.Ready;
@@ -524,12 +521,16 @@ function handleMessage(m) {
       break;
     case 'lobby': {
       lastLobbyPlayers = m.players;
+      lobbyMode = m.mode;
+      lobbyHost = m.hostId;
       const mine = m.players.find(p => p.playerId === myPlayerId);
       mySpectating = !!mine?.spectator;
       myReady = !!mine?.ready;
       renderPlayerList($('roster'), mergeLiveScores(m.players.filter(p => !p.spectator)));
       refreshReadyup();
       stampResultsReady();
+      refreshModeControls();
+      refreshCrew();
       break;
     }
     case 'roundStart':
@@ -544,6 +545,7 @@ function handleMessage(m) {
       camPan = 0;
       $('results').hidden = true;
       $('readyup').hidden = true;
+      refreshCrew();
       audio.resume();
       audio.startRun();
       break;
@@ -551,6 +553,7 @@ function handleMessage(m) {
       if (round?.reconcile(m, now)) {
         updateGhosts(ghosts, m);
         rosterDirty = true;
+        if (round.endurance) refreshCrew();
       }
       break;
     case 'roundCanceled':
@@ -561,6 +564,7 @@ function handleMessage(m) {
       sim = new Sim(0);
       $('results').hidden = true;
       refreshReadyup();
+      refreshCrew();
       break;
     case 'flapSound':
       if (round?.id === m.roundId && !round.finished) audio.quack();
@@ -579,6 +583,8 @@ function handleMessage(m) {
       rosterDirty = true;
       $('readyup').hidden = true;
       renderResults(m.standings);
+      refreshModeControls();
+      refreshCrew();
       creditRoundXp();
       break;
     case 'error':
@@ -642,8 +648,9 @@ function renderPlayerList(ul, players) {
     li._name.textContent = p.name;
     li._lvl.textContent = p.level != null ? 'Lv ' + p.level : '';
     li._lvl.hidden = p.level == null;
-    li._score.textContent = roundStarted || p.finished
-      ? String(p.score) : (p.ready ? 'ready' : '…');
+    li._score.textContent = round?.team?.playerIds.includes(p.playerId)
+      ? (p.playerId === round.team.pilotId ? 'Pilot' : 'Crew')
+      : roundStarted || p.finished ? String(p.score) : (p.ready ? 'ready' : '…');
     li.style.top = (i * PLIST_ROW) + 'px';
   });
   ul.style.height = Math.max(1, sorted.length * PLIST_ROW - 6) + 'px';
@@ -701,8 +708,47 @@ function refreshReadyup() {
   $('btn-join-next-ru').hidden = !mySpectating;
   $('readyup-hint').textContent = mySpectating
     ? 'You’re spectating — hit “Join next game” to fly the next round.'
-    : 'Everyone must ready up before the round starts.';
+    : lobbyMode === ENDURANCE
+      ? 'Two or more players. Share one bird and pass control during the run.'
+      : 'Everyone must ready up before the round starts.';
+  refreshModeControls();
 }
+
+const modePickers = document.querySelectorAll('[data-round-mode]');
+for (const picker of modePickers) {
+  picker.addEventListener('change', () => send({ type: 'setMode', mode: picker.value }));
+}
+function refreshModeControls() {
+  for (const picker of modePickers) {
+    picker.value = lobbyMode;
+    picker.disabled = lobbyHost !== myPlayerId || !!round && !round.finished;
+  }
+}
+
+function refreshCrew() {
+  $('field-wrap').classList.toggle('endurance-field', !!round?.endurance);
+  const team = round?.team;
+  const running = !!team && !round.finished && sim.state !== PHASE.Dead;
+  $('coop-controls').hidden = !running;
+  if (!running) return;
+  const pilot = lastLobbyPlayers.find(p => p.playerId === team.pilotId);
+  const status = round.controlsBird ? 'You’re piloting' : (pilot?.name || 'Teammate') + ' is piloting';
+  if ($('coop-status').textContent !== status) $('coop-status').textContent = status;
+  const targets = lastLobbyPlayers.filter(p => p.playerId !== myPlayerId && team.playerIds.includes(p.playerId));
+  $('coop-pass').hidden = !round.controlsBird || !targets.length;
+  if ($('coop-pass').hidden) return;
+  const select = $('coop-target');
+  const key = JSON.stringify(targets.map(p => [p.playerId, p.name]));
+  if (select.dataset.options === key) return;
+  const selected = select.value;
+  select.replaceChildren(...targets.map(p => new Option(p.name, p.playerId)));
+  if (targets.some(p => String(p.playerId) === selected)) select.value = selected;
+  select.dataset.options = key;
+}
+$('btn-pass-control').addEventListener('click', () => {
+  const message = round?.passTo(Number($('coop-target').value));
+  if (message) send(message);
+});
 
 // End-of-round standings use the SAME player cards as the ready-up screen —
 // bird sprite, name, level — plus rank and score. The old plain text rows
@@ -710,9 +756,12 @@ function refreshReadyup() {
 function renderResults(standings) {
   const ol = $('standings');
   ol.textContent = '';
+  const teamResult = $('team-result');
+  teamResult.hidden = !round?.endurance;
+  if (round?.endurance) teamResult.textContent = 'Team score ' + sim.score;
   standings.forEach((s, i) => {
     const li = document.createElement('li');
-    li.className = 'ru-card' + (s.playerId === myPlayerId ? ' me' : '') + (i === 0 ? ' win' : '');
+    li.className = 'ru-card' + (s.playerId === myPlayerId ? ' me' : '') + (!round?.endurance && i === 0 ? ' win' : '');
     const cvs = document.createElement('canvas');
     cvs.width = 104; cvs.height = 104;            // 2x the 52 px CSS box
     const c = cvs.getContext('2d');
@@ -736,7 +785,8 @@ function renderResults(standings) {
     const st = document.createElement('div');
     st.className = 'ru-status';
     li._playerId = s.playerId;
-    li.append(cvs, rank, name, lvl, score, st);
+    if (round?.endurance) li.append(cvs, name, lvl, st);
+    else li.append(cvs, rank, name, lvl, score, st);
     ol.append(li);
   });
   updateReadyButtons();
@@ -782,6 +832,7 @@ function updateReadyButtons() {
 }
 
 function mergeLiveScores(players) {
+  if (round?.endurance) return players;
   return players.map(p => {
     const g = ghosts.get(p.playerId);
     return g ? { ...p, score: g.score, finished: g.dead } : p;
@@ -871,7 +922,7 @@ window.addEventListener('keydown', e => {
   // preventDefault on Space made it impossible to type spaces in chat.
   const t = e.target;
   const typing = t instanceof HTMLElement &&
-    (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+    (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(t.tagName) || t.isContentEditable);
   if (e.code === 'Space' && !typing) { e.preventDefault(); if (screen === 'game') flapInput(); }
   if (e.code === 'Escape' && !typing && screen === 'game') leaveToMenu();
 });
@@ -923,15 +974,13 @@ const scoreFeedback = new ScoreFeedback();
 function loop(now) {
   requestAnimationFrame(loop);
   animateMenu(now);
+  if (screen === 'menu') drawMenuWorld(now);
+  else lastMenuTick = null;
   let dtMs = now - last; last = now;
   if (!sim || screen !== 'game') return;
 
   // Snapshots make recovery from a suspended tab independent of wall-clock backlog.
   dtMs = Math.max(0, dtMs);
-  // SP pipe culling must know the visible world width: widescreen views are
-  // wider than W, and pipes drawn in the extra margin must not be deleted
-  // while still on screen (fit() updates viewW on resize).
-  sim.viewW = viewW;
   if (round) {
     round.advance(now);
     sim.roundFrame = round.timeline(now);
@@ -952,8 +1001,16 @@ function loop(now) {
   }
 
   let leader = null;
-  const watching = !!round && (round.spectating || sim.state === PHASE.Dead);
+  const watching = !!round && !round.endurance && (round.spectating || sim.state === PHASE.Dead);
   const remoteFrame = round?.renderFrame(now);
+  const shared = round?.endurance ? ghosts.values().next().value : null;
+  sim.renderX = null;
+  if (shared && (!round.controlsBird || sim.state === PHASE.Dead)) {
+    const pose = ghostPosition(shared, remoteFrame);
+    sim.renderX = pose.x;
+    sim.renderY = pose.y;
+    sim.renderAngle = pose.angle;
+  }
 
   if (sim.state === PHASE.Dead || round?.finished) audio.setTrack('dead');
   else if (mp && !roundStarted) audio.setTrack('lobby');
@@ -968,6 +1025,8 @@ function loop(now) {
     const anchor = leadPos ? leadPos.x - BIRD_X
       : sim.deathWorldX != null ? sim.deathWorldX - BIRD_X : sim.distance;
     camPan += (anchor + W - viewW - camPan) * Math.min(1, dtMs / 1000 * 3);
+  } else if (round?.endurance && sim.deathWorldX != null) {
+    camPan = sim.deathWorldX - BIRD_X + W - viewW;
   } else {
     camPan = sim.distance + W - viewW;
   }
@@ -992,6 +1051,7 @@ function loop(now) {
       ? who + 'hit “Join next game” to fly the next round'
       : who + (!round.spectating ? '(tap or SPACE to ready up)' : '');
   }
+  else if (round?.endurance && sim.state === PHASE.Dead) overlay = 'Team run ended';
 
   // The ready-up and results overlays each carry their own "Main Menu"
   // button, so the top-left Menu corner button is redundant while either is
@@ -1001,12 +1061,12 @@ function loop(now) {
   // the ready-up / results overlays' own copies, so it hides whenever either
   // overlay is up (that copy is the visible one). Players never see it.
   $('btn-join-next').hidden = !mp || !mySpectating || !$('readyup').hidden || !$('results').hidden;
-  sim.hideBird = round?.spectating ?? mySpectating;
+  sim.hideBird = round?.endurance ? !shared : mp && (round?.spectating ?? mySpectating);
 
   const s = cv.width / viewW;
   ctx.setTransform(s, 0, 0, s, 0, 0);
   const ghostList = [];
-  if (round) {
+  if (round && !round.endurance) {
     for (const g of ghosts.values()) {
       if (g.id === myPlayerId) continue;
       const pos = ghostPosition(g, remoteFrame);
@@ -1023,11 +1083,35 @@ function loop(now) {
   }
   const showScore = liveScoreEnabled && !sim.hideBird;
   const score = scoreFeedback.update(sim, now, showScore && !motionPreference?.matches);
-  draw(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, camPan, mySkin(), viewW,
-       showScore ? score : null);
+  world.game(sim, viewW, camPan, shared?.skin ?? mySkin(), ghostList);
+  drawOverlay(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, viewW, showScore ? score : null);
 
   frames++;
   if (now - fpsAt >= 500) { fps = Math.round(frames * 1000 / (now - fpsAt)); frames = 0; fpsAt = now; }
+}
+let menuSeconds = 3, lastMenuTick = null;
+let menuWorldFrame = '', menuBirdFrame = '';
+function drawMenuWorld(now) {
+  const stationary = !!motionPreference?.matches;
+  if (!stationary && lastMenuTick != null) {
+    menuSeconds += Math.min(50, now - lastMenuTick) / 1000;
+  }
+  lastMenuTick = stationary ? null : now;
+  const viewport = menuCanvas.width + '/' + menuCanvas.height;
+  const width = H * menuCanvas.width / menuCanvas.height;
+
+  // The title scenery is a static 3D backdrop. Avoid repainting it while
+  // the foreground birds follow the display refresh.
+  const backdrop = viewport + '/' + menuWorld.revision;
+  if (menuWorldFrame !== backdrop) {
+    menuWorldFrame = backdrop;
+    menuWorld.drawMenuBackdrop(width, 3);
+  }
+  const birds = viewport + '/' + menuBirds.revision;
+  if (!stationary || menuBirdFrame !== birds) {
+    menuBirdFrame = birds;
+    menuBirds.drawMenuBirds(width, menuSeconds);
+  }
 }
 requestAnimationFrame(loop);
 

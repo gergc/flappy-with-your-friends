@@ -651,6 +651,17 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 }
 
 await MultiplayerTimingTests.CheckSlowPeer(Check);
+await MultiplayerTimingTests.CheckEndurance(Check);
+
+{
+    var fixedCourse = new GameSim(19) { FixedDifficulty = true, Spectate = true };
+    fixedCourse.BeginMultiplayerRound(19);
+    for (int tick = 0; tick < GameSim.TickRate * 18; tick++) fixedCourse.Step();
+    var course = fixedCourse.CaptureCourse();
+    Check(course.Spawned > 4 && fixedCourse.Level == 0 && fixedCourse.Speed == GameSim.PipeSpeed
+        && fixedCourse.Spacing == GameSim.PipeSpacing && course.Pipes.All(p => p.Gap == GameSim.PipeGap),
+        "Endurance keeps starting speed, spacing and gap after several pipes");
+}
 
 // ============ 4. leaderboard: best-per-player + persistence ============
 
