@@ -1,5 +1,5 @@
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
-import { Sim, PHASE, W } from './sim.js';
+import { Sim, PHASE, W, BIRD_X } from './sim.js';
 import { draw, drawBirdSprite, birdScreenX, skinColors } from './render.js';
 import { AudioEngine, TITLE_BPM } from './audio.js';
 
@@ -525,6 +525,9 @@ function handleMessage(m) {
       // screen and the "Join next game" corner button.
       renderPlayerList($('roster'), mergeLiveScores(m.players.filter(p => !p.spectator)));
       refreshReadyup();
+      // Ready toggles re-broadcast the lobby: keep the results screen's
+      // per-player ready stamps in sync while it is up.
+      stampResultsReady();
       break;
     case 'roundStart': {
       sim = new Sim(m.seed);
@@ -759,7 +762,13 @@ function renderResults(standings) {
     const score = document.createElement('div');
     score.className = 'ru-score';
     score.textContent = s.score + (s.score === 1 ? ' pipe' : ' pipes');
-    li.append(cvs, rank, name, lvl, score);
+    // Ready stamp under the name — the same chip the ready-up screen shows.
+    // The standings message carries no ready state, so it is filled in from
+    // the latest lobby snapshot by stampResultsReady().
+    const st = document.createElement('div');
+    st.className = 'ru-status';
+    li._pname = s.name;
+    li.append(cvs, rank, name, lvl, score, st);
     ol.append(li);
   });
   updateReadyButtons();
@@ -771,6 +780,24 @@ function renderResults(standings) {
     ? 'Hit “Join next game” to fly the next round.'
     : 'Tap the screen, press SPACE, or use the button to ready up for the next round.';
   $('results').hidden = false;
+  stampResultsReady();
+}
+
+// The results screen's ready stamps: the standings carry names/scores only,
+// so each card's ready state comes from the latest lobby snapshot. Every
+// ready toggle re-broadcasts the lobby, so the stamps repaint live as the
+// board fills up with READY — the round-over screen finally shows who is
+// waiting for whom, like the ready-up screen always has.
+function stampResultsReady() {
+  if ($('results').hidden) return;
+  for (const li of $('standings').children) {
+    const st = li.querySelector('.ru-status');
+    if (!st) continue;
+    const p = lastLobbyPlayers.find(x => x.name === li._pname);
+    const spect = !!(p && p.spectator);
+    st.className = 'ru-status ' + (spect ? 'spect' : (p && p.ready ? 'ready' : 'wait'));
+    st.textContent = spect ? 'SPECTATING' : (p && p.ready ? 'READY' : 'NOT READY');
+  }
 }
 
 // The results screen used to swallow every tap, so touch players could never
@@ -1117,7 +1144,11 @@ function loop(now) {
     // long ago); a living player spectates only while someone is left to watch.
     sim.spectate = mySpectating ? true : !!lead;
     const leadPos = lead ? ghostRenderPos(lead, now) : null;
-    const target = leadPos ? Math.max(0, leadPos.x - viewW / 2) : sim.distance + W - viewW;
+    // Same camera as a player's: the watched bird sits pinned at the exact
+    // screen spot its own bird would occupy, so the course ahead of it is
+    // always the same width players see. (The old centered view showed pipes
+    // creeping in late at the screen edge.)
+    const target = leadPos ? leadPos.x - BIRD_X + W - viewW : sim.distance + W - viewW;
     camPan += (target - camPan) * Math.min(1, (dtMs / 1000) * 3);
     if (lead) leaderName = lead.Name;
   } else {
