@@ -17,6 +17,8 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="FlappyTest" />
+    <PackageReference Include="Npgsql" Version="9.0.5" />
     <ProjectReference Include="..\FlappyCore\FlappyCore.csproj" />
   </ItemGroup>
 </Project>

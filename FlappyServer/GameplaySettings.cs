@@ -32,23 +32,30 @@ public sealed class GameplaySettings
         }).ToArray();
 
     private readonly object _gate = new();
-    private readonly string _path;
+    private readonly SnapshotStore _store;
     private Dictionary<string, GameplayTuning> _profiles = new(Defaults);
 
-    public GameplaySettings(string? path = null)
+    public GameplaySettings() : this(new MemorySnapshot()) { }
+
+    internal GameplaySettings(SnapshotStore store)
     {
-        _path = path ?? Environment.GetEnvironmentVariable("GAMEPLAY_FILE") ??
-            Path.Combine(AppContext.BaseDirectory, "data", "gameplay.json");
+        _store = store;
+        Load();
+        _store.CompleteImport(() => JsonSerializer.Serialize(_profiles, Json));
+    }
+
+    private void Load()
+    {
         try
         {
-            if (!File.Exists(_path)) return;
-            var saved = JsonSerializer.Deserialize<Dictionary<string, GameplayTuning>>(File.ReadAllText(_path), Json);
+            if (_store.Read() is not { } snapshot) return;
+            var saved = JsonSerializer.Deserialize<Dictionary<string, GameplayTuning>>(snapshot, Json);
             if (saved is null) return;
             foreach (var (mode, tuning) in saved)
                 if (Defaults.ContainsKey(mode) && tuning is not null && Validate(mode, tuning) is null)
                     _profiles[mode] = tuning;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception ex) when (_store.IsFixture && ex is (IOException or UnauthorizedAccessException or JsonException))
         {
             // Defaults keep the game playable if the settings file cannot be read.
         }
@@ -96,10 +103,7 @@ public sealed class GameplaySettings
         lock (_gate)
         {
             var next = new Dictionary<string, GameplayTuning>(_profiles) { [mode] = tuning };
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(_path))!);
-            string tmp = _path + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(next, Json));
-            File.Move(tmp, _path, overwrite: true);
+            _store.Write(JsonSerializer.Serialize(next, Json));
             _profiles = next;
         }
     }

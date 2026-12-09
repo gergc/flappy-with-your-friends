@@ -15,8 +15,8 @@ internal static class MultiplayerTimingTests
         var blockStart = slow.BlockNext("roundStart");
         var blockSnapshot = slow.BlockNext("roundState");
         var dir = Directory.CreateTempSubdirectory("flappy-timing-");
-        var hub = new GameHub(_ => { }, new Leaderboard(Path.Combine(dir.FullName, "scores.json")),
-            new Accounts(Path.Combine(dir.FullName, "accounts.json")));
+        var hub = new GameHub(_ => { }, new Leaderboard(new TestSnapshot(Path.Combine(dir.FullName, "scores.json"))),
+            new Accounts(new TestSnapshot(Path.Combine(dir.FullName, "accounts.json"))));
         var sessions = new[] { hub.HandleAsync(pilot), hub.HandleAsync(slow) };
 
         try
@@ -115,20 +115,20 @@ internal static class MultiplayerTimingTests
         using var second = new TestSocket();
         using var spectator = new TestSocket();
         var store = Directory.CreateTempSubdirectory("flappy-endurance-");
-        var leaderboard = new Leaderboard(Path.Combine(store.FullName, "scores.json"));
+        var leaderboard = new Leaderboard(new TestSnapshot(Path.Combine(store.FullName, "scores.json")));
         var recordsPath = Path.Combine(store.FullName, "endurance.json");
         var crew = CrewRecords.Key([("Pilot", "Pilot"), (null, "Crew")]);
         check(crew == CrewRecords.Key([(null, "crew"), ("pilot", "PILOT")])
             && crew != CrewRecords.Key([(null, "Pilot"), (null, "Crew")]),
             "crew records normalize join order and case and distinguish accounts from guests");
         File.WriteAllText(recordsPath, JsonSerializer.Serialize(new Dictionary<string, int> { [crew] = 4 }));
-        var records = new CrewRecords(recordsPath);
+        var records = new CrewRecords(new TestSnapshot(recordsPath));
         check(records.Best(crew) == 4 && records.Top(10).Count == 0,
             "the legacy score file keeps the private crew best without inventing its roster");
-        var accounts = new Accounts(Path.Combine(store.FullName, "accounts.json"));
+        var accounts = new Accounts(new TestSnapshot(Path.Combine(store.FullName, "accounts.json")));
         accounts.Signup("Pilot", "test");
         accounts.AddAdmin("Pilot");
-        using var stats = new Stats(Path.Combine(store.FullName, "flaps.json"));
+        using var stats = new Stats(new TestSnapshot(Path.Combine(store.FullName, "flaps.json")));
         var hub = new GameHub(_ => { }, leaderboard, accounts, records, stats);
         var sessions = new[] { hub.HandleAsync(first, "Pilot"), hub.HandleAsync(second), hub.HandleAsync(spectator) };
         async Task<int> Join(TestSocket socket, string name)
@@ -229,7 +229,7 @@ internal static class MultiplayerTimingTests
             check(matchesCollision && impact.GetProperty("x").GetDouble() == crashed.GetProperty("x").GetDouble()
                 && state.GetProperty("team").GetProperty("bestScore").GetInt32() == 4 && records.Best(crew) == 4,
                 "the authoritative team crash includes the impact and preserves the starting crew's best");
-            var published = new CrewRecords(recordsPath).Top(10);
+            var published = new CrewRecords(new TestSnapshot(recordsPath)).Top(10);
             check(published.Count == 1 && published[0].Score == 4
                 && published[0].Members.SequenceEqual(new[] { "Crew", "Pilot" }),
                 "the completed run makes the earlier crew score public with the original two pilots");
@@ -265,11 +265,11 @@ internal static class MultiplayerTimingTests
         using var guest = new TestSocket();
         var store = Directory.CreateTempSubdirectory("flappy-ranked-");
         var ratingsPath = Path.Combine(store.FullName, "ratings.json");
-        var leaderboard = new Leaderboard(Path.Combine(store.FullName, "scores.json"));
-        var accounts = new Accounts(Path.Combine(store.FullName, "accounts.json"));
+        var leaderboard = new Leaderboard(new TestSnapshot(Path.Combine(store.FullName, "scores.json")));
+        var accounts = new Accounts(new TestSnapshot(Path.Combine(store.FullName, "accounts.json")));
         accounts.Signup("Alice", "test");
         accounts.Signup("Bob", "test");
-        var ratings = new Ratings(ratingsPath);
+        var ratings = new Ratings(new TestSnapshot(ratingsPath));
         var hub = new GameHub(_ => { }, leaderboard, accounts, ratings: ratings);
         var sessions = new[]
         {
@@ -343,7 +343,7 @@ internal static class MultiplayerTimingTests
             check(kicked, "the competitive hub kicks both players out of the lobby when the round ends");
 
             // The movement is persisted and reloads with a fresh store.
-            var reloaded = new Ratings(ratingsPath);
+            var reloaded = new Ratings(new TestSnapshot(ratingsPath));
             var aliceState = reloaded.Get("alice");   // case-insensitive, like every other store
             var bobState = reloaded.Get("Bob");
             check(reloaded.Games("Alice") == 1 && reloaded.Games("Bob") == 1
@@ -357,8 +357,8 @@ internal static class MultiplayerTimingTests
 
             // The Unranked lobby (no ratings store) carries no rating fields.
             using var plain = new TestSocket();
-            var plainHub = new GameHub(_ => { }, new Leaderboard(Path.Combine(store.FullName, "scores2.json")),
-                new Accounts(Path.Combine(store.FullName, "accounts2.json")));
+            var plainHub = new GameHub(_ => { }, new Leaderboard(new TestSnapshot(Path.Combine(store.FullName, "scores2.json"))),
+                new Accounts(new TestSnapshot(Path.Combine(store.FullName, "accounts2.json"))));
             var plainSession = plainHub.HandleAsync(plain);
             plain.Input(new Protocol.JoinMsg { Name = "Flyer", Version = Protocol.MultiplayerVersion });
             var plainLobby = await plain.Receive("lobby", token);

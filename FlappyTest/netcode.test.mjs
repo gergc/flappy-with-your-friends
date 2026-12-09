@@ -614,7 +614,7 @@ async function localPort() {
 }
 
 test('browser predictor matches a live C# server through asymmetric latency and jitter',
-  { skip: !process.env.FLAPPY_LIVE_TEST, timeout: 25000 }, async t => {
+  { skip: !process.env.FLAPPY_TEST_POSTGRES, timeout: 25000 }, async t => {
     const project = fileURLToPath(new URL('../FlappyServer/', import.meta.url));
     const dll = join(project, 'bin', 'Debug', 'net8.0', 'FlappyServer.dll');
     const data = await mkdtemp(join(tmpdir(), 'flappy-netcode-'));
@@ -629,9 +629,8 @@ test('browser predictor matches a live C# server through asymmetric latency and 
     const child = spawn('dotnet', [dll], {
       cwd: project,
       stdio: 'ignore',
-      env: { ...process.env, PORT: String(port), LEADERBOARD_FILE: join(data, 'scores.json'), GAMEPLAY_FILE: gameplayFile,
-        FLAPS_FILE: join(data, 'flaps.json'),
-        ACCOUNTS_FILE: join(data, 'accounts.json'), CHAT_FILE: join(data, 'chat.json') },
+      env: { ...process.env, PORT: String(port), FLAPPY_POSTGRES: process.env.FLAPPY_TEST_POSTGRES,
+        FLAPPY_IMPORT_DIR: data },
     });
     const exited = once(child, 'exit');
     const sockets = [];

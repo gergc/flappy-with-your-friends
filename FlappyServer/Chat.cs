@@ -4,11 +4,7 @@ using System.Text.Json;
 namespace FlappyServer;
 
 /// <summary>
-/// The global lobby chat shown on the main menu. Persisted as a small JSON
-/// file so history survives restarts (mount a volume in Docker to keep it
-/// across containers — see CHAT_FILE, mirroring LEADERBOARD_FILE). Capped to
-/// the most recent MaxHistory messages; never throws: a chat problem must not
-/// take the game down.
+/// The latest global lobby chat messages persist in PostgreSQL.
 /// </summary>
 public class Chat
 {
@@ -46,7 +42,7 @@ public class Chat
         public bool HasGuidId => Id.ValueKind == JsonValueKind.String && Id.TryGetGuid(out _);
     }
 
-    private readonly string _path;
+    private readonly SnapshotStore _store;
     private readonly object _lock = new();
     private readonly List<Message> _messages = new();
     private int _nextId;   // last id handed out; seeded from the log on load
@@ -58,12 +54,13 @@ public class Chat
     /// </summary>
     public long Version { get; private set; }
 
-    public Chat(string? path = null)
+    public Chat() : this(new MemorySnapshot()) { }
+
+    internal Chat(SnapshotStore store)
     {
-        _path = path
-            ?? Environment.GetEnvironmentVariable("CHAT_FILE")
-            ?? Path.Combine(AppContext.BaseDirectory, "data", "chat.json");
+        _store = store;
         Load();
+        _store.CompleteImport(() => JsonSerializer.Serialize(_messages));
     }
 
     /// <summary>Store one message. Returns the stored message, or null when rejected (blank name/text).</summary>
@@ -140,8 +137,8 @@ public class Chat
     {
         try
         {
-            if (!File.Exists(_path)) return;
-            var list = JsonSerializer.Deserialize<List<StoredMessage>>(File.ReadAllText(_path));
+            if (_store.Read() is not { } snapshot) return;
+            var list = JsonSerializer.Deserialize<List<StoredMessage>>(snapshot);
             if (list is null || list.Count == 0) return;
             _nextId = list.Max(m => m.NumericId);
             var used = new HashSet<int>();
@@ -174,20 +171,16 @@ public class Chat
                 _messages.RemoveRange(0, _messages.Count - MaxHistory);
             // A GUID log stays readable by the previous build through startup
             // and its health check. The next chat write saves the numeric ids.
-            if (assigned && !list.Any(m => m.HasGuidId)) Save();
+            if (assigned && _store.IsFixture && !list.Any(m => m.HasGuidId)) Save();
         }
-        catch { /* corrupt or unreadable file: start fresh rather than crash */ }
+        catch when (_store.IsFixture) { /* corrupt or unreadable fixture: start fresh rather than crash */ }
     }
 
     private bool Save()
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            var json = JsonSerializer.Serialize(_messages);
-            var tmp = _path + ".tmp";
-            File.WriteAllText(tmp, json);
-            File.Move(tmp, _path, overwrite: true);
+            _store.Write(JsonSerializer.Serialize(_messages));
             return true;
         }
         catch { return false; }

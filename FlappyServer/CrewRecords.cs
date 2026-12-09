@@ -10,17 +10,24 @@ public sealed class CrewRecords
     private sealed record StoredEntry(int Score, string[]? Members, DateTime? WhenUtc);
 
     private readonly object _gate = new();
-    private readonly string _path;
+    private readonly SnapshotStore _store;
     private readonly Dictionary<string, StoredEntry> _scores = new();
 
-    public CrewRecords(string? path = null)
+    public CrewRecords() : this(new MemorySnapshot()) { }
+
+    internal CrewRecords(SnapshotStore store)
     {
-        _path = Path.GetFullPath(path ?? Environment.GetEnvironmentVariable("ENDURANCE_RECORDS_FILE")
-            ?? Path.Combine(AppContext.BaseDirectory, "data", "endurance.json"));
+        _store = store;
+        Load();
+        _store.CompleteImport(() => JsonSerializer.Serialize(_scores));
+    }
+
+    private void Load()
+    {
         try
         {
-            if (!File.Exists(_path)) return;
-            using var json = JsonDocument.Parse(File.ReadAllText(_path));
+            if (_store.Read() is not { } snapshot) return;
+            using var json = JsonDocument.Parse(snapshot);
             if (json.RootElement.ValueKind != JsonValueKind.Object) return;
             foreach (var property in json.RootElement.EnumerateObject())
             {
@@ -31,7 +38,7 @@ public sealed class CrewRecords
                 if (entry is { Score: > 0 }) _scores[property.Name] = entry;
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception ex) when (_store.IsFixture && ex is (IOException or UnauthorizedAccessException or JsonException))
         {
             ServerLog.Error($"Unable to load Endurance crew records: {ex.Message}");
         }
@@ -78,10 +85,7 @@ public sealed class CrewRecords
                 score > best ? DateTime.UtcNow : previous?.WhenUtc);
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-                var temporary = _path + ".tmp";
-                File.WriteAllBytes(temporary, JsonSerializer.SerializeToUtf8Bytes(_scores));
-                File.Move(temporary, _path, overwrite: true);
+                _store.Write(JsonSerializer.Serialize(_scores));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

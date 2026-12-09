@@ -304,9 +304,9 @@ internal static class MatchmakingTests
     }
 
     private static Matchmaker NewMatchmaker(DirectoryInfo store, TimeSpan widenAfter) =>
-        new(_ => { }, new Leaderboard(Path.Combine(store.FullName, "scores.json")),
-            new Accounts(Path.Combine(store.FullName, "accounts.json")),
-            ratings: new Ratings(Path.Combine(store.FullName, "ratings.json")),
+        new(_ => { }, new Leaderboard(new TestSnapshot(Path.Combine(store.FullName, "scores.json"))),
+            new Accounts(new TestSnapshot(Path.Combine(store.FullName, "accounts.json"))),
+            ratings: new Ratings(new TestSnapshot(Path.Combine(store.FullName, "ratings.json"))),
             widenAfter: widenAfter, tick: TimeSpan.FromMilliseconds(60));
 
     /// <summary>Disposes the sockets, lets every session unwind, then stops

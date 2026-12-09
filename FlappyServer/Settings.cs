@@ -3,14 +3,7 @@ using System.Text.Json;
 namespace FlappyServer;
 
 /// <summary>
-/// Per-account client settings (music/sfx volume, FPS counter, live scores,
-/// flap sounds, master mute). The client also keeps a localStorage copy for
-/// guests and offline play, but the server copy is the source of truth for
-/// signed-in accounts so settings follow the account to any browser — the
-/// localStorage copy only ever survived on one machine. Persisted as a small
-/// JSON file with the same rules as Chat/Leaderboard: never throws (a settings
-/// problem must not take the game down), atomic tmp+move writes, and an
-/// env-var override (SETTINGS_FILE) for tests and Docker volumes.
+/// Signed-in players can access their settings across devices through PostgreSQL.
 /// </summary>
 public class Settings
 {
@@ -37,16 +30,17 @@ public class Settings
         }
     }
 
-    private readonly string _path;
+    private readonly SnapshotStore _store;
     private readonly object _lock = new();
     private readonly Dictionary<string, Profile> _byName = new(StringComparer.OrdinalIgnoreCase);
 
-    public Settings(string? path = null)
+    public Settings() : this(new MemorySnapshot()) { }
+
+    internal Settings(SnapshotStore store)
     {
-        _path = path
-            ?? Environment.GetEnvironmentVariable("SETTINGS_FILE")
-            ?? Path.Combine(AppContext.BaseDirectory, "data", "settings.json");
+        _store = store;
         Load();
+        _store.CompleteImport(() => JsonSerializer.Serialize(_byName));
     }
 
     /// <summary>The account's settings; an account that never saved anything
@@ -84,8 +78,8 @@ public class Settings
     {
         try
         {
-            if (!File.Exists(_path)) return;
-            var map = JsonSerializer.Deserialize<Dictionary<string, Profile>>(File.ReadAllText(_path));
+            if (_store.Read() is not { } snapshot) return;
+            var map = JsonSerializer.Deserialize<Dictionary<string, Profile>>(snapshot);
             if (map is null) return;
             foreach (var (name, profile) in map)
             {
@@ -93,18 +87,14 @@ public class Settings
                 _byName[name] = profile.Clamped();
             }
         }
-        catch { /* corrupt or unreadable file: start fresh rather than crash */ }
+        catch when (_store.IsFixture) { /* corrupt or unreadable fixture: start fresh rather than crash */ }
     }
 
     private void Save()
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            var json = JsonSerializer.Serialize(_byName);
-            var tmp = _path + ".tmp";
-            File.WriteAllText(tmp, json);
-            File.Move(tmp, _path, overwrite: true);
+            _store.Write(JsonSerializer.Serialize(_byName));
         }
         catch { /* best effort — never crash the server over settings */ }
     }

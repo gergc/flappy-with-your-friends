@@ -581,7 +581,7 @@ public static class Bootstrap
         if (result.Error is not null)
             return Results.Json(new { error = result.Error }, statusCode: signup ? StatusCodes.Status400BadRequest : StatusCodes.Status401Unauthorized);
 
-        // Long-lived HttpOnly cookie: the session hash lives in accounts.json,
+        // Long-lived HttpOnly cookie: the session hash lives in PostgreSQL,
         // so staying signed in survives server restarts.
         ctx.Response.Cookies.Append(Accounts.CookieName, result.Token!, new CookieOptions
         {
