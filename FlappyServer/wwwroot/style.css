@@ -149,11 +149,13 @@ body { background: #123; }
 
 /* ---------- multiplayer lobby browser ---------- */
 #multiplayer { container-type: inline-size; }
-#menu-content:has(#multiplayer:not([hidden]) #mp-modes:not([hidden])) { width: min(100%, 970px); }
+#menu-content:has(#multiplayer:not([hidden]) #mp-modes:not([hidden])) {
+  width: min(100%, 970px);
+  scrollbar-gutter: stable both-edges;
+}
 @media (min-width: 900px) {
   #menu-content:has(#multiplayer:not([hidden]) #mp-modes:not([hidden])) {
-    width: min(calc(100% - var(--menu-chat-width) - 36px), 970px);
-    margin-inline-end: var(--menu-chat-width);
+    width: min(970px, calc(100% - 2 * var(--menu-chat-width) - 24px));
   }
 }
 .mp-modes {
