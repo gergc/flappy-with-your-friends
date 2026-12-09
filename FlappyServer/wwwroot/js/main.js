@@ -330,7 +330,7 @@ function show(name) {
   if (changed && inTitleMenu) menuContent.scrollTop = 0;
   if (name === 'multiplayer') syncMultiplayerName();
   $('game').hidden = name !== 'game';
-  $('btn-changelog').hidden = name !== 'game' && name !== 'menu';
+  $('btn-changelog').hidden = name !== 'menu';
   $('admin').hidden = name !== 'admin';
   $('profile').hidden = name !== 'profile';
   if (inTitleMenu) {
