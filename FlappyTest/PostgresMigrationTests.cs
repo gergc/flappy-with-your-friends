@@ -105,6 +105,9 @@ internal static class PostgresMigrationTests
             var changelog = new Changelog(new RelationalStore(storage, "Changelog"));
             var published = changelog.Publish("Fixture update", "Migration rehearsal");
             settings.MarkChangelogRead("Matt", published.Id);
+            var corrected = changelog.Edit(published.Id, "Updated fixture", "Revised notes",
+                new Changelog.Draft("Updated fixture", "Revised notes", published.Title, published.Body));
+            check(corrected.Updated?.PublishedUtc == published.PublishedUtc, "Editing a stored entry preserves its original timestamp");
         }
 
         // The previous image's snapshot writer inserts the populated row as-is.
@@ -152,7 +155,7 @@ internal static class PostgresMigrationTests
             check(settings.Get("LegacyWriter") is { Music: 40, ChangelogReadId: 0 },
                 "PostgreSQL loads settings saved by the previous image with the default changelog read marker");
             check(new Changelog(new RelationalStore(storage, "Changelog")).Entries.Single() is
-                { Id: 1, Title: "Fixture update" }, "PostgreSQL reloads changelog entries after restart");
+                { Id: 1, Title: "Updated fixture", Body: "Revised notes" }, "PostgreSQL reloads changelog entries after restart");
             var history = ratings.History("Matt", 1);
             check(history.Matches.Count == 2
                 && history.Matches.Any(match => match is { Result: "Loss", Forfeit: true })

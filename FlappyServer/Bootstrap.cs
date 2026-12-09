@@ -483,7 +483,7 @@ public static class Bootstrap
             return Results.NoContent();
         });
 
-        app.MapPost("/api/admin/changelog", async (HttpContext ctx) =>
+        async Task<IResult> SaveChangelog(HttpContext ctx, long? id)
         {
             if (RequireAdmin(ctx, accounts) is { } denied) return denied;
             Changelog.Draft? draft;
@@ -494,8 +494,13 @@ public static class Bootstrap
             var body = draft?.Body?.Trim();
             if (title is not { Length: > 0 and <= 100 } || body is not { Length: > 0 and <= 20000 })
                 return Results.BadRequest(new { error = "Enter a title (up to 100 characters) and notes (up to 20,000 characters)." });
-            return Results.Json(changelog.Publish(title, body), statusCode: 201);
-        });
+            if (id == null) return Results.Json(changelog.Publish(title, body), statusCode: 201);
+            var (updated, conflict) = changelog.Edit(id.Value, title, body, draft!);
+            if (conflict) return Results.Conflict(new { error = "Another admin edited this entry. Reload it before saving." });
+            return updated == null ? Results.NotFound(new { error = "Changelog entry not found." }) : Results.Json(updated);
+        }
+        app.MapPost("/api/admin/changelog", (Func<HttpContext, Task<IResult>>)(ctx => SaveChangelog(ctx, null)));
+        app.MapPut("/api/admin/changelog/{id:long}", (long id, HttpContext ctx) => SaveChangelog(ctx, id));
 
         // ---- admin menu: who is admin, promote more ----
         // Both endpoints are admins-only: the session cookie must resolve to
