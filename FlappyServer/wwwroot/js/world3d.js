@@ -170,9 +170,9 @@ export class WorldRenderer {
     this.objects.push({ mesh, x, y, z, sx, sy, sz, angle, alpha });
   }
 
-  addSun(width, time, horizontal = 0.76) {
+  addSun(width, time, horizontal = 0.76, screenY = 90) {
     const x = Math.min(width * horizontal, Math.max(width / 2, width - 60));
-    const y = 90 - SUN_DEPTH * DEPTH_Y;
+    const y = screenY - SUN_DEPTH * DEPTH_Y;
     const scale = 1 + Math.sin(time * 2.3) * 0.075;
     this.add(sunRays, x, y + 6 * DEPTH_Y, SUN_DEPTH - 6, scale, scale, 1, time * 0.24);
     this.add(sun, x, y, SUN_DEPTH);
@@ -194,12 +194,11 @@ export class WorldRenderer {
     }
   }
 
-  landscape(width, cameraX, time, sunTime = null) {
+  landscape(width, cameraX) {
     this.objects.length = 0;
     // The sky plane has a depth of its own. Offset its ground-space y so
     // it fills the viewport under the same side-on projection as the meshes.
     this.add(sky, 0, 1250 * DEPTH_Y, -1250, width, H);
-    if (sunTime != null) this.addSun(width, sunTime);
     const tile = 285;
     const hillScroll = cameraX * 0.14;
     let tileIndex = Math.floor(hillScroll / tile);
@@ -220,7 +219,7 @@ export class WorldRenderer {
   }
 
   drawMenuBackdrop(width, time) {
-    this.landscape(width, time * 19, time);
+    this.landscape(width, time * 19);
     this.paint(width);
   }
 
@@ -257,7 +256,9 @@ export class WorldRenderer {
 
   game(sim, width, cameraX, skin, ghosts, { admin = false, accessories = 0, animateSun = true, wing = 0 } = {}) {
     const time = sim.timeSeconds();
-    this.landscape(width, cameraX, time, animateSun ? time : 0);
+    this.landscape(width, cameraX);
+    // The bird's lane follows the right edge as the viewport widens.
+    this.addSun(width, animateSun ? time : 0, 1, 64);
     const cloudPath = width + 200;
     for (let i = 0; i < 4; i++) {
       const slide = (i * cloudPath / 4 + time * (7 + i)) % cloudPath;
