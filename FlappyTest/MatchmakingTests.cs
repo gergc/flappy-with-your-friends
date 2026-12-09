@@ -312,6 +312,10 @@ internal static class MatchmakingTests
             await Task.WhenAll(a, b).WaitAsync(token);
             var duel = store.Duels.Single();
             var standings = result.GetProperty("standings");
+            var record = result.GetProperty("rankedRecord");
+            check(record.GetProperty("wins").GetInt64() == (forfeit ? 1 : 0)
+                && record.GetProperty("losses").GetInt64() == 0,
+                "the completed duel is included in the surviving player's head-to-head record");
             if (forfeit)
             {
                 check(result.GetProperty("forfeitedPlayerId").GetInt32() == quitterId

@@ -1008,6 +1008,9 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     string TestFile(string name) => Path.Combine(dir.FullName, name);
     var accounts = new Accounts(new TestSnapshot(TestFile("accounts.json")));
     var settings = new GameplaySettings(new TestSnapshot(TestFile("gameplay.json")));
+    var preferencesStore = new TestSnapshot(TestFile("settings.json"));
+    var preferences = new Settings(preferencesStore);
+    var ranked = new Ratings();
     await File.WriteAllTextAsync(TestFile("chat.json"), """[{"Name":"Matt","Text":"legacy message"}]""");
     var chat = new Chat(new TestSnapshot(TestFile("chat.json")));
     var legacyId = chat.History().Single().Id;
@@ -1015,7 +1018,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         "legacy chat history receives stable message IDs");
     await using var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(new TestSnapshot(TestFile("scores.json"))),
         accounts: accounts, chat: chat, records: new CrewRecords(new TestSnapshot(TestFile("crews.json"))), stats: new Stats(new TestSnapshot(TestFile("flaps.json"))),
-        gameplay: settings);
+        gameplay: settings, settings: preferences, ratings: ranked);
     await app.StartAsync();
     var uri = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
     var adminCookies = new CookieContainer();
@@ -1035,6 +1038,61 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         (await member.GetAsync("/api/admin/gameplay")).StatusCode == HttpStatusCode.Forbidden &&
         (await member.PutAsJsonAsync("/api/admin/users", new { name = "Example/User", grantAdmin = true, accessories = BirdAccessory.Liopleurodon }))
             .StatusCode == HttpStatusCode.Forbidden, "non-admins cannot list or edit accounts");
+    const string publicHistory = "/api/profile/ranked-history?name=example%2Fuser";
+    const string adminHistory = "/api/admin/users/ranked-history?name=example%2Fuser";
+    const string historyPrivacy = "/api/settings/me/ranked-history";
+    const string memberName = "Example/User";
+    var emptyHistory = await admin.GetFromJsonAsync<Ratings.HistoryPage>(publicHistory);
+    Check(emptyHistory is { Matches.Count: 0, HasNext: false }, "a profile with no ranked matches has an empty history page");
+    for (int i = 0; i < 7; i++)
+        ranked.ApplyDuel(Guid.NewGuid(), "Matt", memberName, Ratings.DuelOutcome.Draw);
+    ranked.ApplyDuel(Guid.NewGuid(), memberName, "Matt", Ratings.DuelOutcome.PlayerOneWin);
+    ranked.ApplyDuel(Guid.NewGuid(), memberName, "Player00", Ratings.DuelOutcome.PlayerOneWin);
+    ranked.ApplyDuel(Guid.NewGuid(), "Matt", memberName, Ratings.DuelOutcome.PlayerOneWin);
+    ranked.ApplyDuel(Guid.NewGuid(), memberName, "Matt", Ratings.DuelOutcome.PlayerTwoForfeit);
+    Check(ranked.HeadToHead(memberName, "Matt") == new Protocol.HeadToHead(2, 1)
+        && ranked.HeadToHead("Matt", memberName) == new Protocol.HeadToHead(1, 2)
+        && ranked.HeadToHead("Player00", memberName) == new Protocol.HeadToHead(0, 1),
+        "head-to-head includes forfeits, respects seat order and excludes draws and other opponents");
+    var firstHistory = await admin.GetFromJsonAsync<Ratings.HistoryPage>(publicHistory);
+    var lastHistory = await admin.GetFromJsonAsync<Ratings.HistoryPage>(publicHistory + "&page=2");
+    Check(firstHistory is { Matches.Count: 10, HasNext: true, Page: 1 }
+        && lastHistory is { Matches.Count: 1, HasNext: false, Page: 2 }
+        && firstHistory.Matches.Concat(lastHistory.Matches)
+            .Any(m => m is { Result: "Win", Forfeit: true, Opponent: "Matt" })
+        && firstHistory.Matches.All(m => m.EloBefore == Math.Floor(m.EloBefore) && m.EloAfter == Math.Floor(m.EloAfter))
+        && firstHistory.Matches.Select(m => m.WhenUtc).SequenceEqual(
+            firstHistory.Matches.Select(m => m.WhenUtc).OrderDescending())
+        && firstHistory.Matches[^1].WhenUtc >= lastHistory.Matches[0].WhenUtc,
+        "public ranked history defaults to visible, shows whole Elo and paginates newest first");
+    using (var visitor = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri })
+    using (var anonymous = new HttpClient { BaseAddress = uri })
+    {
+        var login = await visitor.PostAsJsonAsync("/api/auth/login", new { name = "Player00", password = "fixture-password" });
+        Check(login.IsSuccessStatusCode, "history access test signs in a separate non-admin viewer");
+        Check((await visitor.GetAsync(publicHistory)).StatusCode == HttpStatusCode.OK
+            && (await anonymous.GetAsync(publicHistory)).StatusCode == HttpStatusCode.OK,
+            "other signed-in players and guests can see visible history");
+        Check((await member.PutAsJsonAsync(historyPrivacy, true)).StatusCode == HttpStatusCode.NoContent,
+            "owner can hide ranked match history");
+        await member.PostAsJsonAsync("/api/settings/me", new { music = 50 });
+        Check(new Settings(preferencesStore).Get(memberName).HideRankedHistory,
+            "history privacy survives reload and ordinary settings saves");
+        var ownerHistory = await member.GetFromJsonAsync<Ratings.HistoryPage>(publicHistory);
+        var privilegedHistory = await admin.GetFromJsonAsync<Ratings.HistoryPage>(adminHistory);
+        Check(ownerHistory?.Matches.Count == 10 && privilegedHistory?.Matches.Count == 10
+            && (await visitor.GetAsync(publicHistory + "&page=2")).StatusCode == HttpStatusCode.Forbidden
+            && (await anonymous.GetAsync(publicHistory)).StatusCode == HttpStatusCode.Forbidden
+            && (await admin.GetAsync(publicHistory)).StatusCode == HttpStatusCode.Forbidden
+            && (await visitor.GetAsync(adminHistory)).StatusCode == HttpStatusCode.Forbidden
+            && (await member.GetAsync(adminHistory)).StatusCode == HttpStatusCode.Forbidden
+            && (await anonymous.GetAsync(adminHistory)).StatusCode == HttpStatusCode.Unauthorized,
+            "only the owner or a server-authorized admin on the admin route can fetch hidden history");
+        Check((await member.PutAsJsonAsync(historyPrivacy, false)).StatusCode == HttpStatusCode.NoContent
+            && (await visitor.GetAsync(publicHistory)).StatusCode == HttpStatusCode.OK,
+            "the owner can make history visible again");
+    }
+
     var changes = new { name = "Example/User", grantAdmin = true, accessories = Accounts.AvailableAccessories };
     Check((await admin.PutAsJsonAsync("/api/admin/users", new { name = "Example/User", accessories = 8 }))
         .StatusCode == HttpStatusCode.BadRequest, "admin users cannot assign an unknown accessory");

@@ -27,6 +27,7 @@ public class Settings
             set => _otherFlapSounds = value;
         }
         public bool Muted { get; set; }
+        public bool HideRankedHistory { get; set; }
 
         internal void PreserveOtherFlapSounds(Profile previous) => _otherFlapSounds ??= previous._otherFlapSounds;
 
@@ -69,10 +70,25 @@ public class Settings
         {
             if (profile is not null && _byName.TryGetValue(name, out var previous))
                 saved.PreserveOtherFlapSounds(previous);
+            // Privacy changes use their own endpoint so audio/display saves
+            // from another browser cannot overwrite the account preference.
+            saved.HideRankedHistory = _byName.TryGetValue(name, out var current) && current.HideRankedHistory;
             _byName[name] = saved;
             Save();
         }
         return saved;
+    }
+
+    internal void SetRankedHistoryPrivacy(string name, bool hidden)
+    {
+        lock (_lock)
+        {
+            var updated = Get(name);
+            updated.HideRankedHistory = hidden;
+            var next = new Dictionary<string, Profile>(_byName, StringComparer.OrdinalIgnoreCase) { [name] = updated };
+            _store.Write(JsonSerializer.Serialize(next));
+            _byName[name] = updated;
+        }
     }
 
     private static Profile Clone(Profile p) => new()
@@ -84,6 +100,7 @@ public class Settings
         FlapSounds = p.FlapSounds,
         OtherFlapSounds = p.OtherFlapSounds,
         Muted = p.Muted,
+        HideRankedHistory = p.HideRankedHistory,
     };
 
     private void Load()

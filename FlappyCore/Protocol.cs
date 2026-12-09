@@ -206,6 +206,8 @@ public static class Protocol
         public override string Type => "roundCanceled";
         public int RoundId { get; set; }
     }
+    public sealed record HeadToHead(long Wins, long Losses);
+
     public class RoundResultMsg : Message
     {
         public override string Type => "roundResult";
@@ -213,6 +215,7 @@ public static class Protocol
         public List<PlayerInfo> Standings { get; set; } = new();
         public int NextRoundInMs { get; set; }
         public int? ForfeitedPlayerId { get; set; }
+        public HeadToHead? RankedRecord { get; set; }
     }
     public class ErrorMsg : Message
     {

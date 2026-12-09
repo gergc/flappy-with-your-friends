@@ -550,6 +550,20 @@ body { background: #123; }
 }
 .ustat-value { font-variant-numeric: tabular-nums; color: #5b3c10; }
 #profile .menu-buttons { margin-top: 3vmin; }
+#profile-ranked-history {
+  z-index: 1; width: min(100%, 420px); margin-top: 3vmin;
+  color: #234d58;
+}
+.ranked-history h2 { font-size: 18px; }
+.ranked-history ul { display: grid; gap: 6px; padding: 0; list-style: none; }
+.ranked-history li {
+  display: grid; gap: 3px; padding: 7px 12px; border-radius: 10px;
+  background: #fffbe8; color: #3a2a10; overflow-wrap: anywhere;
+}
+.ranked-history li span { font-size: 13px; font-variant-numeric: tabular-nums; }
+#ranked-privacy { margin-top: 12px; padding: 12px; }
+#ranked-privacy-status:empty { display: none; }
+#ranked-record { margin: 0 0 8px; font-weight: 700; }
 
 /* Player names in the menus and roster open a profile. */
 .name-link { color: #a85a10; text-decoration: none; cursor: pointer; }

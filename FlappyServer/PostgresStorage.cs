@@ -79,6 +79,54 @@ internal sealed class PostgresStorage : IDisposable
             ServerLog.Info($"Imported {legacyFile} into PostgreSQL.");
         }
 
+        public override IReadOnlyList<Ratings.Duel> ReadHistory(string player, long offset, int limit)
+        {
+            lock (database._gate)
+            {
+                using var command = new NpgsqlCommand("""
+                    SELECT "Id", "WhenUtc", "PlayerOne", "PlayerTwo", "Outcome",
+                           "PlayerOneBefore", "PlayerOneAfter", "PlayerTwoBefore", "PlayerTwoAfter"
+                    FROM flappy_ranked_duels WHERE "PlayerOne" = $1 OR "PlayerTwo" = $1
+                    ORDER BY "WhenUtc" DESC, "Id" DESC LIMIT $2 OFFSET $3
+                    """, database._lease);
+                command.Parameters.Add(new NpgsqlParameter { Value = player });
+                command.Parameters.Add(new NpgsqlParameter { Value = limit });
+                command.Parameters.Add(new NpgsqlParameter { Value = offset });
+                using var reader = command.ExecuteReader();
+                var duels = new List<Ratings.Duel>();
+                while (reader.Read())
+                    duels.Add(new(reader.GetGuid(0), reader.GetDateTime(1), reader.GetString(2), reader.GetString(3),
+                        (Ratings.DuelOutcome)reader.GetInt32(4), reader.GetDouble(5), reader.GetDouble(6),
+                        reader.GetDouble(7), reader.GetDouble(8)));
+                return duels;
+            }
+        }
+
+        public override FlappyCore.Protocol.HeadToHead ReadHeadToHead(string player, string opponent)
+        {
+            lock (database._gate)
+            {
+                using var command = new NpgsqlCommand("""
+                    SELECT "PlayerOne" = $1, "Outcome", count(*)
+                    FROM flappy_ranked_duels
+                    WHERE ("PlayerOne" = $1 AND "PlayerTwo" = $2)
+                       OR ("PlayerTwo" = $1 AND "PlayerOne" = $2)
+                    GROUP BY 1, 2
+                    """, database._lease);
+                command.Parameters.Add(new NpgsqlParameter { Value = player });
+                command.Parameters.Add(new NpgsqlParameter { Value = opponent });
+                using var reader = command.ExecuteReader();
+                long wins = 0, losses = 0;
+                while (reader.Read())
+                {
+                    var result = Ratings.ResultFor((Ratings.DuelOutcome)reader.GetInt32(1), reader.GetBoolean(0));
+                    if (result == "Win") wins += reader.GetInt64(2);
+                    if (result == "Loss") losses += reader.GetInt64(2);
+                }
+                return new(wins, losses);
+            }
+        }
+
         public override void Write(string snapshot) => Write(snapshot, null);
 
         public override bool TryWriteDuel(string snapshot, Ratings.Duel duel) => Write(snapshot, duel);
@@ -207,6 +255,10 @@ internal sealed class PostgresStorage : IDisposable
             "PlayerOneBefore" double precision NOT NULL, "PlayerOneAfter" double precision NOT NULL,
             "PlayerTwoBefore" double precision NOT NULL, "PlayerTwoAfter" double precision NOT NULL
         );
+        CREATE INDEX IF NOT EXISTS flappy_ranked_duels_player_one
+            ON flappy_ranked_duels ("PlayerOne", "WhenUtc" DESC, "Id" DESC);
+        CREATE INDEX IF NOT EXISTS flappy_ranked_duels_player_two
+            ON flappy_ranked_duels ("PlayerTwo", "WhenUtc" DESC, "Id" DESC);
         CREATE TABLE IF NOT EXISTS flappy_crews (
             crew text PRIMARY KEY, "Score" integer NOT NULL, "Members" text[], "WhenUtc" timestamptz
         );
@@ -217,6 +269,7 @@ internal sealed class PostgresStorage : IDisposable
         ALTER TABLE flappy_settings ADD COLUMN IF NOT EXISTS "OtherFlapSounds" boolean;
         UPDATE flappy_settings SET "OtherFlapSounds" = "FlapSounds" WHERE "OtherFlapSounds" IS NULL;
         ALTER TABLE flappy_settings ALTER COLUMN "OtherFlapSounds" SET NOT NULL;
+        ALTER TABLE flappy_settings ADD COLUMN IF NOT EXISTS "HideRankedHistory" boolean NOT NULL DEFAULT false;
         CREATE TABLE IF NOT EXISTS flappy_gameplay (
             mode text PRIMARY KEY, "startSpeed" double precision NOT NULL, "maxSpeed" double precision NOT NULL,
             "speedGain" double precision NOT NULL, "pipesPerLevel" integer NOT NULL,

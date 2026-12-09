@@ -257,6 +257,18 @@ public static class Bootstrap
             return Results.Json(settings.Set(name, post));
         }));
 
+        app.MapPut("/api/settings/me/ranked-history", async (HttpContext ctx) =>
+        {
+            var name = ResolveAccountName(ctx, accounts);
+            if (name is null) return Results.Unauthorized();
+            bool hidden;
+            try { hidden = await ctx.Request.ReadFromJsonAsync<bool>(); }
+            catch { return Results.BadRequest(); }
+            try { settings.SetRankedHistoryPrivacy(name, hidden); }
+            catch (IOException) { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
+            return Results.NoContent();
+        });
+
         // Live chat push (server-sent events): a friend's message reaches every
         // open client the moment it lands, instead of waiting for the next
         // poll. The client keeps a slow polling fallback for networks that
@@ -378,10 +390,30 @@ public static class Bootstrap
                 pipes = user?.Pipes ?? 0,
                 bestSolo = Math.Max(soloEasy?.Score ?? 0, soloHard?.Score ?? 0),
                 bestRace = race?.Score ?? 0,
-                rating = Math.Round(rating.Rating, 1),
+                rating = Math.Floor(rating.Rating),
                 rank = BirdRanks.For(rating.Rating).Name,
                 ratedGames = ratings.Games(ratingName),
             }, WebJson);
+        });
+
+        app.MapGet("/api/profile/ranked-history", (HttpContext ctx, string? name, int? page) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            var profile = accounts.GetProfile(name?.Trim());
+            if (profile is null) return Results.NotFound();
+            var viewer = ResolveAccountName(ctx, accounts);
+            if (settings.Get(profile.Name).HideRankedHistory &&
+                !string.Equals(viewer, profile.Name, StringComparison.OrdinalIgnoreCase))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            return Results.Json(ratings.History(profile.Name, page ?? 1));
+        });
+
+        app.MapGet("/api/admin/users/ranked-history", (HttpContext ctx, string? name, int? page) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            var profile = accounts.GetProfile(name?.Trim());
+            return profile is null ? Results.NotFound() : Results.Json(ratings.History(profile.Name, page ?? 1));
         });
 
         // ---- admin menu: who is admin, promote more ----

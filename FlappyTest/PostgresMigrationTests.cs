@@ -75,6 +75,7 @@ internal static class PostgresMigrationTests
             check(settings.Get("Matt") is { Music: 40, Fps: true, FlapSounds: false, OtherFlapSounds: false },
                 "PostgreSQL imports the old flap preference for both sound controls");
             settings.Set("Matt", new Settings.Profile { Music = 40, FlapSounds = false, OtherFlapSounds = true });
+            settings.SetRankedHistoryPrivacy("Matt", true);
         }
 
         using (var storage = new PostgresStorage(connectionString))
@@ -95,8 +96,15 @@ internal static class PostgresMigrationTests
             check(duplicate is null && ratings.Games("Matt") == 4 && ratings.Games("TestFlyer") == 2
                 && ratings.Get("Matt").Rating == mattRating && ratings.Get("TestFlyer").Rating == flyerRating,
                 "PostgreSQL rejects duplicate finalization after restart and reloads both ratings");
-            check(new Settings(storage.Open("Settings", "settings.json")).Get("Matt") is { Music: 40, FlapSounds: false, OtherFlapSounds: true },
-                "PostgreSQL reloads settings");
+            check(new Settings(storage.Open("Settings", "settings.json")).Get("Matt") is
+                { Music: 40, FlapSounds: false, OtherFlapSounds: true, HideRankedHistory: true },
+                "PostgreSQL reloads settings including ranked history privacy");
+            var history = ratings.History("Matt", 1);
+            check(history.Matches.Count == 2
+                && history.Matches.Any(match => match is { Result: "Loss", Forfeit: true })
+                && history.Matches.Any(match => match is { Result: "Win", Forfeit: false })
+                && ratings.HeadToHead("Matt", "TestFlyer") == new Protocol.HeadToHead(1, 1),
+                "PostgreSQL reads stored ranked matches and head-to-head after restart");
         }
 
         using var connection = new NpgsqlConnection(connectionString);

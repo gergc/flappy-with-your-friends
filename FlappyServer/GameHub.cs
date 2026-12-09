@@ -702,7 +702,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             foreach (var member in round.Team) _stats?.RecordRound(member.Name, 0, false);
         }
 
-        if (_ranked) UpdateCompetitiveRatings(round, quitter);
+        var rankedRecord = _ranked ? UpdateCompetitiveRatings(round, quitter) : null;
 
         // Wins just changed for whoever topped the board: refresh every
         // player's mirrored counter so the standings and the next lobby
@@ -712,11 +712,21 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
 
         var standings = round.Participants.Select(c => c.Info())
             .OrderBy(p => p.PlayerId == quitter?.Id).ThenByDescending(p => p.Score).ToList();
-        var result = Protocol.Serialize(new Protocol.RoundResultMsg
+        var result = new Protocol.RoundResultMsg
         {
             State = state, Standings = standings, NextRoundInMs = 8000, ForfeitedPlayerId = quitter?.Id,
-        });
-        foreach (var peer in AllOutboxes()) peer.Control(result, roundBoundary: true);
+        };
+        var publicResult = Protocol.Serialize(result);
+        foreach (var peer in AllOutboxes())
+        {
+            if (rankedRecord is { } ranked && (peer == ranked.One.Outbox || peer == ranked.Two.Outbox))
+            {
+                result.RankedRecord = peer == ranked.One.Outbox ? ranked.Record
+                    : new(ranked.Record.Losses, ranked.Record.Wins);
+                peer.Control(Protocol.Serialize(result), roundBoundary: true);
+            }
+            else peer.Control(publicResult, roundBoundary: true);
+        }
         log("Round over. " + string.Join(", ", standings.Select(p => $"{p.Name}: {p.Score}")));
         _round = null;
         if (_ranked)
@@ -737,7 +747,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         }
     }
 
-    private void UpdateCompetitiveRatings(Round round, Client? quitter)
+    private (Client One, Client Two, Protocol.HeadToHead Record)? UpdateCompetitiveRatings(Round round, Client? quitter)
     {
         var racers = round.Racers.Values.ToArray();
         var one = racers[0].Client;
@@ -749,7 +759,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             : Ratings.DuelOutcome.Draw;
         try
         {
-            if (_ratings!.ApplyDuel(round.DuelId, one.AccountName!, two.AccountName!, outcome) is not { } updates) return;
+            if (_ratings!.ApplyDuel(round.DuelId, one.AccountName!, two.AccountName!, outcome) is not { } updates) return null;
             one.CompRating = updates.One.After.Rating;
             one.CompDelta = updates.One.Delta;
             two.CompRating = updates.Two.After.Rating;
@@ -758,6 +768,17 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         catch (IOException ex)
         {
             log($"Could not save ranked duel {round.DuelId}: {ex.Message}");
+            return null;
+        }
+
+        try
+        {
+            return (one, two, _ratings!.HeadToHead(one.AccountName!, two.AccountName!));
+        }
+        catch (Exception ex) when (ex is Npgsql.NpgsqlException or InvalidOperationException or IOException)
+        {
+            log($"Could not read ranked record for duel {round.DuelId}: {ex.Message}");
+            return null;
         }
     }
 

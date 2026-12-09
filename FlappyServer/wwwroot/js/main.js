@@ -1,6 +1,7 @@
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
 import { Sim, PHASE, W, H, TICK, MAX_VIEW_WIDTH } from './sim.js';
 import { rankBadge } from './rank-badges.js';
+import { createRankedHistory } from './ranked-history.js';
 import { initAdmin } from './admin.js';
 import { initMultiplayer } from './multiplayer.js';
 import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGhosts, ghostPosition, ghostFlapFrame } from './netcode.js';
@@ -583,6 +584,8 @@ const profileStatRows = [
   ['🏁', 'Best race', 'pipes in one run'],
 ];
 
+const profileHistory = createRankedHistory($('profile-ranked-history'), '/api/profile/ranked-history');
+let profileRequest = 0;
 let profileOrigin = 'menu';
 let profileOpener;
 async function openProfile(name) {
@@ -593,6 +596,8 @@ async function openProfile(name) {
   profileOpener = document.activeElement;
   show('profile');
   $('btn-profile-back').focus();
+  const request = ++profileRequest;
+  profileHistory.reset();
   const status = $('profile-status');
   $('profile-stats').replaceChildren();
   $('profile-level').hidden = true;
@@ -601,11 +606,15 @@ async function openProfile(name) {
   status.textContent = 'Loading profile…';
   try {
     const res = await fetch('/api/profile?name=' + encodeURIComponent(name));
+    if (request !== profileRequest) return;
     if (res.status === 404) { status.textContent = `No player named “${name}” yet.`; return; }
     if (!res.ok) throw new Error();
-    renderProfile(await res.json());
+    const profile = await res.json();
+    if (request !== profileRequest) return;
+    renderProfile(profile);
+    profileHistory.open(profile.name);
   } catch {
-    status.textContent = 'Could not load that profile.';
+    if (request === profileRequest) status.textContent = 'Could not load that profile.';
   }
 }
 
@@ -1064,7 +1073,7 @@ function handleMessage(m, requestedId) {
       rosterDirty = true;
       $('readyup').hidden = true;
       if (rankedTrack) compRoundOver = true;   // the lobby is over: server kicks everyone out
-      renderResults(m.standings, m.forfeitedPlayerId);
+      renderResults(m.standings, m.forfeitedPlayerId, m.rankedRecord);
       refreshModeControls();
       refreshCrew();
       if (!adminObserverId) creditRoundXp();
@@ -1297,7 +1306,11 @@ $('btn-pass-control').addEventListener('click', passControl);
 // End-of-round standings use the SAME player cards as the ready-up screen —
 // bird sprite, name, level — plus rank and score. The old plain text rows
 // read as a colder, unrelated screen.
-function renderResults(standings, forfeitedPlayerId) {
+function renderResults(standings, forfeitedPlayerId, rankedRecord) {
+  const record = $('ranked-record');
+  const opponent = standings.find(player => player.playerId !== myPlayerId);
+  record.hidden = !rankedRecord || !opponent;
+  record.textContent = record.hidden ? '' : `vs. ${opponent.name} · ${rankedRecord.wins}W / ${rankedRecord.losses}L`;
   const ol = $('standings');
   ol.textContent = '';
   const teamResult = $('team-result');
@@ -1971,12 +1984,14 @@ function applyVolumes() {
 }
 $('btn-settings').addEventListener('click', () => {
   applyVolumes();
+  loadRankedPrivacy();
   show('settings');
   $('btn-settings-back').focus({ preventScroll: true });
 });
 function openGameSettings() {
   if (gameSettings.open) return;
   applyVolumes();
+  loadRankedPrivacy();
   gameSettings.append(settingsPanel);
   settingsPanel.hidden = false;
   gameSettings.showModal();
@@ -2075,6 +2090,51 @@ applyFlapSetting();
 // pulled on sign-in and every change is pushed back fire-and-forget, so the
 // same settings follow the account to any browser instead of living in one
 // localStorage.
+const rankedPrivacy = $('hide-ranked-history');
+const rankedPrivacyStatus = $('ranked-privacy-status');
+let rankedPrivacyRequest = 0;
+async function loadRankedPrivacy() {
+  const request = ++rankedPrivacyRequest;
+  const name = accountName;
+  $('ranked-privacy').hidden = !name;
+  if (!name) return;
+  rankedPrivacy.disabled = true;
+  rankedPrivacyStatus.textContent = 'Loading history visibility…';
+  try {
+    const res = await fetch('/api/settings/me', { cache: 'no-store' });
+    if (!res.ok) throw new Error();
+    const settings = await res.json();
+    if (accountName !== name || request !== rankedPrivacyRequest) return;
+    rankedPrivacy.checked = settings.hideRankedHistory;
+    rankedPrivacy.disabled = false;
+    rankedPrivacyStatus.textContent = '';
+  } catch {
+    if (request === rankedPrivacyRequest) rankedPrivacyStatus.textContent = 'Could not load history visibility.';
+  }
+}
+rankedPrivacy.addEventListener('change', async () => {
+  const request = ++rankedPrivacyRequest;
+  const hidden = rankedPrivacy.checked;
+  rankedPrivacy.disabled = true;
+  rankedPrivacyStatus.textContent = 'Saving…';
+  try {
+    const res = await fetch('/api/settings/me/ranked-history', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(hidden),
+    });
+    if (!res.ok) throw new Error();
+    if (request === rankedPrivacyRequest) rankedPrivacyStatus.textContent = hidden ? 'History hidden.' : 'History visible.';
+  } catch {
+    if (request === rankedPrivacyRequest) {
+      rankedPrivacy.checked = !hidden;
+      rankedPrivacyStatus.textContent = 'Could not save history visibility.';
+    }
+  } finally {
+    if (request === rankedPrivacyRequest) rankedPrivacy.disabled = false;
+  }
+});
+
 let settingsSyncedFor = '';    // account name whose server settings we pulled
 function currentSettings() {
   return {

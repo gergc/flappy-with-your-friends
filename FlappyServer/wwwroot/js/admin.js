@@ -1,5 +1,7 @@
 import { ACCESSORY_OPTIONS, drawBirdSprite } from './birds.js';
 
+import { createRankedHistory } from './ranked-history.js';
+
 const $ = id => document.getElementById(id);
 const jsonHeaders = { 'Content-Type': 'application/json' };
 
@@ -137,7 +139,13 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate }) {
     }
   }
 
+  const rankedHistory = createRankedHistory($('admin-ranked-history'), '/api/admin/users/ranked-history');
+
   function selectUser(user) {
+    if (user?.name !== selectedUser?.name) {
+      if (user) rankedHistory.open(user.name);
+      else rankedHistory.reset();
+    }
     selectedUser = user;
     for (const button of userList.querySelectorAll('button')) {
       button.setAttribute('aria-pressed', String(button.dataset.name === user?.name));

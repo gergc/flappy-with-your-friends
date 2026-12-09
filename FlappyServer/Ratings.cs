@@ -39,6 +39,42 @@ public class Ratings
     internal sealed record Duel(Guid Id, DateTime WhenUtc, string PlayerOne, string PlayerTwo, DuelOutcome Outcome,
         double PlayerOneBefore, double PlayerOneAfter, double PlayerTwoBefore, double PlayerTwoAfter);
 
+    public sealed record HistoryEntry(DateTime WhenUtc, string Opponent, string Result, bool Forfeit,
+        double EloBefore, double EloAfter);
+    public sealed record HistoryPage(IReadOnlyList<HistoryEntry> Matches, int Page, bool HasNext);
+
+    internal static string ResultFor(DuelOutcome outcome, bool isPlayerOne) => outcome switch
+    {
+        DuelOutcome.Draw => "Draw",
+        DuelOutcome.PlayerOneWin or DuelOutcome.PlayerTwoForfeit => isPlayerOne ? "Win" : "Loss",
+        _ => isPlayerOne ? "Loss" : "Win",
+    };
+
+    internal Protocol.HeadToHead HeadToHead(string player, string opponent)
+    {
+        lock (_lock) return _store.ReadHeadToHead(player, opponent);
+    }
+
+    internal HistoryPage History(string player, int page)
+    {
+        const int pageSize = 10;
+        page = Math.Max(1, page);
+        lock (_lock)
+        {
+            var duels = _store.ReadHistory(player, ((long)page - 1) * pageSize, pageSize + 1);
+            var matches = duels.Take(pageSize).Select(duel =>
+            {
+                var first = duel.PlayerOne == player;
+                return new HistoryEntry(duel.WhenUtc, first ? duel.PlayerTwo : duel.PlayerOne,
+                    ResultFor(duel.Outcome, first),
+                    duel.Outcome is DuelOutcome.PlayerOneForfeit or DuelOutcome.PlayerTwoForfeit,
+                    Math.Floor(first ? duel.PlayerOneBefore : duel.PlayerTwoBefore),
+                    Math.Floor(first ? duel.PlayerOneAfter : duel.PlayerTwoAfter));
+            }).ToArray();
+            return new(matches, page, duels.Count > pageSize);
+        }
+    }
+
     private const int MaxNameLength = 16;
 
     private long _rankVersion;

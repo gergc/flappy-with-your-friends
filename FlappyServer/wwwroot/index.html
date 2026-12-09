@@ -160,6 +160,10 @@
           <label for="other-flap-toggle" id="other-flap-label">Other players’ flap sounds</label>
           <button id="other-flap-toggle" class="glossy alt menu-button" aria-labelledby="other-flap-label" type="button">On</button>
         </div>
+        <div id="ranked-privacy" class="menu-card" hidden>
+          <label><input id="hide-ranked-history" type="checkbox" disabled> Hide Ranked 1v1 history from other players</label>
+          <p id="ranked-privacy-status" role="status"></p>
+        </div>
       </section>
     </main>
 
@@ -212,6 +216,7 @@
             <h2 id="results-title">Round Over</h2>
           </header>
           <p id="team-result" hidden></p>
+          <p id="ranked-record" hidden></p>
           <ol id="standings" class="round-players" aria-label="Round standings"></ol>
           <p class="round-hint" id="results-hint" aria-live="polite"></p>
           <label class="round-mode">Mode <select data-round-mode>
@@ -398,6 +403,7 @@
               <button id="btn-admin-save-user" class="admin-button admin-primary">Save User</button>
             </div>
           </form>
+          <section id="admin-ranked-history" class="ranked-history" hidden></section>
         </section>
       </section>
       <section id="admin-games" class="admin-card" aria-labelledby="admin-games-title" hidden>
@@ -425,6 +431,7 @@
     </div>
     <h2 id="profile-stats-head">User Stats</h2>
     <div id="profile-stats"></div>
+    <section id="profile-ranked-history" class="ranked-history" hidden></section>
     <p id="profile-status" class="foot" role="status" hidden></p>
     <div class="menu-buttons">
       <button id="btn-profile-back" class="glossy">Back</button>
