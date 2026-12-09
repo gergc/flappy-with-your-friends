@@ -1,3 +1,5 @@
+using FlappyServer.Persistence;
+using FlappyServer.Persistence.Entities;
 using System.Text.Json;
 
 namespace FlappyServer;
@@ -12,11 +14,13 @@ public sealed class Stats : IDisposable
 
     private readonly SnapshotStore _store;
     private readonly object _lock = new();
+    internal object CounterGate { get; } = new();
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _flusher;
     private int _disposed;
 
     private long _flaps;         // in-memory truth (Interlocked; never locked)
+    private CounterBatches _batches = new();
     private long _savedFlaps;    // last value written to PostgreSQL
     private int _viewers;        // open chat streams = users attached right now (Interlocked)
 
@@ -100,27 +104,33 @@ public sealed class Stats : IDisposable
     /// <summary>Register flaps in the server total and the player's profile.</summary>
     public void RecordFlaps(string? name, int count = 1)
     {
-        count = Math.Clamp(count, 0, 100_000);
-        if (count == 0) return;
-        Interlocked.Add(ref _flaps, count);
-        if (string.IsNullOrWhiteSpace(name)) return;
-        var displayName = name.Trim();
-        if (displayName.Length > Accounts.MaxNameLength) displayName = displayName[..Accounts.MaxNameLength];
-        var stat = _users.GetOrAdd(displayName, _ => new UserCounters());
-        Interlocked.Add(ref stat.Flaps, count);
-        Interlocked.Increment(ref _userRevision);
+        lock (CounterGate)
+        {
+            count = Math.Clamp(count, 0, 100_000);
+            if (count == 0) return;
+            Interlocked.Add(ref _flaps, count);
+            if (string.IsNullOrWhiteSpace(name)) return;
+            var displayName = name.Trim();
+            if (displayName.Length > Accounts.MaxNameLength) displayName = displayName[..Accounts.MaxNameLength];
+            var stat = _users.GetOrAdd(displayName, _ => new UserCounters());
+            Interlocked.Add(ref stat.Flaps, count);
+            Interlocked.Increment(ref _userRevision);
+        }
     }
 
     /// <summary>Record one completed MP round for a player: rounds +1, race
     /// pipes added, race win flagged. Endurance contributes the round only.</summary>
     public void RecordRound(string? name, int score, bool won)
     {
-        if (string.IsNullOrWhiteSpace(name)) return;
-        var stat = _users.GetOrAdd(name.Trim(), _ => new UserCounters());
-        Interlocked.Increment(ref stat.Rounds);
-        if (score > 0) Interlocked.Add(ref stat.Pipes, score);
-        if (won) Interlocked.Increment(ref stat.Wins);
-        Interlocked.Increment(ref _userRevision);
+        lock (CounterGate)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return;
+            var stat = _users.GetOrAdd(name.Trim(), _ => new UserCounters());
+            Interlocked.Increment(ref stat.Rounds);
+            if (score > 0) Interlocked.Add(ref stat.Pipes, score);
+            if (won) Interlocked.Increment(ref stat.Wins);
+            Interlocked.Increment(ref _userRevision);
+        }
     }
 
     /// <summary>Move one player's counters to a new name (admin rename);
@@ -173,7 +183,7 @@ public sealed class Stats : IDisposable
 
     /// <summary>Write any pending increments to PostgreSQL now (the debounced
     /// flusher and tests/shutdown call this; safe to call any time).</summary>
-    public void Flush()
+    public void Flush(bool requireSuccess = false)
     {
         lock (_lock)
         {
@@ -182,6 +192,12 @@ public sealed class Stats : IDisposable
             if (snapshot == _savedFlaps && userRevision == _savedUserRevision) return;
             try
             {
+                if (_store is RelationalStore rows)
+                {
+                    (_savedFlaps, _savedUserRevision) = _batches.Flush(rows,_savedFlaps,snapshot,userRevision,
+                        () => _users.ToDictionary(e => e.Key,e => e.Value.Snapshot(),StringComparer.OrdinalIgnoreCase));
+                    return;
+                }
                 var payload = new
                 {
                     flaps = snapshot,
@@ -195,7 +211,11 @@ public sealed class Stats : IDisposable
                 _savedFlaps = snapshot;
                 _savedUserRevision = userRevision;
             }
-            catch { /* best effort — never crash the server over the counter */ }
+            catch (Exception ex)
+            {
+                ServerLog.Error($"Counter flush failed and will be retried: {ex.GetBaseException().Message}");
+                if (requireSuccess) throw;
+            }
         }
     }
 
@@ -209,10 +229,28 @@ public sealed class Stats : IDisposable
         catch (OperationCanceledException) { /* disposed */ }
     }
 
+    internal object SyncRoot => _lock;
+    internal void ReloadAfterRollback()
+    {
+        _users.Clear(); _batches = new(); _savedFlaps = _flaps = _savedUserRevision = _userRevision = 0;
+        if (_store is RelationalStore store) store.ResetMarker();
+        Load();
+    }
+
     private void Load()
     {
         try
         {
+            if (_store is RelationalStore rows)
+            {
+                _savedFlaps = _flaps = rows.Query(rows.Global.Load).SingleOrDefault()?.Flaps ?? 0;
+                foreach (var r in rows.Query(rows.Players.Load))
+                {
+                    _users[r.Player] = new UserCounters { Flaps = r.Flaps, Rounds = r.Rounds, Wins = r.Wins, Pipes = r.Pipes };
+                    _batches.Seed(r.Player, _users[r.Player].Snapshot());
+                }
+                return;
+            }
             if (_store.Read() is not { } snapshot) return;
             using var doc = JsonDocument.Parse(snapshot);
             if (doc.RootElement.ValueKind != JsonValueKind.Object) return;

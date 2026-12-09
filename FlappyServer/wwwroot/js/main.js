@@ -83,27 +83,9 @@ function getCookie(name) {
   const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
   return m ? decodeURIComponent(m[1]) : '';
 }
-function setCookie(name, value) {
-  document.cookie = `${name}=${encodeURIComponent(value)};path=/;max-age=31536000;SameSite=Lax`;
-}
-function rememberedName() { return getCookie(NAME_COOKIE).slice(0, 16); }
-// Guest name suggestion: "Bird" + 5 random digits (e.g. Bird48213). Five
-// digits keep two random guests from colliding on the leaderboards and in
-// chat — the old 3-digit range handed out duplicates constantly.
-function randomBirdName() { return 'Bird' + Math.floor(Math.random() * 90000 + 10000); }
-// Guests no longer pick names: every guest gets the auto-assigned default
-// above, remembered in the cookie so the same browser keeps one identity
-// across visits (crew records are keyed by name). A remembered name that
-// isn't the default format — chosen back when names were editable — is
-// replaced with a fresh one.
-function guestName() {
-  const n = rememberedName();
-  if (/^Bird\d{5}$/.test(n)) return n;
-  const fresh = randomBirdName();
-  setCookie(NAME_COOKIE, fresh);
-  return fresh;
-}
-
+let deviceName = /^Bird[0-9]{5}$/.test(getCookie(NAME_COOKIE)) ? getCookie(NAME_COOKIE)
+  : 'Bird' + Math.floor(Math.random() * 90000 + 10000);
+function guestName() { return deviceName; }
 // ---------- account (username + password, server-side sessions) ----------
 // Signed-in players are identified by their account everywhere (multiplayer
 // join name, chat, leaderboard); the legacy cookie name is guest-only.
@@ -726,7 +708,7 @@ function renderChat(messages) {
     chatLog.append(li);
     return;
   }
-  const me = accountName || rememberedName();
+  const me = accountName || guestName();
   for (const m of messages) {
     const li = document.createElement('li');
     if (m.name === me) li.className = 'me';
@@ -2120,7 +2102,7 @@ function applyMute() {
 }
 $('btn-mute').addEventListener('click', () => {
   muted = !muted;
-  try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch { }
+
   applyMute();
   pushSettings();
   audio.resume();
@@ -2134,7 +2116,6 @@ function loadVolumes() {
   catch { return { music: 100, sfx: 100 }; }
 }
 let vols = loadVolumes();
-function saveVolumes() { try { localStorage.setItem(VOL_KEY, JSON.stringify(vols)); } catch { } }
 function applyVolumes() {
   audio.setMusicVolume(vols.music);
   audio.setSfxVolume(vols.sfx);
@@ -2168,8 +2149,8 @@ $('btn-settings-back').addEventListener('click', () => {
   if (gameSettings.open) gameSettings.close();
   else backToMainMenu();
 });
-$('vol-music').addEventListener('input', e => { vols.music = +e.target.value; saveVolumes(); applyVolumes(); pushSettings(); });
-$('vol-sfx').addEventListener('input', e => { vols.sfx = +e.target.value; saveVolumes(); applyVolumes(); pushSettings(); });
+$('vol-music').addEventListener('input', e => { vols.music = +e.target.value; applyVolumes(); pushSettings(); });
+$('vol-sfx').addEventListener('input', e => { vols.sfx = +e.target.value; applyVolumes(); pushSettings(); });
 applyVolumes();   // no-op before audio init; buses pick values up on init
 
 // ---------- settings: FPS counter (client-side only, persisted) ----------
@@ -2182,7 +2163,7 @@ function applyFpsSetting() {
 }
 $('fps-toggle').addEventListener('click', () => {
   fpsEnabled = !fpsEnabled;
-  try { localStorage.setItem(FPS_KEY, fpsEnabled ? '1' : '0'); } catch { }
+
   applyFpsSetting();
   pushSettings();
 });
@@ -2202,7 +2183,7 @@ function applyLiveSetting() {
 }
 $('live-toggle').addEventListener('click', () => {
   liveScoreEnabled = !liveScoreEnabled;
-  try { localStorage.setItem(LIVE_KEY, liveScoreEnabled ? '1' : '0'); } catch { }
+
   applyLiveSetting();
   pushSettings();
 });
@@ -2233,13 +2214,11 @@ function applyFlapSetting() {
 }
 $('flap-toggle').addEventListener('click', () => {
   flapSoundsEnabled = !flapSoundsEnabled;
-  persistLocalSettings();
   applyFlapSetting();
   pushSettings();
 });
 $('other-flap-toggle').addEventListener('click', () => {
   otherFlapSoundsEnabled = !otherFlapSoundsEnabled;
-  persistLocalSettings();
   applyFlapSetting();
   pushSettings();
 });
@@ -2311,28 +2290,45 @@ function currentSettings() {
     flapSounds: flapSoundsEnabled, otherFlapSounds: otherFlapSoundsEnabled, muted,
   };
 }
-function persistLocalSettings() {
-  saveVolumes();
-  try {
-    localStorage.setItem(FPS_KEY, fpsEnabled ? '1' : '0');
-    localStorage.setItem(LIVE_KEY, liveScoreEnabled ? '1' : '0');
-    localStorage.setItem(FLAP_KEY, flapSoundsEnabled ? '1' : '0');
-    localStorage.setItem(OTHER_FLAP_KEY, otherFlapSoundsEnabled ? '1' : '0');
-    localStorage.setItem(MUTE_KEY, muted ? '1' : '0');
-  } catch { }
+const legacyKeys = [VOL_KEY, MUTE_KEY, FPS_KEY, LIVE_KEY, FLAP_KEY, OTHER_FLAP_KEY, 'flappy-changelog-read'];
+const importedDeviceSettings = currentSettings();
+let deviceSettings = importedDeviceSettings;
+let deviceReady;
+async function enrollDevice() {
+  let readId = 0;
+  try { readId = Number(localStorage.getItem('flappy-changelog-read')) || 0; } catch { }
+  const response = await fetch('/api/device', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: deviceName, settings: importedDeviceSettings, readId }),
+  });
+  if (!response.ok) throw new Error('Guest settings unavailable.');
+  const device = await response.json();
+  deviceName = device.name;
+  deviceSettings = device.settings;
+  changelog.setGuestReadId(device.settings.changelogReadId ?? 0);
+  try { for (const key of legacyKeys) localStorage.removeItem(key); } catch { }
+  document.cookie = NAME_COOKIE + '=;path=/;max-age=0;SameSite=Lax';
+  syncMultiplayerName();
+}
+function ensureDevice() {
+  return deviceReady ??= enrollDevice().catch(error => { deviceReady = null; throw error; });
 }
 let pushTimer = null;
 function pushSettings() {
-  if (!accountName) return;    // guests have no server copy to write to
-  // Debounced: the volume sliders fire `input` on every pixel of a drag —
-  // one POST (and one server-side file write) per settled change instead.
+  const owner = accountName;
+  const profile = currentSettings();
+  if (!owner) deviceSettings = profile;
   clearTimeout(pushTimer);
-  pushTimer = setTimeout(() => {
-    fetch('/api/settings/me', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(currentSettings()),
-    }).catch(() => { });       // offline: the localStorage copy still has it
+  pushTimer = setTimeout(async () => {
+    try {
+      if (!owner) await ensureDevice();
+      if (owner !== accountName) return;
+      const response = await fetch(owner ? '/api/settings/me' : '/api/device/settings', {
+        method: owner ? 'POST' : 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(profile),
+      });
+      if (response.ok && !owner) deviceSettings = profile;
+    } catch { /* Keep the session settings while offline. */ }
   }, 400);
 }
 // Apply a server-served bundle to the live settings state (volumes clamped to
@@ -2345,26 +2341,25 @@ function applyRemoteSettings(d) {
   flapSoundsEnabled = d.flapSounds !== false;
   otherFlapSoundsEnabled = typeof d.otherFlapSounds === 'boolean' ? d.otherFlapSounds : flapSoundsEnabled;
   muted = d.muted === true;
-  persistLocalSettings();
   applyVolumes(); applyFpsSetting(); applyLiveSetting(); applyFlapSetting(); applyMute();
 }
 async function pullSettings() {
   if (!accountName) return;
   try {
+    const name = accountName;
     const res = await fetch('/api/settings/me');
-    if (res.ok) applyRemoteSettings(await res.json());
+    if (res.ok) {
+      const profile = await res.json();
+      if (name === accountName) applyRemoteSettings(profile);
+    }
   } catch { }                  // server unreachable: keep the local copy
 }
 // Back to this browser's local copy after signing out.
 function restoreLocalSettings() {
-  vols = loadVolumes();
-  try { fpsEnabled = localStorage.getItem(FPS_KEY) !== '0'; } catch { }
-  try { liveScoreEnabled = localStorage.getItem(LIVE_KEY) !== '0'; } catch { }
-  try { flapSoundsEnabled = localStorage.getItem(FLAP_KEY) !== '0'; } catch { }
-  otherFlapSoundsEnabled = loadOtherFlapSetting();
-  try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch { }
-  applyVolumes(); applyFpsSetting(); applyLiveSetting(); applyFlapSetting(); applyMute();
+  applyRemoteSettings(deviceSettings);
 }
+ensureDevice().then(() => { if (!accountName) restoreLocalSettings(); }).catch(() => {});
+
 
 // The account widget's name opens your own profile page.
 $('account-name').addEventListener('click', () => openProfile(accountName));

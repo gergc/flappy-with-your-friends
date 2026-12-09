@@ -1,3 +1,5 @@
+using FlappyServer.Persistence;
+using FlappyServer.Persistence.Entities;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -26,6 +28,12 @@ public sealed class CrewRecords
     {
         try
         {
+            if (_store is RelationalStore rows)
+            {
+                foreach (var r in rows.Query(rows.Crews.Load))
+                    _scores.Add(r.Crew,new StoredEntry(r.Score,r.Members?.ToArray(),r.WhenUtc));
+                return;
+            }
             if (_store.Read() is not { } snapshot) return;
             using var json = JsonDocument.Parse(snapshot);
             if (json.RootElement.ValueKind != JsonValueKind.Object) return;
@@ -85,7 +93,9 @@ public sealed class CrewRecords
                 score > best ? DateTime.UtcNow : previous?.WhenUtc);
             try
             {
-                _store.Write(JsonSerializer.Serialize(_scores));
+                if (_store is RelationalStore rows)
+                rows.Save(db => rows.Crews.Stage(db, _scores.Select(e => new FlappyCrew { Crew = e.Key, Score = e.Value.Score, Members = e.Value.Members?.ToList(), WhenUtc = e.Value.WhenUtc })));
+            else _store.Write(JsonSerializer.Serialize(_scores));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

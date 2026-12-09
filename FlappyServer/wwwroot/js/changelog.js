@@ -117,7 +117,7 @@ export function initChangelog() {
       }
       if (data.readId === null) {
         guestSeen = Math.max(guestSeen, guestReadId(), data.latestId);
-        try { localStorage.setItem('flappy-changelog-read', String(guestSeen)); } catch { /* Private browsing. */ }
+        await request('/api/device/read/' + guestSeen, { method: 'POST' });
       } else if (data.latestId > data.readId) {
         await request('/api/changelog/' + data.latestId + '/read', { method: 'POST' });
       }
@@ -193,5 +193,5 @@ export function initChangelog() {
   window.addEventListener('storage', event => {
     if (event.key === 'flappy-changelog-read') refresh();
   });
-  return { refresh };
+  return { refresh, setGuestReadId(id) { guestSeen = Math.max(guestSeen, id); refresh(); } };
 }

@@ -1,0 +1,113 @@
+flappy_accounts|column|Accessories|integer|t|||
+flappy_accounts|column|Admin|boolean|t|||
+flappy_accounts|column|Banned|boolean|f|||
+flappy_accounts|column|Name|text|t|||
+flappy_accounts|column|PasswordHash|text|t|||
+flappy_accounts|column|Skin|text|t|||
+flappy_accounts|column|Xp|bigint|t|||
+flappy_accounts|constraint|flappy_accounts_pkey|PRIMARY KEY ("Name")|t
+flappy_accounts|index|CREATE UNIQUE INDEX flappy_accounts_pkey ON public.flappy_accounts USING btree ("Name")|t
+flappy_changelog|column|Body|text|t|||
+flappy_changelog|column|Id|bigint|t|||
+flappy_changelog|column|PublishedUtc|timestamp with time zone|t|||
+flappy_changelog|column|Title|text|t|||
+flappy_changelog|constraint|flappy_changelog_pkey|PRIMARY KEY ("Id")|t
+flappy_changelog|index|CREATE UNIQUE INDEX flappy_changelog_pkey ON public.flappy_changelog USING btree ("Id")|t
+flappy_chat|column|Id|integer|t|||
+flappy_chat|column|Level|integer|f|||
+flappy_chat|column|Name|text|t|||
+flappy_chat|column|Text|text|t|||
+flappy_chat|column|WhenUtc|timestamp with time zone|t|||
+flappy_chat|constraint|flappy_chat_pkey|PRIMARY KEY ("Id")|t
+flappy_chat|index|CREATE UNIQUE INDEX flappy_chat_pkey ON public.flappy_chat USING btree ("Id")|t
+flappy_crews|column|Members|text[]|f|||
+flappy_crews|column|Score|integer|t|||
+flappy_crews|column|WhenUtc|timestamp with time zone|f|||
+flappy_crews|column|crew|text|t|||
+flappy_crews|constraint|flappy_crews_pkey|PRIMARY KEY (crew)|t
+flappy_crews|index|CREATE UNIQUE INDEX flappy_crews_pkey ON public.flappy_crews USING btree (crew)|t
+flappy_gameplay|column|birdX|double precision|t|||
+flappy_gameplay|column|firstPipeLead|double precision|t|||
+flappy_gameplay|column|flapStrength|double precision|t|||
+flappy_gameplay|column|gapReduction|double precision|t|||
+flappy_gameplay|column|gravity|double precision|t|||
+flappy_gameplay|column|maxFallSpeed|double precision|t|||
+flappy_gameplay|column|maxGapShift|double precision|t|||
+flappy_gameplay|column|maxSpeed|double precision|t|||
+flappy_gameplay|column|minGapShift|double precision|t|||
+flappy_gameplay|column|minGap|double precision|t|||
+flappy_gameplay|column|minSpacing|double precision|t|||
+flappy_gameplay|column|mode|text|t|||
+flappy_gameplay|column|pipeMargin|double precision|t|||
+flappy_gameplay|column|pipeWidth|double precision|t|||
+flappy_gameplay|column|pipesPerLevel|integer|t|||
+flappy_gameplay|column|spacingReduction|double precision|t|||
+flappy_gameplay|column|speedGain|double precision|t|||
+flappy_gameplay|column|startGap|double precision|t|||
+flappy_gameplay|column|startSpacing|double precision|t|||
+flappy_gameplay|column|startSpeed|double precision|t|||
+flappy_gameplay|column|startYSpread|integer|t|||
+flappy_gameplay|column|startY|double precision|t|||
+flappy_gameplay|constraint|flappy_gameplay_pkey|PRIMARY KEY (mode)|t
+flappy_gameplay|index|CREATE UNIQUE INDEX flappy_gameplay_pkey ON public.flappy_gameplay USING btree (mode)|t
+flappy_player_stats|column|flaps|bigint|t|||
+flappy_player_stats|column|pipes|bigint|t|||
+flappy_player_stats|column|player|text|t|||
+flappy_player_stats|column|rounds|integer|t|||
+flappy_player_stats|column|wins|integer|t|||
+flappy_player_stats|constraint|flappy_player_stats_pkey|PRIMARY KEY (player)|t
+flappy_player_stats|index|CREATE UNIQUE INDEX flappy_player_stats_pkey ON public.flappy_player_stats USING btree (player)|t
+flappy_ranked_duels|column|Id|uuid|t|||
+flappy_ranked_duels|column|Outcome|integer|t|||
+flappy_ranked_duels|column|PlayerOneAfter|double precision|t|||
+flappy_ranked_duels|column|PlayerOneBefore|double precision|t|||
+flappy_ranked_duels|column|PlayerOne|text|t|||
+flappy_ranked_duels|column|PlayerTwoAfter|double precision|t|||
+flappy_ranked_duels|column|PlayerTwoBefore|double precision|t|||
+flappy_ranked_duels|column|PlayerTwo|text|t|||
+flappy_ranked_duels|column|WhenUtc|timestamp with time zone|t|||
+flappy_ranked_duels|constraint|flappy_ranked_duels_Outcome_check|CHECK ((("Outcome" >= 0) AND ("Outcome" <= 4)))|t
+flappy_ranked_duels|constraint|flappy_ranked_duels_pkey|PRIMARY KEY ("Id")|t
+flappy_ranked_duels|index|CREATE INDEX flappy_ranked_duels_player_one ON public.flappy_ranked_duels USING btree ("PlayerOne", "WhenUtc" DESC, "Id" DESC)|t
+flappy_ranked_duels|index|CREATE INDEX flappy_ranked_duels_player_two ON public.flappy_ranked_duels USING btree ("PlayerTwo", "WhenUtc" DESC, "Id" DESC)|t
+flappy_ranked_duels|index|CREATE UNIQUE INDEX flappy_ranked_duels_pkey ON public.flappy_ranked_duels USING btree ("Id")|t
+flappy_ratings|column|Games|integer|t|||
+flappy_ratings|column|Name|text|t|||
+flappy_ratings|column|Rating|double precision|t|||
+flappy_ratings|column|Rd|double precision|t|||
+flappy_ratings|column|Vol|double precision|t|||
+flappy_ratings|constraint|flappy_ratings_pkey|PRIMARY KEY ("Name")|t
+flappy_ratings|index|CREATE UNIQUE INDEX flappy_ratings_pkey ON public.flappy_ratings USING btree ("Name")|t
+flappy_scores|column|Mode|integer|t|||
+flappy_scores|column|Name|text|t|||
+flappy_scores|column|Score|integer|t|||
+flappy_scores|column|WhenUtc|timestamp with time zone|t|||
+flappy_scores|constraint|flappy_scores_pkey|PRIMARY KEY ("Mode", "Name")|t
+flappy_scores|index|CREATE UNIQUE INDEX flappy_scores_pkey ON public.flappy_scores USING btree ("Mode", "Name")|t
+flappy_sessions|column|CreatedUtc|timestamp with time zone|t|||
+flappy_sessions|column|TokenHash|text|t|||
+flappy_sessions|column|account|text|t|||
+flappy_sessions|column|position|bigint|t|||
+flappy_sessions|constraint|flappy_sessions_account_fkey|FOREIGN KEY (account) REFERENCES flappy_accounts("Name") ON DELETE CASCADE|t
+flappy_sessions|constraint|flappy_sessions_pkey|PRIMARY KEY (account, "position")|t
+flappy_sessions|index|CREATE UNIQUE INDEX flappy_sessions_pkey ON public.flappy_sessions USING btree (account, "position")|t
+flappy_settings|column|ChangelogReadId|bigint|f|0||
+flappy_settings|column|FlapSounds|boolean|t|||
+flappy_settings|column|Fps|boolean|t|||
+flappy_settings|column|HideRankedHistory|boolean|t|false||
+flappy_settings|column|LiveScores|boolean|t|||
+flappy_settings|column|Music|integer|t|||
+flappy_settings|column|Muted|boolean|t|||
+flappy_settings|column|OtherFlapSounds|boolean|t|||
+flappy_settings|column|Sfx|integer|t|||
+flappy_settings|column|player|text|t|||
+flappy_settings|constraint|flappy_settings_pkey|PRIMARY KEY (player)|t
+flappy_settings|index|CREATE UNIQUE INDEX flappy_settings_pkey ON public.flappy_settings USING btree (player)|t
+flappy_stats|column|flaps|bigint|t|||
+flappy_stats|column|singleton|boolean|t|true||
+flappy_stats|constraint|flappy_stats_pkey|PRIMARY KEY (singleton)|t
+flappy_stats|constraint|flappy_stats_singleton_check|CHECK (singleton)|t
+flappy_stats|index|CREATE UNIQUE INDEX flappy_stats_pkey ON public.flappy_stats USING btree (singleton)|t
+flappy_store_state|column|name|text|t|||
+flappy_store_state|constraint|flappy_store_state_pkey|PRIMARY KEY (name)|t
+flappy_store_state|index|CREATE UNIQUE INDEX flappy_store_state_pkey ON public.flappy_store_state USING btree (name)|t
