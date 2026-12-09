@@ -440,6 +440,9 @@ namespace FlappyServer.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("name");
 
+                    b.Property<long?>("LastChangelogId")
+                        .HasColumnType("bigint");
+
                     b.HasKey("Name")
                         .HasName("flappy_store_state_pkey");
 

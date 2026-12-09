@@ -25,12 +25,14 @@ internal sealed class RelationalStore(GameDatabase database, string name) : Snap
     public override string? Read() => throw new NotSupportedException("Use typed relational reads.");
     public override void Write(string snapshot) => throw new NotSupportedException("Use typed relational writes.");
 
+    internal FlappyStoreState StoreState(FlappyDbContext db) =>
+        db.FlappyStoreStates.Find(name) ?? db.FlappyStoreStates.Add(new FlappyStoreState { Name = name }).Entity;
+
     public bool Save(Func<FlappyDbContext, Action> stage) => database.Read(db =>
     {
         using var tx = db.Database.CurrentTransaction == null ? db.Database.BeginTransaction() : null;
         var accept = stage(db);
-        if (!marked && !db.FlappyStoreStates.Any(s => s.Name == name))
-            db.FlappyStoreStates.Add(new FlappyStoreState { Name = name });
+        if (!marked) StoreState(db);
         db.SaveChanges();
         tx?.Commit();
         accept();

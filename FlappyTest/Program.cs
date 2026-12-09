@@ -992,6 +992,17 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var editedNotes = new Changelog(changelogStore).Entries.Single();
     Check(editedNotes == (beforeNotes with { Title = "Corrected title", Body = "Corrected notes" }) &&
         preferences.Get("Example/User").ChangelogReadId == editedNotes.Id, "editing preserves publication time, identity and read status");
+    Check((await changelogGuest.DeleteAsync(editPath)).StatusCode == HttpStatusCode.Unauthorized &&
+        (await member.DeleteAsync(editPath)).StatusCode == HttpStatusCode.Forbidden &&
+        changelog.Entries.Count == 1, "only admins can delete a changelog entry");
+    Check((await admin.DeleteAsync(editPath)).StatusCode == HttpStatusCode.NoContent &&
+        (await admin.DeleteAsync(editPath)).StatusCode == HttpStatusCode.NotFound,
+        "deleting a published changelog entry succeeds once");
+    var remaining = await changelogGuest.GetFromJsonAsync<JsonElement>("/api/changelog?history=true");
+    var reopened = new Changelog(changelogStore);
+    Check(remaining.GetProperty("latestId").GetInt64() == 0 && remaining.GetProperty("entries").GetArrayLength() == 0 &&
+        reopened.Entries.Count == 0 && reopened.Publish("New update", "New notes").Id > editedNotes.Id,
+        "deleted changelog entries disappear and their read markers cannot hide a later publication");
     for (int i = 0; i < 10; i++) accounts.Signup($"Player{i:00}", "fixture-password");
     var firstPage = await admin.GetFromJsonAsync<Accounts.UserPage>("/api/admin/users");
     var secondPage = await admin.GetFromJsonAsync<Accounts.UserPage>("/api/admin/users?page=2");
