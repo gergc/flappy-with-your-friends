@@ -112,6 +112,9 @@ body { background: #123; }
 @media (min-width: 900px) {
   #multiplayer { width: min(420px, calc(100% - clamp(260px, 27vw, 330px) - clamp(260px, 27vw, 330px) - 40px)); }
 }
+@media (max-width: 440px) and (orientation: portrait) {
+  #menu.multiplayer-open { padding-block: 102px 94px; }
+}
 @media (max-height: 480px) and (orientation: landscape) {
   #menu.multiplayer-open { padding-block: 30px 24px; }
 }
