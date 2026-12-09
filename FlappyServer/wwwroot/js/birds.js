@@ -22,9 +22,11 @@ const palettes = {
 const models = new Map(), portrait = new Map();
 const WING_POSES_PER_RADIAN = 8;
 const DETROIT_CAP = 1, MAGIC_WAND = 2;
+export const LIOPLEURODON = 4;
 export const ACCESSORY_OPTIONS = [
   { flag: DETROIT_CAP, name: 'Detroit-style baseball cap' },
   { flag: MAGIC_WAND, name: 'Magical wand' },
+  { flag: LIOPLEURODON, name: 'Liopleurodon' },
 ];
 const crownSeats = {
   default: [6, -13], cardinal: [9, -17], goose: [9, -21],
@@ -45,11 +47,20 @@ function baseballCap(m, x, y) {
   m.oval(x, y - 1.5, 0, 7.4, 4.6, 6.2, '#14274b', 0.11);
   m.oval(x + 6.5, y + 0.5, 0, 8.2, 1.05, 6.1, '#213a61', 0.12);
   m.oval(x + 0.5, y - 6, 0, 1.1, 0.8, 0.9, '#395579');
-  const mark = '#fff3de';
-  m.box(x - 1.6, y - 4.1, 5.7, 0.9, 3.1, 0.45, mark);
-  m.box(x - 0.7, y - 4.1, 5.7, 1.75, 0.65, 0.45, mark);
-  m.box(x - 0.7, y - 1.65, 5.7, 1.75, 0.65, 0.45, mark);
-  m.box(x + 0.95, y - 3.7, 5.7, 0.65, 2.3, 0.45, mark);
+  // Draw the Old English D with diamond terminals and an angular bowl.
+  const point = ([dx, dy]) => [x + dx + 1, y + dy - 2.9, 6.3];
+  const stroke = (a, b, c, d) => {
+    m.triangle(point(a), point(b), point(c), '#fff3de');
+    m.triangle(point(a), point(c), point(d), '#fff3de');
+  };
+  stroke([-3, -2], [-1.6, -1.5], [-1.6, 1.5], [-3, 2]);
+  stroke([-3.7, -2], [-2.5, -2.8], [-1.5, -2], [-2.5, -1.2]);
+  stroke([-3.7, 2], [-2.5, 1.2], [-1.5, 2], [-2.5, 2.8]);
+  stroke([-2.5, -2.2], [0.3, -2.6], [1.45, -1.4], [-1.8, -1.4]);
+  stroke([0.3, -2.6], [2.7, -1.1], [2.2, 0], [1, -0.8]);
+  stroke([2.2, 0], [2.7, 1.1], [0.3, 2.6], [1, 0.8]);
+  stroke([-1.8, 1.4], [1.45, 1.4], [0.3, 2.6], [-2.5, 2.2]);
+  stroke([0.05, 0], [1, -0.8], [2.2, 0], [1, 0.8]);
 }
 
 function magicWand(m, x, y, z, grip) {
@@ -93,10 +104,12 @@ export function wingBeat(frame, flapFrame) {
 }
 
 function buildBird(id, admin, accessories) {
-  const [body, wing, head, beak] = palettes[id];
+  const liopleurodon = id === 'liopleurodon';
+  const [body, wing, head, beak] = liopleurodon
+    ? ['#286a6b', '#327d7c', '#327778', '#e9ce94'] : palettes[id];
   const hinges = [];
   const mesh = makeMesh(m => {
-    const hingedWing = (x, y, z, draw, mirror = true) => {
+    const hingedWing = (x, y, z, draw, mirror = true, holdWand = true) => {
       const start = m.vertices.length;
       draw();
       const end = m.vertices.length;
@@ -107,17 +120,36 @@ function buildBird(id, admin, accessories) {
           v.push(v[i], v[i + 1], -v[i + 2], v[i + 3] * 0.84, v[i + 4] * 0.84, v[i + 5] * 0.84);
         hinges.push({ start: end, end: v.length, x, y, z: -z });
       }
-      if (z > 0 && (accessories & MAGIC_WAND)) {
+      if (holdWand && z > 0 && (accessories & MAGIC_WAND)) {
         const start = m.vertices.length;
         magicWand(m, x + 1, y + 4, z + 8, wing);
         hinges.push({ start, end: m.vertices.length, x, y, z });
       }
     };
 
-    const [headX, headY] = crownSeats[id] ?? [7, -14];
+    const [headX, headY] = liopleurodon ? [11, -6] : crownSeats[id] ?? [7, -14];
     const cap = Boolean(accessories & DETROIT_CAP);
     if (admin) crown(m, headX, headY - (cap ? 6 : 0));
     if (cap) baseballCap(m, headX, headY);
+    if (liopleurodon) {
+      m.wedge([-10, -2, -3], [-10, -3, 3], [-9, 4, 0], [-21, 0, 0], body);
+      m.oval(-4, 0, 0, 13, 6.5, 6, body, -0.12, 6, 10);
+      m.oval(-3, 3, 0, 11, 4.2, 5.6, beak, -0.12, 6, 10);
+      hingedWing(-7, 2, 4, () => m.wedge(
+        [-9, 1, 4], [-4, 3, 5], [-12, 7, 8], [-15, 9, 12], wing), true, false);
+      hingedWing(3, 3, 4, () => m.wedge(
+        [1, 2, 4], [6, 3, 5], [0, 8, 8], [-3, 12, 13], wing));
+      m.oval(9, -2.2, 0, 6.5, 5, 5.4, head, -0.08, 6, 10);
+      m.oval(15, -1.8, 0, 7, 3.2, 4.5, head, 0.08, 5, 10);
+      m.oval(14, 1.2, 0, 7.6, 1.5, 4, '#263333', -0.02, 5, 10);
+      m.oval(14, 2.7, 0, 7.5, 1.4, 3.9, beak, -0.04, 5, 10);
+      for (const x of [13, 16, 19]) {
+        m.wedge([x - 0.6, 0.6, 3.5], [x + 0.6, 0.6, 3.5],
+          [x, 0.6, 2.9], [x, 2, 3.5], '#fff3de');
+      }
+      eye(m, 10, -3.2, 4.6, true);
+      return;
+    }
     if (id === 'goose') {
       feather(m, -11, 2, 0, 9, 4, wing);
       m.oval(-4, 4, 0, 14, 8.5, 8, body, -0.08, 10, 24);
@@ -210,7 +242,8 @@ function buildBird(id, admin, accessories) {
 }
 
 export function birdModel(skin, admin = false, wingAngle = 0, accessories = 0) {
-  const id = Object.hasOwn(palettes, skin) ? skin : 'default';
+  const id = accessories & LIOPLEURODON ? 'liopleurodon'
+    : Object.hasOwn(palettes, skin) ? skin : 'default';
   accessories &= DETROIT_CAP | MAGIC_WAND;
   const key = `${id}:${Number(admin)}:${accessories}`;
   if (!models.has(key)) models.set(key, buildBird(id, admin, accessories));
@@ -247,8 +280,9 @@ export function drawBirdSprite(ctx, skin, admin = false, accessories = 0) {
   const mesh = birdModel(skin, admin, 0, accessories);
   if (!portrait.has(mesh)) portrait.set(mesh, bakeMeshSprite(ctx.canvas.ownerDocument, mesh));
   const { sprite, left, top, width, height } = portrait.get(mesh);
-  const scale = (admin && (crownSeats[skin]?.[1] ?? 0) <= -17) || (admin && (accessories & DETROIT_CAP))
-    ? 0.6 : accessories ? 0.72 : 0.84;
+  const tallCrown = !(accessories & LIOPLEURODON) && (crownSeats[skin]?.[1] ?? 0) <= -17;
+  const scale = admin && (tallCrown || (accessories & DETROIT_CAP))
+    ? 0.6 : accessories & (DETROIT_CAP | MAGIC_WAND) ? 0.72 : 0.84;
   ctx.save();
   ctx.rotate(-0.06);
   ctx.drawImage(sprite, left * scale, top * scale, width * scale, height * scale);

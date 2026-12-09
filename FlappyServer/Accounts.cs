@@ -266,7 +266,8 @@ public class Accounts
         }
     }
 
-    public const BirdAccessory AvailableAccessories = BirdAccessory.DetroitCap | BirdAccessory.MagicWand;
+    public const BirdAccessory AvailableAccessories =
+        BirdAccessory.DetroitCap | BirdAccessory.MagicWand | BirdAccessory.Liopleurodon;
 
     public Profile? UpdateUser(string? name, bool grantAdmin, BirdAccessory accessories)
     {

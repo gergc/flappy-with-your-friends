@@ -6,4 +6,5 @@ public enum BirdAccessory
     None = 0,
     DetroitCap = 1,
     MagicWand = 2,
+    Liopleurodon = 4,
 }

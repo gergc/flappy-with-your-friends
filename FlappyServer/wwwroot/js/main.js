@@ -4,7 +4,7 @@ import { initAdmin } from './admin.js';
 import { initMultiplayer } from './multiplayer.js';
 import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGhosts, ghostPosition, ghostFlapFrame } from './netcode.js';
 import { drawOverlay, ScoreFeedback } from './render.js';
-import { drawBirdSprite, wingBeat } from './birds.js';
+import { drawBirdSprite, LIOPLEURODON, wingBeat } from './birds.js';
 import { WorldRenderer } from './world3d.js';
 import { AudioEngine, MUSIC_MAX_LEVEL, TITLE_BPM } from './audio.js';
 
@@ -377,7 +377,7 @@ async function renderSkins() {
     const cctx = cvs.getContext('2d');
     cctx.setTransform(3, 0, 0, 3, 62, 72);       // world units -> backing px, bird centered
     cctx.rotate(-0.12);
-    drawBirdSprite(cctx, s.id, myAdmin, account?.accessories);
+    drawBirdSprite(cctx, s.id, myAdmin, (account?.accessories ?? 0) & ~LIOPLEURODON);
 
     const name = document.createElement('div');
     name.className = 'skin-name';

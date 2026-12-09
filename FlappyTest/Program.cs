@@ -985,14 +985,14 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         search?.Users.Single().Name == "Example/User", "admin user list is paginated and searchable without case sensitivity");
     Check((await member.GetAsync("/api/admin/users")).StatusCode == HttpStatusCode.Forbidden &&
         (await member.GetAsync("/api/admin/gameplay")).StatusCode == HttpStatusCode.Forbidden &&
-        (await member.PutAsJsonAsync("/api/admin/users", new { name = "Example/User", grantAdmin = true, accessories = 3 }))
+        (await member.PutAsJsonAsync("/api/admin/users", new { name = "Example/User", grantAdmin = true, accessories = BirdAccessory.Liopleurodon }))
             .StatusCode == HttpStatusCode.Forbidden, "non-admins cannot list or edit accounts");
-    var changes = new { name = "Example/User", grantAdmin = true, accessories = 3 };
-    Check((await admin.PutAsJsonAsync("/api/admin/users", new { name = "Example/User", accessories = 4 }))
+    var changes = new { name = "Example/User", grantAdmin = true, accessories = Accounts.AvailableAccessories };
+    Check((await admin.PutAsJsonAsync("/api/admin/users", new { name = "Example/User", accessories = 8 }))
         .StatusCode == HttpStatusCode.BadRequest, "admin users cannot assign an unknown accessory");
     Check((await admin.PutAsJsonAsync("/api/admin/users", changes)).IsSuccessStatusCode &&
         new Accounts(TestFile("accounts.json")).GetProfile("Example/User") is { Admin: true, Accessories: Accounts.AvailableAccessories },
-        "admin grants and both accessories persist");
+        "admin grants and all accessories persist");
 
     Check((await member.PutAsJsonAsync("/api/admin/gameplay/race", GameplayTuning.Race)).IsSuccessStatusCode,
         "granted admin can edit gameplay settings");
@@ -1029,7 +1029,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await racer.Connect(new UriBuilder(uri) { Scheme = "ws", Path = "/ws" }.Uri, cookie);
     await racer.Send(new Protocol.JoinMsg { Name = "Matt", Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion() });
     await racer.RecvType("joined");
-    await admin.PutAsJsonAsync("/api/admin/users", new { name = "Matt", accessories = 3 });
+    await admin.PutAsJsonAsync("/api/admin/users", new { name = "Matt", accessories = Accounts.AvailableAccessories });
     await racer.Send(new Protocol.AdminStartMsg());
     var raceStart = await racer.RecvType("roundStart");
     var webJson = new JsonSerializerOptions(JsonSerializerDefaults.Web);
@@ -1042,7 +1042,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var distance = raceState.GetProperty("course").GetProperty("distance").GetDouble();
     Check(Math.Abs(distance - raceTicks * race.StartSpeed * GameSim.Dt) < 1e-6,
         "changing Race settings does not change the running round");
-    Check(raceState.GetProperty("players")[0].GetProperty("accessories").GetInt32() == 3,
+    Check(raceState.GetProperty("players")[0].GetProperty("accessories").GetInt32() == (int)Accounts.AvailableAccessories,
         "admin-assigned accessories reach an already-connected player in authoritative snapshots");
     await racer.RecvType("roundResult");
     await racer.Send(new Protocol.SetModeMsg { Mode = Protocol.Endurance });
