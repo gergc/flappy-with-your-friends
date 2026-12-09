@@ -65,13 +65,10 @@ points; the difficulty ramp crossfades the music tempo mid-round.
 ghcr.io/matthewaasi/flappy-with-your-friends:latest
 ```
 
-- Docker tab → **Add Container** → paste the image reference above into the
-  Repository field (or use the template below), map port **8080**.
-- Or from a terminal: `docker run -d --name flappy --restart unless-stopped -p 8080:8080 -v /mnt/user/appdata/flappy:/app/data ghcr.io/matthewaasi/flappy-with-your-friends:latest`
-  (the volume keeps the leaderboard and chat history across container updates)
-- Or with the Community Applications plugin: add this repo as a custom
-  template repository and pick *Flappy With Your Friends* (`flappy.xml` at
-  the repo root).
+- In the Docker tab, add the image or use the Community Applications template
+  (`flappy.xml`), map port **8080**, and set `FLAPPY_POSTGRES`.
+- See [README-unraid.md](README-unraid.md) for the PostgreSQL 18 connection and
+  instructions to import an existing AppData directory at cutover.
 
 Publishing `:latest` happens through the Actions workflow (dispatched on each
 release, plus a nightly backstop); version tags publish `:1.0`, `:1.0.0`, etc.
@@ -89,24 +86,18 @@ WebSocket upgrade support — ready-made Caddy/nginx configs are in
 
 - `FlappyCore` — deterministic game sim, protocol, and the soundtrack synth.
 - `FlappyServer` — ASP.NET Core host: static `wwwroot` web client + `/ws` lobby
-  + `/api/leaderboard` (set `LEADERBOARD_FILE` or `ENDURANCE_RECORDS_FILE` to relocate the scores)
-  + `/api/chat` (set `CHAT_FILE` to relocate the chat history file)
-  + `/api/auth/*` accounts (set `ACCOUNTS_FILE` to relocate the accounts
-  file; passwords stored as PBKDF2 hashes).
-  + `/api/ranks` + `/api/leaderboard?category=competitive` — the rated
-  Competitive track's Glicko-2 ratings and bird-rank ladder (set
-  `RATINGS_FILE` to relocate the ratings file).
-  + `/api/stats` (set `FLAPS_FILE` to relocate the all-time flap counter;
-  it persists through restarts and streams live to the main menu). The same
-  file also carries the per-player counters behind `/api/profile` — flaps
-  flown (multiplayer is server-validated; single-player runs report their own
-  count with the score), rounds played, race wins and pipes cleared — shown
-  on the profile page that any clickable name opens (leaderboard, chat, lobby
-  cards, the account widget).
+  with leaderboards, chat, accounts, competitive ratings, and player statistics
+  backed by PostgreSQL. Passwords are stored as PBKDF2 hashes. Per-player
+  counters appear in `/api/profile` and the player profile views.
   Matt and Greg are admins by default (re-granted on every load); admins get
   the red Admin menu (promote more via `/api/admin/admins`) and red Force
   Start buttons that begin a multiplayer round at any time — an empty lobby
   or before everyone is ready included.
   Render audio assets with `dotnet run -- --render-assets <wwwroot>`.
 - `FlappyTest` — test suite, including a live two-client WebSocket lobby test.
+  To run the browser's optional live predictor test, set `FLAPPY_TEST_POSTGRES`
+  to a connection string for a fresh disposable PostgreSQL database and run
+  `node --test FlappyTest/netcode.test.mjs` after a Debug build. Set
+  `FLAPPY_TEST_POSTGRES_MIGRATION` to a separate fresh disposable PostgreSQL
+  database when running the .NET suite to test all eight legacy imports.
 - `Dockerfile` — multi-stage build; `PORT` env overrides 8080.

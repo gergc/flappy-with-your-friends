@@ -3,8 +3,7 @@ using System.Text.Json;
 namespace FlappyServer;
 
 /// <summary>
-/// All-time best-score leaderboard, persisted as a small JSON file so it
-/// survives restarts (mount a volume in Docker to keep it across containers).
+/// All-time best scores persist in PostgreSQL.
 /// One best per player and mode. Untagged scores still count toward all-time.
 /// The boards are users-only: callers pass an include filter (registered
 /// account names) so guest scores stored before that policy stopped landing
@@ -15,22 +14,23 @@ public class Leaderboard
 {
     public const int MaxScore = 999_999;
 
-    // Numeric values are stored in the leaderboard file.
+    // Numeric values are stored in PostgreSQL.
     public enum ScoreMode { Legacy = 0, SinglePlayerEasy = 1, Multiplayer = 2, SinglePlayerHard = 3 }
     public sealed record Entry(string Name, int Score, DateTime WhenUtc);
     private sealed record StoredEntry(string Name, int Score, DateTime WhenUtc, ScoreMode Mode = ScoreMode.Legacy);
 
-    private readonly string _path;
+    private readonly SnapshotStore _store;
     private readonly object _lock = new();
     private readonly Dictionary<ScoreMode, Dictionary<string, Entry>> _best =
         Enum.GetValues<ScoreMode>().ToDictionary(mode => mode, _ => new Dictionary<string, Entry>(StringComparer.OrdinalIgnoreCase));
 
-    public Leaderboard(string? path = null)
+    public Leaderboard() : this(new MemorySnapshot()) { }
+
+    internal Leaderboard(SnapshotStore store)
     {
-        _path = Path.GetFullPath(path
-            ?? Environment.GetEnvironmentVariable("LEADERBOARD_FILE")
-            ?? Path.Combine(AppContext.BaseDirectory, "data", "leaderboard.json"));
+        _store = store;
         Load();
+        _store.CompleteImport(() => JsonSerializer.Serialize(_best.SelectMany(board => board.Value.Values.Select(e => new StoredEntry(e.Name, e.Score, e.WhenUtc, board.Key)))));
     }
 
     /// <summary>Record a score, keeping the best per player.</summary>
@@ -109,8 +109,8 @@ public class Leaderboard
     {
         try
         {
-            if (!File.Exists(_path)) return;
-            var list = JsonSerializer.Deserialize<List<StoredEntry>>(File.ReadAllText(_path));
+            if (_store.Read() is not { } snapshot) return;
+            var list = JsonSerializer.Deserialize<List<StoredEntry>>(snapshot);
             if (list is null) return;
             foreach (var e in list)
             {
@@ -123,20 +123,16 @@ public class Leaderboard
                     board[name] = entry;
             }
         }
-        catch { /* corrupt or unreadable file: start fresh rather than crash */ }
+        catch when (_store.IsFixture) { /* corrupt or unreadable fixture: start fresh rather than crash */ }
     }
 
     private void Save()
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             var entries = _best.SelectMany(board => board.Value.Values
                 .Select(e => new StoredEntry(e.Name, e.Score, e.WhenUtc, board.Key)));
-            var json = JsonSerializer.Serialize(entries, new JsonSerializerOptions { WriteIndented = true });
-            var tmp = _path + ".tmp";
-            File.WriteAllText(tmp, json);
-            File.Move(tmp, _path, overwrite: true);
+            _store.Write(JsonSerializer.Serialize(entries));
         }
         catch { /* best effort — never crash the server over the scoreboard */ }
     }

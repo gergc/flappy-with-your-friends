@@ -10,12 +10,12 @@ internal static class UnrankedLobbyTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var store = Directory.CreateTempSubdirectory("flappy-unranked-");
         string PathFor(string name) => Path.Combine(store.FullName, name);
-        var settings = new GameplaySettings(PathFor("gameplay.json"));
+        var settings = new GameplaySettings(new TestSnapshot(PathFor("gameplay.json")));
         var coop = GameplayTuning.Endurance with { FirstPipeLead = 75 };
         settings.Save(Protocol.Endurance, coop);
-        var accounts = new Accounts(PathFor("accounts.json"));
-        var leaderboard = new Leaderboard(PathFor("scores.json"));
-        var records = new CrewRecords(PathFor("crew.json"));
+        var accounts = new Accounts(new TestSnapshot(PathFor("accounts.json")));
+        var leaderboard = new Leaderboard(new TestSnapshot(PathFor("scores.json")));
+        var records = new CrewRecords(new TestSnapshot(PathFor("crew.json")));
         var pool = new UnrankedLobbies(mode => new GameHub(_ => { }, leaderboard,
             accounts, records, gameplay: settings, initialMode: mode));
         var connections = new List<(Socket Socket, Task Session)>();

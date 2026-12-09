@@ -17,6 +17,9 @@ void Check(bool ok, string name)
     if (!ok) failures++;
 }
 
+if (Environment.GetEnvironmentVariable("FLAPPY_TEST_POSTGRES_MIGRATION") is { Length: > 0 } postgres)
+    PostgresMigrationTests.Run(postgres, Check);
+
 // Drive the replica on the server timeline and inject ordered uplink jitter.
 async Task AutoFlyAsync(WsClient client, JsonElement start, int flyMs, CancellationToken ct)
 {
@@ -284,7 +287,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var chatPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-test-{Guid.NewGuid():N}.json");
     var accountsPath = Path.Combine(Path.GetTempPath(), $"flappy-acc-test-{Guid.NewGuid():N}.json");
     var flapsPath = Path.Combine(Path.GetTempPath(), $"flappy-flaps-test-{Guid.NewGuid():N}.json");
-    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(lbPath), chat: new Chat(chatPath), accounts: new Accounts(accountsPath), stats: new Stats(flapsPath));
+    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(new TestSnapshot(lbPath)), chat: new Chat(new TestSnapshot(chatPath)), accounts: new Accounts(new TestSnapshot(accountsPath)), stats: new Stats(new TestSnapshot(flapsPath)));
     await app.StartAsync();
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
@@ -672,7 +675,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var lbPath = Path.Combine(Path.GetTempPath(), $"flappy-lb-mpxp-{Guid.NewGuid():N}.json");
     var chatPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-mpxp-{Guid.NewGuid():N}.json");
     var accountsPath = Path.Combine(Path.GetTempPath(), $"flappy-acc-mpxp-{Guid.NewGuid():N}.json");
-    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(lbPath), chat: new Chat(chatPath), accounts: new Accounts(accountsPath));
+    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(new TestSnapshot(lbPath)), chat: new Chat(new TestSnapshot(chatPath)), accounts: new Accounts(new TestSnapshot(accountsPath)));
     await app.StartAsync();
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
@@ -736,7 +739,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var lbPath = Path.Combine(Path.GetTempPath(), $"flappy-lb-spec-{Guid.NewGuid():N}.json");
     var chatPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-spec-{Guid.NewGuid():N}.json");
     var accountsPath = Path.Combine(Path.GetTempPath(), $"flappy-acc-spec-{Guid.NewGuid():N}.json");
-    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(lbPath), chat: new Chat(chatPath), accounts: new Accounts(accountsPath));
+    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(new TestSnapshot(lbPath)), chat: new Chat(new TestSnapshot(chatPath)), accounts: new Accounts(new TestSnapshot(accountsPath)));
     await app.StartAsync();
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
@@ -829,9 +832,9 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var accountsPath = Path.Combine(Path.GetTempPath(), $"flappy-acc-admin-{Guid.NewGuid():N}.json");
     var recordsPath = Path.Combine(Path.GetTempPath(), $"flappy-records-admin-{Guid.NewGuid():N}.json");
     var flapsPath = Path.Combine(Path.GetTempPath(), $"flappy-flaps-admin-{Guid.NewGuid():N}.json");
-    var accounts = new Accounts(accountsPath);
-    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(lbPath), chat: new Chat(chatPath),
-        accounts: accounts, records: new CrewRecords(recordsPath), stats: new Stats(flapsPath));
+    var accounts = new Accounts(new TestSnapshot(accountsPath));
+    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(new TestSnapshot(lbPath)), chat: new Chat(new TestSnapshot(chatPath)),
+        accounts: accounts, records: new CrewRecords(new TestSnapshot(recordsPath)), stats: new Stats(new TestSnapshot(flapsPath)));
     await app.StartAsync();
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
@@ -1003,15 +1006,15 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 {
     var dir = Directory.CreateTempSubdirectory("flappy-admin-settings");
     string TestFile(string name) => Path.Combine(dir.FullName, name);
-    var accounts = new Accounts(TestFile("accounts.json"));
-    var settings = new GameplaySettings(TestFile("gameplay.json"));
+    var accounts = new Accounts(new TestSnapshot(TestFile("accounts.json")));
+    var settings = new GameplaySettings(new TestSnapshot(TestFile("gameplay.json")));
     await File.WriteAllTextAsync(TestFile("chat.json"), """[{"Name":"Matt","Text":"legacy message"}]""");
-    var chat = new Chat(TestFile("chat.json"));
+    var chat = new Chat(new TestSnapshot(TestFile("chat.json")));
     var legacyId = chat.History().Single().Id;
-    Check(legacyId > 0 && new Chat(TestFile("chat.json")).History().Single().Id == legacyId,
+    Check(legacyId > 0 && new Chat(new TestSnapshot(TestFile("chat.json"))).History().Single().Id == legacyId,
         "legacy chat history receives stable message IDs");
-    await using var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(TestFile("scores.json")),
-        accounts: accounts, chat: chat, records: new CrewRecords(TestFile("crews.json")), stats: new Stats(TestFile("flaps.json")),
+    await using var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(new TestSnapshot(TestFile("scores.json"))),
+        accounts: accounts, chat: chat, records: new CrewRecords(new TestSnapshot(TestFile("crews.json"))), stats: new Stats(new TestSnapshot(TestFile("flaps.json"))),
         gameplay: settings);
     await app.StartAsync();
     var uri = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
@@ -1034,7 +1037,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     Check((await admin.PutAsJsonAsync("/api/admin/users", new { name = "Example/User", accessories = 8 }))
         .StatusCode == HttpStatusCode.BadRequest, "admin users cannot assign an unknown accessory");
     Check((await admin.PutAsJsonAsync("/api/admin/users", changes)).IsSuccessStatusCode &&
-        new Accounts(TestFile("accounts.json")).GetProfile("Example/User") is { Admin: true, Accessories: Accounts.AvailableAccessories },
+        new Accounts(new TestSnapshot(TestFile("accounts.json"))).GetProfile("Example/User") is { Admin: true, Accessories: Accounts.AvailableAccessories },
         "admin grants and all accessories persist");
 
     Check((await member.PutAsJsonAsync("/api/admin/gameplay/race", GameplayTuning.Race)).IsSuccessStatusCode,
@@ -1054,7 +1057,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         "gameplay settings reject a minimum gap center shift above the maximum");
     foreach (var (mode, tuning) in new[] { ("easy", easy), ("hard", hard), (Protocol.Race, race), (Protocol.Endurance, endurance), (Protocol.Competitive, competitive) })
         Check((await admin.PutAsJsonAsync("/api/admin/gameplay/" + mode, tuning)).IsSuccessStatusCode, $"admin can tune {mode}");
-    var reloaded = new GameplaySettings(TestFile("gameplay.json")).Snapshot();
+    var reloaded = new GameplaySettings(new TestSnapshot(TestFile("gameplay.json"))).Snapshot();
     Check(reloaded["easy"] == easy && reloaded["hard"] == hard && reloaded[Protocol.Race] == race &&
         reloaded[Protocol.Endurance] == endurance && reloaded[Protocol.Competitive] == competitive,
         "all five tuning profiles persist independently");
@@ -1069,7 +1072,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         "guests and regular users cannot delete a chat message");
     long chatVersion = chat.Version;
     Check((await admin.PostAsJsonAsync("/api/chat/delete", new { id = duplicateOne.Id })).IsSuccessStatusCode &&
-        chat.Version == chatVersion + 1 && new Chat(TestFile("chat.json")).History().Select(m => m.Id).Contains(duplicateTwo.Id) &&
+        chat.Version == chatVersion + 1 && new Chat(new TestSnapshot(TestFile("chat.json"))).History().Select(m => m.Id).Contains(duplicateTwo.Id) &&
         chat.History().All(m => m.Id != duplicateOne.Id),
         "single-message deletion removes exactly the selected message and bumps live chat");
 
@@ -1111,7 +1114,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var lbPath = Path.Combine(Path.GetTempPath(), $"flappy-lb-test-{Guid.NewGuid():N}.json");
     var chatPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-test-{Guid.NewGuid():N}.json");
     var accountsPath = Path.Combine(Path.GetTempPath(), $"flappy-acc-test-{Guid.NewGuid():N}.json");
-    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(lbPath), chat: new Chat(chatPath), accounts: new Accounts(accountsPath));
+    var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(new TestSnapshot(lbPath)), chat: new Chat(new TestSnapshot(chatPath)), accounts: new Accounts(new TestSnapshot(accountsPath)));
     await app.StartAsync();
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
@@ -1210,7 +1213,7 @@ await UnrankedLobbyTests.Check(Check);
         [{"Name":"Old Bird","Score":18,"WhenUtc":"2026-01-01T00:00:00Z"},
          {"Name":"Ann","Score":3,"Mode":1,"WhenUtc":"2026-01-01T00:00:00Z"}]
         """);
-    var lb = new Leaderboard(path);
+    var lb = new Leaderboard(new TestSnapshot(path));
     Check(lb.Best("Ann", Leaderboard.ScoreMode.SinglePlayerEasy)?.Score == 3,
         "the previous solo score mode loads as Easy");
     lb.Submit("ann", 7, Leaderboard.ScoreMode.SinglePlayerEasy);
@@ -1222,7 +1225,7 @@ await UnrankedLobbyTests.Check(Check);
     Check(top.Select(e => (e.Name, e.Score)).SequenceEqual(new[] { ("Old Bird", 18), ("Bob", 10), ("Ann", 8) }),
         "all-time keeps the best per player across the new modes and old unclassified scores");
 
-    var reloaded = new Leaderboard(path);
+    var reloaded = new Leaderboard(new TestSnapshot(path));
     Check(reloaded.Top(10).SequenceEqual(top)
         && reloaded.Top(10, Leaderboard.ScoreMode.SinglePlayerEasy).Select(e => e.Score).SequenceEqual(new[] { 7 })
         && reloaded.Top(10, Leaderboard.ScoreMode.SinglePlayerHard).Select(e => e.Score).SequenceEqual(new[] { 8 })
@@ -1235,7 +1238,7 @@ await UnrankedLobbyTests.Check(Check);
 
 {
     var path = Path.Combine(Path.GetTempPath(), $"flappy-chat-unit-{Guid.NewGuid():N}.json");
-    var chat = new Chat(path);
+    var chat = new Chat(new TestSnapshot(path));
 
     Check(chat.Post("Ann", "hi") is { Text: "hi" }, "chat accepts a normal message");
     Check(chat.Post("  ", "hi") is null && chat.Post("Ann", "   ") is null,
@@ -1257,14 +1260,14 @@ await UnrankedLobbyTests.Check(Check);
         && hist[0].Text == "m25" && hist[^1].Text == "m" + (Chat.MaxHistory + 24),
         "chat keeps only the newest MaxHistory messages, oldest first");
 
-    var reloaded = new Chat(path);
+    var reloaded = new Chat(new TestSnapshot(path));
     Check(reloaded.History().Count == Chat.MaxHistory, "chat persists across restarts");
 
     // Message ids: assigned at post time, unique and increasing, stable
     // across a restart, and the handle admins use to delete one message.
     var idPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-ids-{Guid.NewGuid():N}.json");
     {
-        var chatI = new Chat(idPath);
+        var chatI = new Chat(new TestSnapshot(idPath));
         var first = chatI.Post("Ann", "first")!;
         var second = chatI.Post("Bob", "second")!;
         Check(first.Id > 0 && second.Id > first.Id, "chat messages carry unique increasing ids");
@@ -1272,7 +1275,7 @@ await UnrankedLobbyTests.Check(Check);
             "deleting a message by id removes exactly that message");
         Check(!chatI.Delete(first.Id), "deleting the same id twice fails the second time");
         Check(!chatI.Delete(999999), "deleting an unknown id fails");
-        var reloadI = new Chat(idPath);
+        var reloadI = new Chat(new TestSnapshot(idPath));
         var survivor = reloadI.History().Single();
         Check(survivor.Id == second.Id && survivor.Text == "second",
             "message ids survive a server restart");
@@ -1287,7 +1290,7 @@ await UnrankedLobbyTests.Check(Check);
     {
         File.WriteAllText(legacyPath,
             """[{"Name":"Old","Text":"no id here","WhenUtc":"2026-01-01T00:00:00Z","Level":null}]""");
-        var chatLegacy = new Chat(legacyPath);
+        var chatLegacy = new Chat(new TestSnapshot(legacyPath));
         var loaded = chatLegacy.History().Single();
         Check(loaded.Id > 0, "legacy messages without ids get fresh ids on load");
         Check(chatLegacy.Delete(loaded.Id) && chatLegacy.History().Count == 0,
@@ -1304,16 +1307,16 @@ await UnrankedLobbyTests.Check(Check);
              {"Id":2,"Name":"New","Text":"keep the numeric message","WhenUtc":"2026-01-01T00:00:01Z","Level":5}]
             """;
         File.WriteAllText(guidPath, priorLog);
-        var migrated = new Chat(guidPath);
+        var migrated = new Chat(new TestSnapshot(guidPath));
         var loaded = migrated.History();
         Check(loaded.Count == 2 && loaded[0] is { Text: "keep the GUID message", Level: 4 } && loaded[0].Id > 2 &&
             loaded[1] is { Id: 2, Text: "keep the numeric message", Level: 5 },
             "chat loads the previous release's GUID messages alongside numeric messages with unique ids");
-        Check(File.ReadAllText(guidPath) == priorLog && new Chat(guidPath).History()[0].Id == loaded[0].Id,
+        Check(File.ReadAllText(guidPath) == priorLog && new Chat(new TestSnapshot(guidPath)).History()[0].Id == loaded[0].Id,
             "chat keeps the previous format through startup and assigns consistent ids");
         var next = migrated.Post("New", "a message after upgrading")!;
         Check(next.Id > loaded[0].Id &&
-            new Chat(guidPath).History().Select(m => m.Id).SequenceEqual(new[] { loaded[0].Id, 2, next.Id }),
+            new Chat(new TestSnapshot(guidPath)).History().Select(m => m.Id).SequenceEqual(new[] { loaded[0].Id, 2, next.Id }),
             "the first new chat write persists migrated ids and all existing messages");
     }
     File.Delete(guidPath);
@@ -1323,7 +1326,7 @@ await UnrankedLobbyTests.Check(Check);
     chat.Post("Ann", "one more");
     chat.Clear();
     Check(chat.History().Count == 0, "clearing the chat empties the transcript");
-    var clearedReload = new Chat(path);
+    var clearedReload = new Chat(new TestSnapshot(path));
     Check(clearedReload.History().Count == 0, "a cleared chat stays empty across restarts");
     File.Delete(path);
 
@@ -1332,9 +1335,9 @@ await UnrankedLobbyTests.Check(Check);
     // client showed levels only on messages posted during the current uptime
     // â€” the "user levels aren't loading until I type" bug.
     var lvlPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-lvl-{Guid.NewGuid():N}.json");
-    var chatL = new Chat(lvlPath);
+    var chatL = new Chat(new TestSnapshot(lvlPath));
     chatL.Post("Zed", "leveled", 7);
-    var reloadedL = new Chat(lvlPath);
+    var reloadedL = new Chat(new TestSnapshot(lvlPath));
     Check(reloadedL.History().Single() is { Name: "Zed", Level: 7 },
         "chat levels survive a server restart (stored with the log)");
     File.Delete(lvlPath);
@@ -1344,7 +1347,7 @@ await UnrankedLobbyTests.Check(Check);
 
 {
     var path = Path.Combine(Path.GetTempPath(), $"flappy-acc-unit-{Guid.NewGuid():N}.json");
-    var acc = new Accounts(path);
+    var acc = new Accounts(new TestSnapshot(path));
 
     var up = acc.Signup("Zed", "s3cr3t-pw");
     Check(up.Error is null && up.Name == "Zed" && up.Token.Length > 0, "signup returns a session token");
@@ -1358,7 +1361,7 @@ await UnrankedLobbyTests.Check(Check);
     Check(!File.ReadAllText(path).Contains("s3cr3t-pw"), "password is stored hashed, not in plain text");
 
     // "Server restart": a fresh store over the same file keeps everything.
-    var reloaded = new Accounts(path);
+    var reloaded = new Accounts(new TestSnapshot(path));
     Check(reloaded.ResolveSession(up.Token) == "Zed", "session tokens survive a restart");
     Check(reloaded.Login("Zed", "s3cr3t-pw").Error is null, "password hashes survive a restart");
     reloaded.Logout(up.Token);
@@ -1381,7 +1384,7 @@ await UnrankedLobbyTests.Check(Check);
         "level caps at 999");
 
     var path = Path.Combine(Path.GetTempPath(), $"flappy-xp-unit-{Guid.NewGuid():N}.json");
-    var acc = new Accounts(path);
+    var acc = new Accounts(new TestSnapshot(path));
     acc.Signup("Zed", "s3cr3t-pw");
 
     Check(acc.AwardXp("Zed", 10) is { XpGained: 15, LevelBefore: 0, LevelAfter: 0 }, "running credits XP to the account");
@@ -1405,7 +1408,7 @@ await UnrankedLobbyTests.Check(Check);
     Check(acc.SetSkin("Zed", "pigeon"), "the level-10 skin equips once unlocked");
 
     // "Server restart": XP, level and equipped skin all survive.
-    var reloaded = new Accounts(path);
+    var reloaded = new Accounts(new TestSnapshot(path));
     var p = reloaded.GetProfile("Zed");
     Check(p is { Level: >= 10, Skin: "pigeon" } && p.Xp == reloaded.GetProfile("zed")!.Xp,
         "XP and equipped skin persist across restarts");
@@ -1416,7 +1419,7 @@ await UnrankedLobbyTests.Check(Check);
 // ---- admins: Matt and Greg are admins by default; more come via AddAdmin ----
 {
     var path = Path.Combine(Path.GetTempPath(), $"flappy-admin-test-{Guid.NewGuid():N}.json");
-    var acc = new Accounts(path);
+    var acc = new Accounts(new TestSnapshot(path));
     Check(acc.Signup("Matt", "pw").Error is null && acc.Signup("Greg", "pw").Error is null,
         "default admin signups succeed");
     acc.Signup("Norm", "pw");
@@ -1434,14 +1437,14 @@ await UnrankedLobbyTests.Check(Check);
         "the profile carries the admin flag");
 
     // "Server restart": the flags survive.
-    var reloaded = new Accounts(path);
+    var reloaded = new Accounts(new TestSnapshot(path));
     Check(reloaded.IsAdmin("Matt") && reloaded.IsAdmin("Norm") && !reloaded.IsAdmin("Ghost"),
         "admin flags survive a restart");
 
     // A hand-edited or restored file that lost the flag gets it back on load.
     var seedPath = Path.Combine(Path.GetTempPath(), $"flappy-admin-seed-{Guid.NewGuid():N}.json");
     File.WriteAllText(seedPath, """[{"Name":"Matt","PasswordHash":"x","Admin":false}]""");
-    Check(new Accounts(seedPath).IsAdmin("Matt"),
+    Check(new Accounts(new TestSnapshot(seedPath)).IsAdmin("Matt"),
         "a file that lost the flag re-grants default admins on load");
     File.Delete(seedPath);
     File.Delete(path);
@@ -1450,7 +1453,7 @@ await UnrankedLobbyTests.Check(Check);
 // ---- flap counter: accumulates in memory and persists through restarts ----
 {
     var path = Path.Combine(Path.GetTempPath(), $"flappy-stats-test-{Guid.NewGuid():N}.json");
-    using (var stats = new Stats(path))
+    using (var stats = new Stats(new TestSnapshot(path)))
     {
         Check(stats.Flaps == 0, "a fresh flap counter starts at zero");
         // Per-player counters behind the profile page: flaps, rounds, wins,
@@ -1463,7 +1466,7 @@ await UnrankedLobbyTests.Check(Check);
             "per-player counters accumulate case-insensitively");
         stats.Flush();
     }
-    using (var reloaded = new Stats(path))
+    using (var reloaded = new Stats(new TestSnapshot(path)))
     {
         Check(reloaded.Flaps == 5, "the flap total survives a restart");
         Check(reloaded.GetUser("Matt") is { Flaps: 5, Rounds: 1, Wins: 1, Pipes: 4 },
@@ -1479,12 +1482,12 @@ await UnrankedLobbyTests.Check(Check);
     var lbPath = Path.Combine(Path.GetTempPath(), $"flappy-lb-xp-{Guid.NewGuid():N}.json");
     var chatPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-xp-{Guid.NewGuid():N}.json");
     var recordsPath = Path.Combine(Path.GetTempPath(), $"flappy-crew-http-{Guid.NewGuid():N}.json");
-    var records = new CrewRecords(recordsPath);
+    var records = new CrewRecords(new TestSnapshot(recordsPath));
     records.Submit(CrewRecords.Key([("Flyer", "Flyer"), (null, "Wing")]), 6, ["Wing", "Flyer"]);
     var app = Bootstrap.Create(url: "http://127.0.0.1:0",
-        leaderboard: new Leaderboard(lbPath),
-        chat: new Chat(chatPath),
-        accounts: new Accounts(accountsPath), records: records);
+        leaderboard: new Leaderboard(new TestSnapshot(lbPath)),
+        chat: new Chat(new TestSnapshot(chatPath)),
+        accounts: new Accounts(new TestSnapshot(accountsPath)), records: records);
     await app.StartAsync();
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     using var http = new HttpClient { BaseAddress = new Uri(url) };
@@ -1560,9 +1563,9 @@ await UnrankedLobbyTests.Check(Check);
 {
     var settingsPath = Path.Combine(Path.GetTempPath(), $"flappy-settings-{Guid.NewGuid():N}.json");
     var accountsPath = Path.Combine(Path.GetTempPath(), $"flappy-acc-settings-{Guid.NewGuid():N}.json");
-    var settings = new Settings(settingsPath);
+    var settings = new Settings(new TestSnapshot(settingsPath));
     var app = Bootstrap.Create(url: "http://127.0.0.1:0",
-        accounts: new Accounts(accountsPath), settings: settings);
+        accounts: new Accounts(new TestSnapshot(accountsPath)), settings: settings);
     await app.StartAsync();
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
 
@@ -1619,7 +1622,7 @@ await UnrankedLobbyTests.Check(Check);
     Check(settings.Get("FLYER").Music == 40, "settings keys are case-insensitive, like the rest of the server");
 
     // "Server restart": a fresh Settings over the same file serves the bundle back.
-    Check(new Settings(settingsPath).Get("Flyer") is { Music: 40, Sfx: 100, Fps: false, Muted: true },
+    Check(new Settings(new TestSnapshot(settingsPath)).Get("Flyer") is { Music: 40, Sfx: 100, Fps: false, Muted: true },
         "settings survive a server restart");
 
     await app.StopAsync();
@@ -1674,14 +1677,14 @@ await UnrankedLobbyTests.Check(Check);
     try
     {
         var path = Path.Combine(dir.FullName, "ratings.json");
-        var ratings = new Ratings(path);
+        var ratings = new Ratings(new TestSnapshot(path));
         var update = ratings.ApplyRound("Alice", [(new Glicko2State(1400, 150, 0.06), 1.0)]);
         Check(update.Delta > 0 && update.After.Rating > update.Before.Rating
             && update.RankBefore.Id == "toucan",
             "ApplyRound moves and reports one player's rating");
         ratings.ApplyRound("bob", [(new Glicko2State(1500, 350, 0.06), 0.5)]);
 
-        var reloaded = new Ratings(path);
+        var reloaded = new Ratings(new TestSnapshot(path));
         Check(reloaded.Games("Alice") == 1 && reloaded.Games("BOB") == 1
             && Math.Abs(reloaded.Get("Alice").Rating - Math.Round(update.After.Rating, 1)) < 1e-9,
             "ratings survive a restart and keys are case-insensitive");
@@ -1699,12 +1702,12 @@ await UnrankedLobbyTests.Check(Check);
     var dir = Directory.CreateTempSubdirectory("flappy-competitive-api-");
     try
     {
-        var ratings = new Ratings(Path.Combine(dir.FullName, "ratings.json"));
+        var ratings = new Ratings(new TestSnapshot(Path.Combine(dir.FullName, "ratings.json")));
         var app = Bootstrap.Create(url: "http://127.0.0.1:0",
-            leaderboard: new Leaderboard(Path.Combine(dir.FullName, "scores.json")),
-            chat: new Chat(Path.Combine(dir.FullName, "chat.json")),
-            accounts: new Accounts(Path.Combine(dir.FullName, "accounts.json")),
-            stats: new Stats(Path.Combine(dir.FullName, "flaps.json")),
+            leaderboard: new Leaderboard(new TestSnapshot(Path.Combine(dir.FullName, "scores.json"))),
+            chat: new Chat(new TestSnapshot(Path.Combine(dir.FullName, "chat.json"))),
+            accounts: new Accounts(new TestSnapshot(Path.Combine(dir.FullName, "accounts.json"))),
+            stats: new Stats(new TestSnapshot(Path.Combine(dir.FullName, "flaps.json"))),
             ratings: ratings);
         await app.StartAsync();
         var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
@@ -1750,11 +1753,11 @@ await UnrankedLobbyTests.Check(Check);
     try
     {
         var app = Bootstrap.Create(url: "http://127.0.0.1:0",
-            leaderboard: new Leaderboard(Path.Combine(dir.FullName, "scores.json")),
-            chat: new Chat(Path.Combine(dir.FullName, "chat.json")),
-            accounts: new Accounts(Path.Combine(dir.FullName, "accounts.json")),
-            stats: new Stats(Path.Combine(dir.FullName, "flaps.json")),
-            ratings: new Ratings(Path.Combine(dir.FullName, "ratings.json")));
+            leaderboard: new Leaderboard(new TestSnapshot(Path.Combine(dir.FullName, "scores.json"))),
+            chat: new Chat(new TestSnapshot(Path.Combine(dir.FullName, "chat.json"))),
+            accounts: new Accounts(new TestSnapshot(Path.Combine(dir.FullName, "accounts.json"))),
+            stats: new Stats(new TestSnapshot(Path.Combine(dir.FullName, "flaps.json"))),
+            ratings: new Ratings(new TestSnapshot(Path.Combine(dir.FullName, "ratings.json"))));
         await app.StartAsync();
         var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
 

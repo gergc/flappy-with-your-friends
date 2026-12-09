@@ -6,9 +6,7 @@ using FlappyCore;
 namespace FlappyServer;
 
 /// <summary>
-/// Player accounts (username + password), persisted as a small JSON file so
-/// they survive restarts and version updates (mount a volume in Docker — see
-/// ACCOUNTS_FILE, mirroring LEADERBOARD_FILE / CHAT_FILE). Passwords are
+/// Player accounts and sessions persist in PostgreSQL. Passwords are
 /// stored as salted PBKDF2 hashes, never in plain text. A successful
 /// sign-in opens a long-lived session token whose hash is stored with the
 /// account, so a browser stays signed in across server restarts until the
@@ -105,16 +103,17 @@ public class Accounts
         return level;
     }
 
-    private readonly string _path;
+    private readonly SnapshotStore _store;
     private readonly object _lock = new();
     private readonly Dictionary<string, Account> _accounts = new(StringComparer.OrdinalIgnoreCase);
 
-    public Accounts(string? path = null)
+    public Accounts() : this(new MemorySnapshot()) { }
+
+    internal Accounts(SnapshotStore store)
     {
-        _path = path
-            ?? Environment.GetEnvironmentVariable("ACCOUNTS_FILE")
-            ?? Path.Combine(AppContext.BaseDirectory, "data", "accounts.json");
+        _store = store;
         Load();
+        _store.CompleteImport(() => JsonSerializer.Serialize(_accounts.Values.ToList()));
     }
 
     /// <summary>Create an account and open its first session.</summary>
@@ -407,8 +406,8 @@ public class Accounts
     {
         try
         {
-            if (!File.Exists(_path)) return;
-            var list = JsonSerializer.Deserialize<List<Account>>(File.ReadAllText(_path));
+            if (_store.Read() is not { } snapshot) return;
+            var list = JsonSerializer.Deserialize<List<Account>>(snapshot);
             if (list is null) return;
             bool seeded = false;
             foreach (var acc in list)
@@ -431,20 +430,16 @@ public class Accounts
                 };
                 TrimSessions(_accounts[name]);
             }
-            if (seeded) Save();
+            if (seeded && _store.IsFixture) Save();
         }
-        catch { /* corrupt or unreadable file: start fresh rather than crash */ }
+        catch when (_store.IsFixture) { /* corrupt or unreadable fixture: start fresh rather than crash */ }
     }
 
     private bool Save()
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            var json = JsonSerializer.Serialize(_accounts.Values.ToList(), new JsonSerializerOptions { WriteIndented = true });
-            var tmp = _path + ".tmp";
-            File.WriteAllText(tmp, json);
-            File.Move(tmp, _path, overwrite: true);
+            _store.Write(JsonSerializer.Serialize(_accounts.Values.ToList()));
             return true;
         }
         catch { return false; }

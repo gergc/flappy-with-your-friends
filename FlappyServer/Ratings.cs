@@ -4,9 +4,7 @@ using FlappyCore;
 namespace FlappyServer;
 
 /// <summary>
-/// Competitive ratings: one Glicko-2 entry per account, persisted as a small
-/// JSON file so ratings survive restarts and updates (mount a volume in
-/// Docker — see RATINGS_FILE, mirroring ACCOUNTS_FILE / LEADERBOARD_FILE).
+/// Competitive ratings persist in PostgreSQL as one Glicko-2 entry per account.
 /// Every Competitive round ends in one <see cref="ApplyRound"/> per signed-in
 /// participant, computed pairwise against the round's other participants.
 /// Never throws: a ratings problem must not take the game down.
@@ -37,16 +35,17 @@ public class Ratings
     private long _rankVersion;
     public long RankVersion => Interlocked.Read(ref _rankVersion);
 
-    private readonly string _path;
+    private readonly SnapshotStore _store;
     private readonly object _lock = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
 
-    public Ratings(string? path = null)
+    public Ratings() : this(new MemorySnapshot()) { }
+
+    internal Ratings(SnapshotStore store)
     {
-        _path = path
-            ?? Environment.GetEnvironmentVariable("RATINGS_FILE")
-            ?? Path.Combine(AppContext.BaseDirectory, "data", "ratings.json");
+        _store = store;
         Load();
+        _store.CompleteImport(() => JsonSerializer.Serialize(_entries.Values.ToList()));
     }
 
     /// <summary>A player's current state; brand-new (unrated) players get the fresh defaults.</summary>
@@ -123,8 +122,8 @@ public class Ratings
     {
         try
         {
-            if (!File.Exists(_path)) return;
-            var list = JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(_path));
+            if (_store.Read() is not { } snapshot) return;
+            var list = JsonSerializer.Deserialize<List<Entry>>(snapshot);
             if (list is null) return;
             foreach (var entry in list)
             {
@@ -138,18 +137,14 @@ public class Ratings
                 _entries[name] = entry;
             }
         }
-        catch { /* corrupt or unreadable file: start fresh rather than crash */ }
+        catch when (_store.IsFixture) { /* corrupt or unreadable fixture: start fresh rather than crash */ }
     }
 
     private void Save()
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-            var json = JsonSerializer.Serialize(_entries.Values.ToList(), new JsonSerializerOptions { WriteIndented = true });
-            var tmp = _path + ".tmp";
-            File.WriteAllText(tmp, json);
-            File.Move(tmp, _path, overwrite: true);
+            _store.Write(JsonSerializer.Serialize(_entries.Values.ToList()));
         }
         catch { /* a failed save costs the round's rating movement, never the server */ }
     }

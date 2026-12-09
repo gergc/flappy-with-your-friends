@@ -3,35 +3,27 @@ using System.Text.Json;
 namespace FlappyServer;
 
 /// <summary>
-/// Live server counters shown on the main menu: the all-time flap total
-/// (applied multiplayer flaps and reported single-player flaps, persisted
-/// to a small JSON file so it survives restarts — mount a volume in Docker, mirroring
-/// ACCOUNTS_FILE / CHAT_FILE; see FLAPS_FILE) and the number of users
-/// online right now. The same file also carries the per-player counters
-/// behind the profile page (flaps flown, MP rounds played, race wins, pipes
-/// cleared). The totals are incremented in memory and written to disk on a
-/// short debounce, so a busy server never touches the file per flap. Never
-/// throws: a stats problem must not take the game down.
+/// Live presence and debounced PostgreSQL persistence for global and per-player counters.
 /// </summary>
 public sealed class Stats : IDisposable
 {
-    /// <summary>How often pending flap increments hit the disk.</summary>
+    /// <summary>How often pending flap increments reach PostgreSQL.</summary>
     private static readonly TimeSpan FlushInterval = TimeSpan.FromSeconds(2);
 
-    private readonly string _path;
+    private readonly SnapshotStore _store;
     private readonly object _lock = new();
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _flusher;
     private int _disposed;
 
     private long _flaps;         // in-memory truth (Interlocked; never locked)
-    private long _savedFlaps;    // last value written to disk
+    private long _savedFlaps;    // last value written to PostgreSQL
     private int _viewers;        // open chat streams = users attached right now (Interlocked)
 
     // Per-player counters (the profile page): flaps flown, MP rounds played,
     // race wins, pipes cleared. Keyed by display name, case-insensitive — the
     // same name the leaderboards use. Persisted alongside the flap total in
-    // the same file (one debounced flush covers both).
+    // PostgreSQL (one debounced flush covers both).
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, UserCounters> _users = new(StringComparer.OrdinalIgnoreCase);
     private long _userRevision;
     private long _savedUserRevision;
@@ -44,12 +36,13 @@ public sealed class Stats : IDisposable
     private const long PollWindowMs = 15_000;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _pollers = new();
 
-    public Stats(string? path = null)
+    public Stats() : this(new MemorySnapshot()) { }
+
+    internal Stats(SnapshotStore store)
     {
-        _path = Path.GetFullPath(path
-            ?? Environment.GetEnvironmentVariable("FLAPS_FILE")
-            ?? Path.Combine(AppContext.BaseDirectory, "data", "flaps.json"));
+        _store = store;
         Load();
+        _store.CompleteImport(() => JsonSerializer.Serialize(new { flaps = Flaps, users = _users.ToDictionary(e => e.Key, e => e.Value.Snapshot()) }, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         _flusher = Task.Run(FlushLoopAsync);
     }
 
@@ -140,7 +133,7 @@ public sealed class Stats : IDisposable
         return n;
     }
 
-    /// <summary>Write any pending increments to disk now (the debounced
+    /// <summary>Write any pending increments to PostgreSQL now (the debounced
     /// flusher and tests/shutdown call this; safe to call any time).</summary>
     public void Flush()
     {
@@ -151,8 +144,6 @@ public sealed class Stats : IDisposable
             if (snapshot == _savedFlaps && userRevision == _savedUserRevision) return;
             try
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-                var tmp = _path + ".tmp";
                 var payload = new
                 {
                     flaps = snapshot,
@@ -162,8 +153,7 @@ public sealed class Stats : IDisposable
                         return new { flaps = s.Flaps, rounds = s.Rounds, wins = s.Wins, pipes = s.Pipes };
                     }),
                 };
-                File.WriteAllText(tmp, JsonSerializer.Serialize(payload));
-                File.Move(tmp, _path, overwrite: true);
+                _store.Write(JsonSerializer.Serialize(payload));
                 _savedFlaps = snapshot;
                 _savedUserRevision = userRevision;
             }
@@ -185,8 +175,8 @@ public sealed class Stats : IDisposable
     {
         try
         {
-            if (!File.Exists(_path)) return;
-            using var doc = JsonDocument.Parse(File.ReadAllText(_path));
+            if (_store.Read() is not { } snapshot) return;
+            using var doc = JsonDocument.Parse(snapshot);
             if (doc.RootElement.ValueKind != JsonValueKind.Object) return;
             if (doc.RootElement.TryGetProperty("flaps", out var flaps)
                 && flaps.TryGetInt64(out long value) && value > 0)
@@ -203,7 +193,7 @@ public sealed class Stats : IDisposable
                 }
             }
         }
-        catch { /* corrupt or unreadable file: start fresh rather than crash */ }
+        catch when (_store.IsFixture) { /* corrupt or unreadable fixture: start fresh rather than crash */ }
     }
 
     private static UserCounters? ReadCounters(JsonElement e)
