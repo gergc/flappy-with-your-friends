@@ -117,7 +117,7 @@ export function initChangelog() {
       }
       if (data.readId === null) {
         guestSeen = Math.max(guestSeen, guestReadId(), data.latestId);
-        await request('/api/device/read/' + guestSeen, { method: 'POST' });
+        await request('/api/device/read/' + data.latestId, { method: 'POST' });
       } else if (data.latestId > data.readId) {
         await request('/api/changelog/' + data.latestId + '/read', { method: 'POST' });
       }
@@ -133,6 +133,7 @@ export function initChangelog() {
   const body = $('changelog-body');
   const preview = $('changelog-preview');
   const publish = $('changelog-publish');
+  const deleteButton = $('changelog-delete');
   const publishStatus = $('changelog-publish-status');
   const updatePreview = () => renderEntry(preview, title.value.trim() || 'Untitled update', body.value);
   title.addEventListener('input', updatePreview);
@@ -151,6 +152,7 @@ export function initChangelog() {
     title.value = entry?.title ?? '';
     body.value = entry?.body ?? '';
     publish.textContent = entry ? 'Save changes' : 'Publish changelog';
+    deleteButton.hidden = !entry;
     updatePreview();
   }
 
@@ -206,13 +208,25 @@ export function initChangelog() {
     updatePreview();
   });
 
-  $('changelog-form').addEventListener('submit', async event => {
-    event.preventDefault();
+  async function changeEntry(message, action) {
     if (publish.disabled) return;
     ++editorRequest;
-    picker.disabled = publish.disabled = title.readOnly = body.readOnly = true;
-    publishStatus.textContent = selected ? 'Saving…' : 'Publishing…';
+    picker.disabled = publish.disabled = deleteButton.disabled = title.readOnly = body.readOnly = true;
+    publishStatus.textContent = message;
     try {
+      await action();
+      await loadEditor();
+      refresh();
+    } catch (error) {
+      publishStatus.textContent = error.message;
+    } finally {
+      picker.disabled = publish.disabled = deleteButton.disabled = title.readOnly = body.readOnly = false;
+    }
+  }
+
+  $('changelog-form').addEventListener('submit', event => {
+    event.preventDefault();
+    changeEntry(selected ? 'Saving…' : 'Publishing…', async () => {
       const editing = selected !== null;
       const saved = await request(editing ? '/api/admin/changelog/' + selected.id : '/api/admin/changelog', {
         method: editing ? 'PUT' : 'POST',
@@ -221,13 +235,21 @@ export function initChangelog() {
       });
       selectEntry(editing ? saved : null);
       publishStatus.textContent = editing ? 'Changes saved.' : 'Changelog published.';
-      await loadEditor();
-      refresh();
-    } catch (error) {
-      publishStatus.textContent = error.message;
-    } finally {
-      picker.disabled = publish.disabled = title.readOnly = body.readOnly = false;
-    }
+    });
+  });
+
+  deleteButton.addEventListener('click', () => {
+    const entry = selected;
+    if (!entry || !confirm('Permanently delete “' + entry.title + '” from the changelog?')) return;
+    changeEntry('Deleting…', async () => {
+      await request('/api/admin/changelog/' + entry.id, { method: 'DELETE' });
+      entriesById.delete(String(entry.id));
+      for (const option of picker.options) {
+        if (option.value === String(entry.id)) { option.remove(); break; }
+      }
+      selectEntry(null);
+      publishStatus.textContent = 'Entry deleted.';
+    });
   });
 
   refresh();

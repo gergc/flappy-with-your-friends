@@ -8,21 +8,32 @@ public sealed class Changelog
 {
     public sealed record Draft(string? Title, string? Body, string? OriginalTitle = null, string? OriginalBody = null);
     public sealed record Entry(long Id, string Title, string Body, DateTime PublishedUtc);
+    private sealed record Snapshot(long LastIssuedId, Entry[] Entries);
 
     private readonly SnapshotStore _store;
     private readonly object _gate = new();
     private Entry[] _entries;
+    private long _lastIssuedId;
 
     public Changelog() : this(new MemorySnapshot()) { }
 
     internal Changelog(SnapshotStore store)
     {
         _store = store;
-        _entries = store is RelationalStore rows
-            ? rows.Query(rows.Changelog.Load).OrderByDescending(r => r.Id).Select(r => new Entry(r.Id,r.Title,r.Body,r.PublishedUtc)).ToArray()
-            : store.Read() is { } snapshot
-            ? (JsonSerializer.Deserialize<Entry[]>(snapshot) ?? []).OrderByDescending(e => e.Id).ToArray()
-            : [];
+        IEnumerable<Entry> entries = [];
+        if (store is RelationalStore rows)
+        {
+            entries = rows.Query(rows.Changelog.Load).Select(r => new Entry(r.Id, r.Title, r.Body, r.PublishedUtc));
+            _lastIssuedId = rows.Query(db => db.FlappyStoreStates.Find("Changelog")?.LastChangelogId ?? 0);
+        }
+        else if (store.Read() is { } snapshot)
+        {
+            if (snapshot.TrimStart().StartsWith('[')) entries = JsonSerializer.Deserialize<Entry[]>(snapshot) ?? [];
+            else if (JsonSerializer.Deserialize<Snapshot>(snapshot) is { } state)
+                (_lastIssuedId, entries) = (state.LastIssuedId, state.Entries);
+        }
+        _entries = entries.OrderByDescending(e => e.Id).ToArray();
+        _lastIssuedId = Math.Max(_lastIssuedId, LatestId);
         store.CompleteImport(() => JsonSerializer.Serialize(_entries));
     }
 
@@ -33,9 +44,10 @@ public sealed class Changelog
     {
         lock (_gate)
         {
-            var entry = new Entry(LatestId + 1, title, body, DateTime.UtcNow);
+            var entry = new Entry(checked(_lastIssuedId + 1), title, body, DateTime.UtcNow);
             Entry[] next = [entry, .. _entries];
             Save(entry, next);
+            _lastIssuedId = entry.Id;
             return entry;
         }
     }
@@ -69,7 +81,28 @@ public sealed class Changelog
             };
             rows.Save(db => rows.Changelog.StageChanges(db, [record], []));
         }
-        else _store.Write(JsonSerializer.Serialize(next));
+        else _store.Write(JsonSerializer.Serialize(new Snapshot(Math.Max(_lastIssuedId, entry.Id), next)));
         Volatile.Write(ref _entries, next);
+    }
+
+    public bool Delete(long id)
+    {
+        lock (_gate)
+        {
+            var next = _entries.Where(entry => entry.Id != id).ToArray();
+            if (next.Length == _entries.Length) return false;
+            if (_store is RelationalStore rows)
+            {
+                rows.Save(db =>
+                {
+                    // Read markers outlive deleted entries, including across restarts.
+                    if (id == _lastIssuedId) rows.StoreState(db).LastChangelogId = id;
+                    return rows.Changelog.StageChanges(db, [], [id]);
+                });
+            }
+            else _store.Write(JsonSerializer.Serialize(new Snapshot(_lastIssuedId, next)));
+            Volatile.Write(ref _entries, next);
+            return true;
+        }
     }
 }

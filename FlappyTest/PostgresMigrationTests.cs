@@ -129,6 +129,8 @@ internal static class PostgresMigrationTests
             var corrected = changelog.Edit(published.Id, "Updated fixture", "Revised notes",
                 new Changelog.Draft("Updated fixture", "Revised notes", published.Title, published.Body));
             check(corrected.Updated?.PublishedUtc == published.PublishedUtc, "Editing a stored entry preserves its original timestamp");
+            var obsolete = changelog.Publish("Obsolete", "Delete this fixture");
+            check(changelog.Delete(obsolete.Id), "PostgreSQL deletes the newest changelog entry");
         }
 
         // The previous image's snapshot writer inserts the populated row as-is.
@@ -175,8 +177,12 @@ internal static class PostgresMigrationTests
                 "PostgreSQL reloads settings including ranked history privacy and the changelog read marker");
             check(settings.Get("LegacyWriter") is { Music: 40, ChangelogReadId: 0 },
                 "PostgreSQL loads settings saved by the previous image with the default changelog read marker");
-            check(new Changelog(new RelationalStore(storage, "Changelog")).Entries.Single() is
+            var reopenedChangelog = new Changelog(new RelationalStore(storage, "Changelog"));
+            check(reopenedChangelog.Entries.Single() is
                 { Id: 1, Title: "Updated fixture", Body: "Revised notes" }, "PostgreSQL reloads changelog entries after restart");
+            var nextEntry = reopenedChangelog.Publish("Next update", "Fresh notes");
+            check(nextEntry.Id == 3 && reopenedChangelog.Delete(1) && reopenedChangelog.Entries.Single() == nextEntry,
+                "PostgreSQL preserves deleted IDs across restart and can remove an older entry independently");
             var history = ratings.History("Matt", 1);
             check(history.Matches.Count == 2
                 && history.Matches.Any(match => match is { Result: "Loss", Forfeit: true })

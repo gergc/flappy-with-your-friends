@@ -21,3 +21,11 @@ INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
 VALUES ('20261209192731_CounterWriters', '10.0.16');
 
 COMMIT;
+
+START TRANSACTION;
+ALTER TABLE flappy_store_state ADD "LastChangelogId" bigint;
+
+INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+VALUES ('20261209203116_ChangelogIdHistory', '10.0.16');
+
+COMMIT;

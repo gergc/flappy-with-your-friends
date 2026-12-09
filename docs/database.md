@@ -44,6 +44,8 @@ For an application rollback, stop the candidate and restart the previous compati
 
 For a schema downgrade, stop writers, take a fresh backup, and use the **newer** image with `--migrate-to 20261209191558_Genesis` or another supported full ID. Review the scripts in `FlappyServer/Persistence/Sql`. Downgrading to Genesis drops the new device identity and counter retry tables. Returning to the earlier image on the expanded schema preserves those tables. Genesis is the adoption floor. Recover a pre-Genesis installation by restoring the verified dump into a separate database and switching the connection after validation. Account for writes made since that dump before switching.
 
+The `ChangelogIdHistory` migration keeps the highest deleted publication ID so later posts appear unread, even after a restart. Downgrading past this migration drops that marker. A database backup taken before deletion is required to recover deleted entry text.
+
 ## One-time JSON import
 
 Existing PostgreSQL installations adopt their rows in place. For a file-based installation, stop the old game, retain a separate recovery backup, and mount the **active legacy directory read-write** at `/app/data` in the migration container. Run the same release image and migration login as the normal deployment:

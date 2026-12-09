@@ -1,4 +1,12 @@
 START TRANSACTION;
+ALTER TABLE flappy_store_state DROP COLUMN "LastChangelogId";
+
+DELETE FROM "__EFMigrationsHistory"
+WHERE "MigrationId" = '20261209203116_ChangelogIdHistory';
+
+COMMIT;
+
+START TRANSACTION;
 DROP TABLE flappy_counter_writers;
 
 DELETE FROM "__EFMigrationsHistory"

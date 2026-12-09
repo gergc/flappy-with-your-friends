@@ -501,6 +501,11 @@ public static class Bootstrap
         }
         app.MapPost("/api/admin/changelog", (Func<HttpContext, Task<IResult>>)(ctx => SaveChangelog(ctx, null)));
         app.MapPut("/api/admin/changelog/{id:long}", (long id, HttpContext ctx) => SaveChangelog(ctx, id));
+        app.MapDelete("/api/admin/changelog/{id:long}", (long id, HttpContext ctx) =>
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            return changelog.Delete(id) ? Results.NoContent() : Results.NotFound(new { error = "Changelog entry not found." });
+        });
 
         // ---- admin menu: who is admin, promote more ----
         // Both endpoints are admins-only: the session cookie must resolve to
