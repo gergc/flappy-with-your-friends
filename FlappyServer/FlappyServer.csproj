@@ -5,14 +5,17 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>FlappyServer</AssemblyName>
     <RootNamespace>FlappyServer</RootNamespace>
-    <Version>2.1.4</Version>
-    <FileVersion>2.1.4</FileVersion>
-    <AssemblyVersion>2.1.4</AssemblyVersion>
+    <Version>2.1.5</Version>
+    <FileVersion>2.1.5</FileVersion>
+    <AssemblyVersion>2.1.5</AssemblyVersion>
     <!-- The name players see (main-menu badge, release titles). Hotfix
          releases bump this too, so players can tell the fixed build apart
          from the one it replaces; the numeric assembly version stays a
          clean semver for tooling. -->
-    <InformationalVersion>2.1.4</InformationalVersion>
+    <!-- Releases carry the short sha of the last main commit they ship, e.g.
+         2.1.5-215a339, so the in-game badge and Docker tag identify the exact
+         build. Bump this (and the sha) with every release. -->
+    <InformationalVersion>2.1.5-215a339</InformationalVersion>
     <Product>Flappy With Your Friends Server</Product>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
