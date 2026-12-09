@@ -358,16 +358,16 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me }) {
       title.textContent = solo ? (game.mode === 'hard' ? 'Solo Hard' : 'Solo Easy')
         : game.ranked ? 'Ranked 1v1' : game.mode === 'endurance' ? 'Endurance Co-op' : 'Unranked Race';
       toolbar.append(title);
-      if (!solo) {
-        const button = document.createElement('button');
-        button.className = 'admin-button admin-primary';
-        button.type = 'button';
-        button.textContent = 'Spectate';
-        button.dataset.gameId = game.id;
-        button.setAttribute('aria-label', `Spectate ${title.textContent} with ${game.players.map(p => p.name).join(', ')}`);
-        button.addEventListener('click', () => spectate(game));
-        toolbar.append(button);
-      }
+      // Solo runs spectate like any lobby: the server replays the live run to
+      // the observer socket (main.js branches on the "solo-" id prefix).
+      const button = document.createElement('button');
+      button.className = 'admin-button admin-primary';
+      button.type = 'button';
+      button.textContent = 'Spectate';
+      button.dataset.gameId = game.id;
+      button.setAttribute('aria-label', `Spectate ${title.textContent} with ${game.players.map(p => p.name).join(', ')}`);
+      button.addEventListener('click', () => spectate(game));
+      toolbar.append(button);
 
       const details = document.createElement('p');
       details.textContent = solo ? 'In progress' :

@@ -523,13 +523,16 @@ public static class Bootstrap
             }
             var id = ctx.Request.Query["id"].ToString();
             var hub = unranked.FindGame(id) ?? matchmaker.FindGame(id);
-            if (hub is null)
+            // Solo runs spectate through the same endpoint: their Active Games
+            // ids ("solo-N") name the live run to replay.
+            if (hub is null && !solo.FindGame(id))
             {
                 ctx.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;
             }
             using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
-            await hub.ObserveAsync(socket, ResolveAccountName(ctx, accounts), ctx.RequestAborted);
+            if (hub is not null) await hub.ObserveAsync(socket, ResolveAccountName(ctx, accounts), ctx.RequestAborted);
+            else await solo.ObserveAsync(socket, id, ResolveAccountName(ctx, accounts), ctx.RequestAborted);
         });
 
         app.MapPut("/api/admin/users", async (HttpContext ctx) =>

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Net.WebSockets;
+using System.Text;
 using System.Text.Json;
 using FlappyCore;
 
@@ -10,10 +11,119 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
     GameplaySettings gameplay, string version)
 {
     private const int SnapshotMs = 50;
+    /// <summary>Admin games list ids for solo runs are this prefix + the run id.</summary>
+    private const string RunIdPrefix = "solo-";
     private int _nextRunId;
-    private readonly ConcurrentDictionary<int, GameHub.AdminGame> _activeRuns = new();
+    private readonly ConcurrentDictionary<int, Run> _activeRuns = new();
 
-    public GameHub.AdminGame[] ActiveGames() => _activeRuns.Values.ToArray();
+    /// <summary>One live run: everything an admin observer needs to watch it
+    /// (identity + the tuning/seed the client sim rebuilds from), the latest
+    /// checkpoint for a mid-run arrival, and the subscribed observer sockets.
+    /// All mutable members are guarded by the Run instance itself.</summary>
+    private sealed class Run(int id, string difficulty, string playerName, bool playerAdmin,
+        long seed, GameplayTuning tuning, int startYOffset)
+    {
+        public int Id { get; } = id;
+        public string Difficulty { get; } = difficulty;
+        public string PlayerName { get; } = playerName;
+        public bool PlayerAdmin { get; } = playerAdmin;
+        public long Seed { get; } = seed;
+        public GameplayTuning Tuning { get; } = tuning;
+        public int StartYOffset { get; } = startYOffset;
+        /// <summary>Latest soloState checkpoint, replayed to an admin who
+        /// arrives mid-run so the spectated view starts current.</summary>
+        public string LatestSnapshot = "";
+        /// <summary>Set once the run is over (terminal delivered or abandoned);
+        /// guards admission against a run that ends mid-join.</summary>
+        public bool Ended;
+        /// <summary>Admin observer sockets subscribed to this run's stream.</summary>
+        public readonly List<GameOutbox> Observers = new();
+    }
+
+    public GameHub.AdminGame[] ActiveGames() => _activeRuns.Values
+        .Select(run => new GameHub.AdminGame($"solo-{run.Id}", run.Difficulty, Ranked: false, Private: false,
+            InProgress: true, [new(run.PlayerName, Spectator: false, run.PlayerAdmin)])).ToArray();
+
+    /// <summary>True when the id names a live solo run. The run may still end
+    /// before the observer socket is admitted — <see cref="ObserveAsync"/>
+    /// re-checks and reports that itself.</summary>
+    public bool FindGame(string id) => FindRun(id) is not null;
+
+    private Run? FindRun(string id) =>
+        id.StartsWith(RunIdPrefix, StringComparison.Ordinal)
+        && int.TryParse(id[RunIdPrefix.Length..], out var runId)
+        && _activeRuns.TryGetValue(runId, out var run) ? run : null;
+
+    /// <summary>
+    /// Admin spectating of one live run: the observer socket receives the same
+    /// stream the player sees (a soloStart rebuild, then every soloState
+    /// snapshot, then the terminal soloResult) and can only listen — pings are
+    /// the only inbound message answered. Mirrors GameHub.ObserveAsync.
+    /// </summary>
+    public async Task ObserveAsync(WebSocket socket, string id, string? accountName, CancellationToken requestAborted)
+    {
+        using var outbox = new GameOutbox(socket);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(requestAborted, outbox.Token);
+        Task? writer = null;
+        Run? run = null;
+        try
+        {
+            using var joinTimeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            joinTimeout.CancelAfter(TimeSpan.FromSeconds(10));
+            var join = Protocol.Deserialize(await GameHub.ReceiveTextAsync(socket, joinTimeout.Token) ?? "") as Protocol.JoinMsg;
+            var error = !accounts.IsAdmin(accountName) ? "Sign in as an admin."
+                : GameHub.ValidateJoin(join, accountName, version, ranked: false);
+            if (error is not null)
+            {
+                await GameHub.SendErrorAsync(socket, error);
+                return;
+            }
+
+            string? startJson = null;
+            string? snapshot = null;
+            if (FindRun(id) is { } found)
+            {
+                lock (found)
+                {
+                    if (!found.Ended)
+                    {
+                        found.Observers.Add(outbox);
+                        run = found;
+                        startJson = JsonSerializer.Serialize(new
+                        {
+                            type = "soloStart", roundId = found.Id, seed = found.Seed,
+                            tuning = found.Tuning, startYOffset = found.StartYOffset,
+                        }, Protocol.Json);
+                        snapshot = found.LatestSnapshot.Length > 0 ? found.LatestSnapshot : null;
+                    }
+                }
+            }
+            if (startJson is null)
+            {
+                await GameHub.SendErrorAsync(socket, "That run has ended.");
+                return;
+            }
+            outbox.Control(startJson, roundBoundary: false);
+            if (snapshot is not null) outbox.Publish(snapshot);
+
+            writer = outbox.WriteAsync();
+            while (await GameHub.ReceiveTextAsync(socket, lifetime.Token) is { } line)
+            {
+                if (Protocol.Deserialize(line) is Protocol.PingMsg ping)
+                    outbox.Control(Protocol.Serialize(new Protocol.PongMsg
+                    {
+                        T = ping.T, ServerTimeMs = Environment.TickCount64,
+                    }), roundBoundary: false);
+            }
+        }
+        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException) { }
+        finally
+        {
+            if (run is not null) lock (run) run.Observers.Remove(outbox);
+            outbox.Stop();
+            if (writer is not null) await writer;
+        }
+    }
 
     public async Task PlayAsync(WebSocket socket, string? account, CancellationToken requestAborted)
     {
@@ -61,9 +171,10 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
             var recent = new Queue<int>();
             FlapRate.TryAccept(recent, 0);
             sim.Flap();
+            var run = new Run(roundId, join.Difficulty, name ?? "Guest", accounts.IsAdmin(account),
+                seed, tuning, startYOffset);
             activeRunId = roundId;
-            _activeRuns[roundId] = new($"solo-{roundId}", join.Difficulty, Ranked: false, Private: false,
-                InProgress: true, Players: [new(name ?? "Guest", Spectator: false, Admin: accounts.IsAdmin(account))]);
+            _activeRuns[roundId] = run;
 
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(8));
             var tick = timer.WaitForNextTickAsync(lifetime.Token).AsTask();
@@ -88,9 +199,18 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
                     _activeRuns.TryRemove(roundId, out _);
                     // Only this loop can commit, and it exits after the terminal
                     // state. Sending the result is independent of saving it.
-                    if (lifetime.IsCancellationRequested || (input.IsCompleted && await input is null)) return;
+                    if (lifetime.IsCancellationRequested || (input.IsCompleted && await input is null))
+                    {
+                        // The player is gone before the result could land: the
+                        // observers' view still ends, without a result.
+                        RetireRun(run, terminalJson: null);
+                        return;
+                    }
                     var result = SaveResult(sim, join.Difficulty, account, name);
-                    await SendAsync(socket, new { type = "soloResult", state = Capture(), result }, lifetime.Token);
+                    var terminal = JsonSerializer.Serialize(new { type = "soloResult", state = Capture(), result }, Protocol.Json);
+                    await SendAsync(socket, terminal, lifetime.Token);
+                    // The observer view ends on the same terminal frame the player got.
+                    RetireRun(run, terminal);
                     using var closeTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
                     await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Run over", closeTimeout.Token);
                     await input.WaitAsync(closeTimeout.Token);
@@ -109,7 +229,11 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
                 }
                 if (now >= nextSnapshot)
                 {
-                    await SendAsync(socket, new { type = "soloState", state = Capture() }, lifetime.Token);
+                    // One serialization feeds the player socket and every admin
+                    // observer: the checkpoint is identical for all of them.
+                    var snapshot = JsonSerializer.Serialize(new { type = "soloState", state = Capture() }, Protocol.Json);
+                    await SendAsync(socket, snapshot, lifetime.Token);
+                    PublishSnapshot(run, snapshot);
                     nextSnapshot = now + SnapshotMs;
                 }
                 if (tick.IsCompleted)
@@ -133,7 +257,9 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
         }
         finally
         {
-            if (activeRunId is int id) _activeRuns.TryRemove(id, out _);
+            // An interrupted run (socket closed, server stopping) still ends the
+            // observers' view; the death path already retired its own run.
+            if (activeRunId is int id && _activeRuns.TryRemove(id, out var retired)) RetireRun(retired, terminalJson: null);
             lifetime.Cancel();
             if (input is not null)
             {
@@ -169,11 +295,51 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
         };
     }
 
+    /// <summary>
+    /// Ends a run's observer view exactly once: the terminal frame (the same
+    /// soloResult JSON the player received) or, when the run was abandoned
+    /// before any result could land, a plain end notice. Each observer socket
+    /// then closes after flushing its queue — the spectated run is over.
+    /// </summary>
+    private void RetireRun(Run run, string? terminalJson)
+    {
+        lock (run)
+        {
+            if (run.Ended) return;
+            run.Ended = true;
+            var json = terminalJson
+                ?? JsonSerializer.Serialize(new Protocol.ErrorMsg { Reason = "That run has ended." }, Protocol.Json);
+            foreach (var observer in run.Observers)
+            {
+                observer.Control(json, roundBoundary: true);
+                observer.RequestClose();
+            }
+        }
+    }
+
+    private void PublishSnapshot(Run run, string json)
+    {
+        lock (run)
+        {
+            run.LatestSnapshot = json;
+            foreach (var observer in run.Observers) observer.Publish(json);
+        }
+    }
+
     private static async Task SendAsync(WebSocket socket, object message, CancellationToken token)
+    {
+        await SendAsync(socket, JsonSerializer.SerializeToUtf8Bytes(message, Protocol.Json), token);
+    }
+
+    private static async Task SendAsync(WebSocket socket, string json, CancellationToken token)
+    {
+        await SendAsync(socket, Encoding.UTF8.GetBytes(json), token);
+    }
+
+    private static async Task SendAsync(WebSocket socket, byte[] payload, CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(3));
-        await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(message, Protocol.Json).AsMemory(),
-            WebSocketMessageType.Text, true, timeout.Token);
+        await socket.SendAsync(payload, WebSocketMessageType.Text, true, timeout.Token);
     }
 }

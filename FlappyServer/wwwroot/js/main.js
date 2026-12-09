@@ -477,7 +477,10 @@ const openAdmin = initAdmin({
     if (!myAdmin || !accountName) return;
     audio.init().then(() => { audio.resume(); applyVolumes(); });
     myName = accountName;
-    startMP(game.ranked, null, game.id);
+    // Solo runs ("solo-N") replay through the solo stream; everything else is
+    // an MP lobby the hub already knows how to observe.
+    if (game.id.startsWith('solo-')) startSoloSpectate(game);
+    else startMP(game.ranked, null, game.id);
   },
 });
 $('btn-admin').addEventListener('click', () => openAdmin());
@@ -881,6 +884,10 @@ function startSP(difficulty = 'easy') {
   soloResults.hidden = true;
   $('solo-board').hidden = true;
   $('solo-status').hidden = true;
+  // Undo anything a spectated run's result card changed (it hides Retry and
+  // renames the exit): a player's own run gets the standard card back.
+  $('btn-solo-retry').hidden = false;
+  $('btn-solo-menu').textContent = 'Back to Menu';
   refreshModeLabel();
   show('game');
   fit();
@@ -922,16 +929,86 @@ function startSP(difficulty = 'easy') {
   };
 }
 
-function soloConnectionLost(reason = 'Connection lost. Retry to start a new run. A result may already have been saved if the run ended.') {
+function soloConnectionLost(reason = null) {
   if (!solo || solo.status === 'finished' || solo.status === 'failed') return;
+  if (solo.spectating) {
+    // Admin watching: there is no run to retry — head back to the list with
+    // whatever the server said (a closed run, a lost connection).
+    solo.status = 'failed';
+    ws?.close();
+    returnToAdminGames(reason ?? 'Connection lost while spectating the run.');
+    return;
+  }
   solo.status = 'failed';
   ws?.close();
   $('solo-results-title').textContent = 'Solo run interrupted';
   $('solo-final-score').parentElement.hidden = true;
-  $('solo-status').textContent = reason;
+  $('solo-status').textContent = reason
+    ?? 'Connection lost. Retry to start a new run. A result may already have been saved if the run ended.';
   $('solo-status').hidden = false;
   soloResults.hidden = false;
   audio.setTrack('title');
+}
+
+// Admin spectating a single-player run: the server replays the authoritative
+// run stream (the same soloStart/soloState/soloResult the player receives) to
+// the observer socket. Pure playback — no flaps are sent — and the run's end
+// is the exit: the result card offers the way back to Active Games.
+function startSoloSpectate(game) {
+  closeGame();
+  roundStarted = false;
+  ghosts.clear();
+  sim = new Sim(0, { difficulty: game.mode });
+  const run = solo = { status: 'connecting', prediction: null, heardAt: performance.now(), spectating: true };
+  $('sidebar').hidden = true;
+  $('results').hidden = true;
+  $('readyup').hidden = true;
+  soloResults.hidden = true;
+  $('solo-board').hidden = true;
+  $('solo-status').hidden = true;
+  refreshModeLabel();
+  show('game');
+  fit();
+  audio.resume();
+  audio.setTrack('title');
+
+  const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  const socket = ws = new WebSocket(proto + location.host
+    + '/ws/admin/spectate?' + new URLSearchParams({ id: game.id }));
+  socket.onopen = () => {
+    if (ws !== socket) return;
+    send({ type: 'join', name: myName, version: MULTIPLAYER_VERSION, build: MY_BUILD });
+  };
+  socket.onmessage = e => {
+    if (ws !== socket || run.status === 'finished' || run.status === 'failed') return;
+    const message = JSON.parse(e.data);
+    const now = performance.now();
+    if (message.type === 'soloStart' && run.status === 'connecting') {
+      run.prediction = new RoundPrediction(message, 0, new ServerClock(), game.mode);
+      run.status = 'playing';
+      run.heardAt = now;
+      sim = run.prediction.sim;
+      const level = gameplayMusicLevel();
+      audio.startRun(sim.hardSolo ? level : 0);
+      audio.setGameplay(level);
+    } else if (message.type === 'error') {
+      soloConnectionLost(message.reason);
+    } else if (run.status === 'playing' && (message.type === 'soloState' || message.type === 'soloResult')) {
+      const final = message.type === 'soloResult';
+      if (!run.prediction.reconcile(message.state, now, final)) return;
+      run.heardAt = now;
+      if (final) {
+        run.status = 'finished';
+        showSoloResult(message.result, true);
+      }
+    }
+  };
+  socket.onclose = () => {
+    if (ws !== socket) return;
+    // Normal end: the server delivered soloResult and closed — the result card
+    // owns the exit. Anything else while watching is a lost connection.
+    soloConnectionLost(run.status === 'finished' ? null : 'Connection lost while spectating the run.');
+  };
 }
 
 function startMP(ranked = false, lobby = null, observerId = null) {
@@ -1305,13 +1382,15 @@ function refreshModeControls() {
 
 function refreshModeLabel() {
   const label = $('game-mode');
-  const exit = adminObserverId ? 'Back to Active Games' : 'Main Menu';
-  $('btn-menu').textContent = adminObserverId ? exit : 'Menu';
-  $('btn-menu').title = adminObserverId ? exit : 'Back to menu';
+  const watching = !!adminObserverId || !!solo?.spectating;
+  const exit = watching ? 'Back to Active Games' : 'Main Menu';
+  $('btn-menu').textContent = watching ? exit : 'Menu';
+  $('btn-menu').title = watching ? exit : 'Back to menu';
   $('btn-readyup-menu').textContent = exit;
   $('btn-results-menu').textContent = exit;
   if (!mp) {
-    label.textContent = sim.hardSolo ? 'Single - Hard' : 'Single - Easy';
+    const text = sim.hardSolo ? 'Single - Hard' : 'Single - Easy';
+    label.textContent = solo?.spectating ? 'Spectating · ' + text : text;
     return;
   }
   const mode = round ? (round.endurance ? ENDURANCE : 'race') : lobbyMode;
@@ -1552,7 +1631,7 @@ async function announceXp(beforeLevel, progress, gained) {
     : `+${gained} XP · Max level`);
 }
 
-function showSoloResult(result) {
+function showSoloResult(result, spectating = false) {
   $('solo-results-title').textContent = 'Game Over';
   $('solo-final-score').textContent = result.score;
   $('solo-final-score').parentElement.hidden = false;
@@ -1564,8 +1643,13 @@ function showSoloResult(result) {
   if (b?.top != null) parts.push('Leader #1: ' + b.top);
   if (b?.rank != null) parts.push("You're #" + b.rank);
   board.textContent = parts.join('  ·  ');
-  board.hidden = !parts.length;
-  if (result.progress?.xpGained) {
+  // The board lines are the PLAYER's personal stats and the XP gain is the
+  // player's — an admin watching someone else's run gets neither, and there
+  // is no run to retry: the card's single exit leads back to Active Games.
+  board.hidden = spectating || !parts.length;
+  $('btn-solo-retry').hidden = spectating;
+  $('btn-solo-menu').textContent = spectating ? 'Back to Active Games' : 'Back to Menu';
+  if (!spectating && result.progress?.xpGained) {
     refreshAccount();
     announceXp(result.progress.levelBefore, result.progress, result.progress.xpGained);
   }
@@ -1579,7 +1663,7 @@ function closeGame() {
 }
 
 function leaveToMenu() {
-  if (adminObserverId) {
+  if (adminObserverId || solo?.spectating) {
     returnToAdminGames();
     return;
   }
@@ -1634,6 +1718,9 @@ function flapInput() {
   }
 
   if (!solo) return;
+  // Admin spectating a solo run: taps and SPACE watch only — no flaps, no
+  // retry. The exit is the result card's button or the menu button.
+  if (solo.spectating) return;
   if (solo.status === 'finished' || solo.status === 'failed') {
     startSP(sim.difficulty);
     return;

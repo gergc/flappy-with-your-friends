@@ -2094,6 +2094,82 @@ await UnrankedLobbyTests.Check(Check);
         && stats.GetUser("SoloPilot")?.Flaps == flaps + 1 && stats.Flaps == flaps + 2,
         "retries award only their own result, mode boards stay separate, and forged outcomes cannot change saved data");
 
+    // Admin spectating of a solo run over /ws/admin/spectate: the observer
+    // socket replays the player's stream (rebuild, live checkpoints, terminal
+    // result), and the run ending — or being abandoned — ends the view.
+    // Runs last: these extra SoloPilot runs would otherwise skew the exact
+    // flap/XP counts asserted above.
+    {
+        var adminCookie = $"{Accounts.CookieName}={admin.Token}";
+        Uri ObserveUri(int runId) => new(url.Replace("http", "ws") + "/ws/admin/spectate?id=solo-" + runId);
+        async Task<WsClient> Observe(int runId)
+        {
+            var observer = new WsClient();
+            await observer.Connect(ObserveUri(runId), adminCookie);
+            await observer.Send(new Protocol.JoinMsg
+            {
+                Name = "Matt", Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(),
+            });
+            return observer;
+        }
+
+        using (var missing = new WsClient())
+        {
+            var refused = false;
+            try { await missing.Connect(ObserveUri(999999), adminCookie); }
+            catch (WebSocketException) { refused = true; }
+            Check(refused, "spectating an unknown run id is refused");
+        }
+
+        using (var player = new WsClient())
+        {
+            int id = await Join(player, "easy", cookie);
+            await player.Send(new Protocol.FlapMsg { RoundId = id, Seq = 1 });
+            await player.RecvType("soloState");   // the run is live now
+
+            using var observer = await Observe(id);
+            var start = await observer.RecvType("soloStart");
+            Check(start.GetProperty("roundId").GetInt32() == id
+                && start.GetProperty("tuning").GetProperty("birdX").GetDouble() == 90,
+                "an admin observer receives the run's rebuild with its server tuning");
+            await observer.Send(new Protocol.PingMsg { T = 7 });
+            await observer.RecvType("pong");
+            var state = await observer.RecvType("soloState");
+            Check(state.GetProperty("state").GetProperty("players")[0].GetProperty("name").GetString() == "SoloPilot"
+                && state.GetProperty("state").GetProperty("frame").GetInt32() > 0
+                && (await ActiveGames()).EnumerateArray().Single().GetProperty("players").GetArrayLength() == 1,
+                "the observer is replayed into the live run from a current checkpoint without joining the roster");
+
+            // The player never flaps again: the bird dies and both views end.
+            var playerResult = (await player.RecvType("soloResult")).GetProperty("result");
+            var observed = await observer.RecvType("soloResult");
+            Check(observed.GetProperty("result").GetProperty("score").GetInt32() == playerResult.GetProperty("score").GetInt32()
+                && observed.GetProperty("state").GetProperty("players")[0].TryGetProperty("deathFrame", out _),
+                "the spectated run ends on the same terminal frame and result the player received");
+            var closed = false;
+            try { await observer.RecvType("soloState", 3000); }
+            catch (InvalidOperationException) { closed = true; }   // the server closed the view after the result
+            Check(closed && (await ActiveGames()).GetArrayLength() == 0,
+                "the observer socket closes after the run ends and the run leaves Active Games");
+            await player.CloseOutput(timeout.Token);
+        }
+
+        using (var player = new WsClient())
+        {
+            int id = await Join(player, "easy", cookie);
+            await player.Send(new Protocol.FlapMsg { RoundId = id, Seq = 1 });
+            await player.RecvType("soloState");
+            using var observer = await Observe(id);
+            await observer.RecvType("soloStart");
+            // The player vanishes mid-run: no result is committed, but the
+            // observer's view still ends.
+            await player.CloseOutput(timeout.Token);
+            var ended = await observer.RecvType("error");
+            Check(ended.GetProperty("reason").GetString() == "That run has ended.",
+                "an abandoned run tells its observer the run ended");
+        }
+    }
+
     await app.StopAsync();
 }
 
