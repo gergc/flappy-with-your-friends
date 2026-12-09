@@ -28,6 +28,7 @@ public class Settings
         }
         public bool Muted { get; set; }
         public bool HideRankedHistory { get; set; }
+        public long ChangelogReadId { get; set; }
 
         internal void PreserveOtherFlapSounds(Profile previous) => _otherFlapSounds ??= previous._otherFlapSounds;
 
@@ -73,10 +74,26 @@ public class Settings
             // Privacy changes use their own endpoint so audio/display saves
             // from another browser cannot overwrite the account preference.
             saved.HideRankedHistory = _byName.TryGetValue(name, out var current) && current.HideRankedHistory;
+            saved.ChangelogReadId = current?.ChangelogReadId ?? 0;
             _byName[name] = saved;
             Save();
         }
         return saved;
+    }
+
+    /// <summary>Move one account's settings to a new name (admin rename).
+    /// A profile already stored under the new name wins — settings are
+    /// per-account, and the rename target is a fresh identity.</summary>
+    internal void Rename(string oldName, string newName)
+    {
+        if (string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase)) return;
+        lock (_lock)
+        {
+            if (!_byName.TryGetValue(oldName, out var profile)) return;
+            _byName.Remove(oldName);
+            if (!_byName.ContainsKey(newName)) _byName[newName] = profile;
+            Save();
+        }
     }
 
     internal void SetRankedHistoryPrivacy(string name, bool hidden)
@@ -85,10 +102,26 @@ public class Settings
         {
             var updated = Get(name);
             updated.HideRankedHistory = hidden;
-            var next = new Dictionary<string, Profile>(_byName, StringComparer.OrdinalIgnoreCase) { [name] = updated };
-            _store.Write(JsonSerializer.Serialize(next));
-            _byName[name] = updated;
+            WriteProfile(name, updated);
         }
+    }
+
+    internal void MarkChangelogRead(string name, long id)
+    {
+        lock (_lock)
+        {
+            var updated = Get(name);
+            if (updated.ChangelogReadId >= id) return;
+            updated.ChangelogReadId = id;
+            WriteProfile(name, updated);
+        }
+    }
+
+    private void WriteProfile(string name, Profile updated)
+    {
+        var next = new Dictionary<string, Profile>(_byName, StringComparer.OrdinalIgnoreCase) { [name] = updated };
+        _store.Write(JsonSerializer.Serialize(next));
+        _byName[name] = updated;
     }
 
     private static Profile Clone(Profile p) => new()
@@ -101,6 +134,7 @@ public class Settings
         OtherFlapSounds = p.OtherFlapSounds,
         Muted = p.Muted,
         HideRankedHistory = p.HideRankedHistory,
+        ChangelogReadId = p.ChangelogReadId,
     };
 
     private void Load()

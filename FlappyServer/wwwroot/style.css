@@ -210,8 +210,9 @@ body { background: #123; }
   user-select: none; pointer-events: none;
 }
 
+/* The Admin button sits just right of the global mute button (below). */
 .menu-corner {
-  position: absolute; left: 12px; bottom: 40px; z-index: 3;
+  position: absolute; left: 68px; bottom: 40px; z-index: 3;
   display: flex; align-items: center; gap: 10px;
 }
 .menu-corner #btn-admin {
@@ -219,12 +220,35 @@ body { background: #123; }
   background: #ffe0a1; color: #6d380b; text-shadow: 0 1px 0 #fffbe8;
 }
 #btn-admin span { margin-right: 3px; font-size: 17px; vertical-align: -1px; }
+/* Mute lives at body level (next to the version badge) so it survives every
+   screen switch — menu, game, admin, profile — above screens and overlays
+   (z 40, like the badge) but under the toast (z 50). */
 #btn-mute {
+  position: fixed; left: 12px; bottom: 40px; z-index: 40;
   width: 44px; height: 44px; padding: 0;
   font-size: 21px; line-height: 1; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
 }
 #btn-mute:active { transform: translateY(3px); box-shadow: 0 1px 0 #4d5a63, 0 3px 6px rgba(0,0,0,.3); }
+#btn-changelog {
+  position: fixed; left: 68px; bottom: 40px; z-index: 40; min-height: 44px;
+}
+body:has(#menu:not([hidden]) #btn-admin:not([hidden])) #btn-changelog { bottom: 94px; }
+#changelog-new {
+  display: inline-block; margin-left: 4px; padding: 2px 6px; border-radius: 8px;
+  background: #8b2e0d; color: #fff4d5; text-shadow: none;
+  font: 800 11px "Segoe UI", sans-serif; text-transform: uppercase;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #changelog-new { animation: changelog-flash 1.1s step-end infinite; }
+}
+@keyframes changelog-flash { 50% { background: #ffd061; color: #6d350c; } }
+/* Narrow screens: the roster becomes a bottom strip during MP — lift the
+   mute button clear of it instead of covering the first player chip. */
+@media (max-width: 719px) {
+  #btn-mute { bottom: 145px; }
+  #btn-changelog, body:has(#menu:not([hidden]) #btn-admin:not([hidden])) #btn-changelog { bottom: 145px; }
+}
 
 /* ---------- global chat (main menu) ---------- */
 /* Same arcade language as the buttons and name plate: cream gradient panel,
@@ -442,6 +466,7 @@ button.stat-plate:disabled { cursor: default; }
   padding: 14px 12px 12px;
 }
 .skin-card.equipped { border-color: #ff9d2e; background: linear-gradient(#fff6dd, #ffedc2); }
+.skin-card.equipped button:disabled { filter: grayscale(1); }
 .skin-card.locked { border-color: #987756; background: linear-gradient(#fff8eb, #f2dfc4); }
 .skin-card canvas { width: 72px; height: 72px; }
 .skin-name { font: 800 15px "Segoe UI", sans-serif; color: #5b3c10; text-align: center; }
@@ -735,6 +760,36 @@ button.stat-plate:disabled { cursor: default; }
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
   gap: 8px; list-style: none;
 }
+#results-lobby h3 { margin-bottom: 8px; font-size: 15px; }
+
+#changelog-dialog {
+  position: fixed; inset: 0; margin: auto;
+  width: min(calc(100% - 24px), 620px); max-height: calc(100% - 24px);
+  border: 2px solid #b88037; border-radius: 16px;
+  background: linear-gradient(#fff8e8, #ffe9bb); color: #59370f;
+  box-shadow: 0 8px 24px #2c1b2055;
+}
+#changelog-dialog:not([open]) { display: none; }
+#changelog-dialog::backdrop { background: rgba(14, 41, 50, .52); }
+.changelog-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#changelog-status:empty, #changelog-publish-status:empty { display: none; }
+#changelog-entries { display: grid; gap: 10px; }
+.changelog-entry {
+  padding: 12px 14px; background: #fff7df; color: #59370f;
+  border: 1px solid #b88037; border-radius: 10px; overflow-wrap: anywhere;
+}
+.changelog-entry h3 { font-size: 20px; }
+.changelog-entry time { font-size: 13px; }
+.changelog-notes { display: grid; gap: 8px; margin-top: 8px; line-height: 1.45; }
+.changelog-notes h4, .changelog-notes h5 { font-size: 1em; }
+.changelog-notes ul, .changelog-notes ol { padding-inline-start: 1.5em; }
+.changelog-notes code { background: #f5e5c3; padding-inline: .25em; border-radius: 4px; }
+.changelog-editor { display: grid; gap: 10px; }
+.changelog-editor textarea {
+  width: 100%; padding: 10px; resize: vertical; border-radius: 8px;
+  border: 1px solid #b88037; background: #fffdfa; color: #59370f; font: inherit;
+}
+#changelog-editor-hint { font-size: 13px; }
 .ru-card {
   display: grid; grid-template-columns: 34px minmax(0, 1fr); align-content: start;
   align-items: center; gap: 4px 6px; min-width: 0; padding: 7px 8px;
@@ -912,11 +967,22 @@ button.stat-plate:disabled { cursor: default; }
   font-size: 21px;
 }
 
-/* Gold against light cards and a brighter shade on the dark game HUD. */
+/* Admin names read as gold everywhere — chat, the roster beside the MP
+   field, ready-up cards, leaderboards, profiles — not just on the bird
+   sprites in game: a bright gold fill with a thin brown outline stays
+   legible on the cream cards and chat bubbles. The dark game HUD keeps its
+   own unoutlined shade. */
 #coop-target option:not(.admin-name) { color: #132c35; }
+/* Dropdown options ignore text-shadow, so an admin option keeps the old
+   darker gold instead of the outlined bright fill (unreadable on white). */
+#coop-target option.admin-name { color: #866000; text-shadow: none; }
 .admin-name, .name-link.admin-name, #account-name.admin-name, #profile-name.admin-name {
-  color: #866000;
+  color: #ffd76b;
+  text-shadow:
+    1px 0 0 #6d4a00, -1px 0 0 #6d4a00, 0 1px 0 #6d4a00, 0 -1px 0 #6d4a00,
+    1px 1px 0 #6d4a00, -1px -1px 0 #6d4a00, 1px -1px 0 #6d4a00, -1px 1px 0 #6d4a00;
 }
 #coop-status .admin-name {
   color: #ffd76b;
+  text-shadow: none;
 }

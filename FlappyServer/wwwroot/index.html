@@ -176,7 +176,6 @@
 
     <div class="menu-corner">
       <button id="btn-admin" class="glossy menu-button" aria-controls="admin" hidden><span aria-hidden="true">♛</span> Admin</button>
-      <button id="btn-mute" class="glossy alt" title="Mute" aria-label="Mute">🔊</button>
     </div>
 
     <!-- global chat (menu only) -->
@@ -225,6 +224,10 @@
           <p id="team-result" hidden></p>
           <p id="ranked-record" hidden></p>
           <ol id="standings" class="round-players" aria-label="Round standings"></ol>
+          <section id="results-lobby" aria-labelledby="results-lobby-title" hidden>
+            <h3 id="results-lobby-title">Also in the lobby</h3>
+            <div id="results-lobby-players" class="round-players"></div>
+          </section>
           <p class="round-hint" id="results-hint" aria-live="polite"></p>
           <label class="round-mode">Mode <select data-round-mode>
             <option value="race">Race</option>
@@ -354,9 +357,36 @@
         <button id="btn-admin-users" class="admin-button" aria-pressed="false">Users</button>
         <button id="btn-admin-online-users" class="admin-button" aria-pressed="false">Online Users</button>
         <button id="btn-admin-games" class="admin-button" aria-pressed="false">Active Games</button>
+        <button id="btn-admin-changelog" class="admin-button" aria-pressed="false">Changelog</button>
         <button id="btn-admin-clear-chat" class="admin-button admin-danger">Clear Chat</button>
       </nav>
       <p id="admin-err" class="admin-status" role="status"></p>
+      <section id="admin-changelog" class="admin-card" aria-label="Publish changelog" hidden>
+        <form id="changelog-form" class="changelog-editor">
+          <label class="admin-control">Title
+            <input id="changelog-title" required maxlength="100">
+          </label>
+          <label class="admin-control" for="changelog-body">Release notes</label>
+          <div id="changelog-tools" class="admin-actions" role="group" aria-label="Text formatting">
+            <button type="button" class="admin-button" data-format="heading">Heading</button>
+            <button type="button" class="admin-button" data-format="bold">Bold</button>
+            <button type="button" class="admin-button" data-format="italic">Italic</button>
+            <button type="button" class="admin-button" data-format="bullets">Bullets</button>
+            <button type="button" class="admin-button" data-format="numbered">Numbered list</button>
+            <button type="button" class="admin-button" data-format="code">Code</button>
+          </div>
+          <textarea id="changelog-body" rows="10" required maxlength="20000" aria-describedby="changelog-editor-hint"></textarea>
+          <p id="changelog-editor-hint">Select text to format it, or type Markdown using the toolbar’s formatting options.</p>
+          <section class="changelog-entry">
+            <h3>Preview</h3>
+            <div id="changelog-preview"></div>
+          </section>
+          <div class="admin-actions">
+            <button id="changelog-publish" class="admin-button admin-primary">Publish changelog</button>
+          </div>
+          <p id="changelog-publish-status" role="status"></p>
+        </form>
+      </section>
       <section id="admin-gameplay" class="admin-card">
         <form id="admin-gameplay-form">
           <div class="admin-toolbar">
@@ -394,12 +424,15 @@
           </div>
         </div>
         <section class="admin-card admin-edit" aria-label="Edit user">
-          <p id="admin-select-hint">Select a user to edit their XP, access, accessories, and leaderboard scores.</p>
+          <p id="admin-select-hint">Select a user to edit their name, XP, access, accessories, and leaderboard scores.</p>
           <form id="admin-user-form" hidden>
             <div class="admin-user-preview">
               <canvas id="admin-bird-preview" width="176" height="144" aria-hidden="true"></canvas>
               <div><h2 id="admin-edit-name"></h2><p id="admin-edit-summary"></p></div>
             </div>
+            <label class="admin-control">Username
+              <input id="admin-user-newname" type="text" maxlength="16" spellcheck="false" autocomplete="off">
+            </label>
             <label class="admin-control">Total XP
               <input id="admin-user-xp" type="number" min="0" step="1" required>
             </label>
@@ -469,8 +502,21 @@
     </div>
   </div>
 
-  <!-- version badge, bottom-left of EVERY screen (menu, game, overlays):
-       lives outside the screen divs so screen switches never hide it -->
+  <!-- mute button + version badge, bottom-left of EVERY screen (menu, game,
+       overlays): they live outside the screen divs so screen switches never
+       hide them, and the mute toggle stays one tap away everywhere -->
+  <button id="btn-mute" class="glossy alt" title="Mute" aria-label="Mute">🔊</button>
+  <button id="btn-changelog" class="glossy alt menu-button" aria-haspopup="dialog">
+    Changelog <span id="changelog-new" hidden>New</span>
+  </button>
+  <dialog id="changelog-dialog" class="round-panel" aria-labelledby="changelog-heading">
+    <header class="changelog-header">
+      <h2 id="changelog-heading">Changelog</h2>
+      <form method="dialog"><button class="glossy alt menu-button" autofocus>Close</button></form>
+    </header>
+    <p id="changelog-status" role="status"></p>
+    <div id="changelog-entries"></div>
+  </dialog>
   <div id="app-version"></div>
 
   <!-- transient notification (XP earned / level up), floats above everything -->

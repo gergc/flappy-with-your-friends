@@ -20,7 +20,8 @@ public static class Bootstrap
 
     public static WebApplication Create(Action<string>? log = null, string? url = null,
         Leaderboard? leaderboard = null, Chat? chat = null, Accounts? accounts = null, CrewRecords? records = null,
-        Stats? stats = null, Settings? settings = null, GameplaySettings? gameplay = null, Ratings? ratings = null)
+        Stats? stats = null, Settings? settings = null, GameplaySettings? gameplay = null, Ratings? ratings = null,
+        Changelog? changelog = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -36,6 +37,7 @@ public static class Bootstrap
         settings ??= new Settings();
         gameplay ??= new GameplaySettings();
         ratings ??= new Ratings();
+        changelog ??= new Changelog();
         app.Lifetime.ApplicationStopped.Register(stats.Dispose);
         var logLine = log ?? (msg => ServerLog.Info($"[flappy] {msg}"));
         var unranked = new UnrankedLobbies((mode, allowModeChanges) => new GameHub(logLine, leaderboard, accounts, records, stats,
@@ -459,6 +461,42 @@ public static class Bootstrap
             return profile is null ? Results.NotFound() : Results.Json(RankedHistoryView(ratings.History(profile.Name, page ?? 1), accounts));
         });
 
+        app.MapGet("/api/changelog", (HttpContext ctx, bool? history) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            var name = ResolveAccountName(ctx, accounts);
+            var entries = changelog.Entries;
+            return Results.Json(new
+            {
+                latestId = entries.FirstOrDefault()?.Id ?? 0,
+                readId = name is null ? (long?)null : settings.Get(name).ChangelogReadId,
+                entries = history == true ? entries : null,
+            });
+        });
+
+        app.MapPost("/api/changelog/{id:long}/read", (HttpContext ctx, long id) =>
+        {
+            var name = ResolveAccountName(ctx, accounts);
+            if (name is null) return Results.Unauthorized();
+            if (id < 1 || id > changelog.LatestId) return Results.NotFound();
+            settings.MarkChangelogRead(name, id);
+            return Results.NoContent();
+        });
+
+        app.MapPost("/api/admin/changelog", async (HttpContext ctx) =>
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            Changelog.Draft? draft;
+            try { draft = await ctx.Request.ReadFromJsonAsync<Changelog.Draft>(); }
+            catch (JsonException) { draft = null; }
+            catch (InvalidOperationException) { draft = null; }
+            var title = draft?.Title?.Trim();
+            var body = draft?.Body?.Trim();
+            if (title is not { Length: > 0 and <= 100 } || body is not { Length: > 0 and <= 20000 })
+                return Results.BadRequest(new { error = "Enter a title (up to 100 characters) and notes (up to 20,000 characters)." });
+            return Results.Json(changelog.Publish(title, body), statusCode: 201);
+        });
+
         // ---- admin menu: who is admin, promote more ----
         // Both endpoints are admins-only: the session cookie must resolve to
         // an account carrying the admin flag. Guests get 401, signed-in
@@ -545,9 +583,30 @@ public static class Bootstrap
                 return Results.BadRequest(new { error = "Choose accessories from the available options." });
             if (edit.Xp is < 0 or > Accounts.MaxEditableXp)
                 return Results.BadRequest(new { error = "Enter a whole XP total between 0 and 9,007,199,254,740,991." });
+            // A changed username renames the account first, then carries its
+            // history across the name-keyed stores (scores, counters,
+            // settings, ratings + duel rows, chat). Each store saves
+            // best-effort, so a failed migration never blocks the edit; the
+            // account rename itself is all-or-nothing.
+            var name = edit.Name;
+            if (edit.NewName is { } requested && !string.Equals(requested.Trim(), (name ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                var (renamed, error) = accounts.RenameUser(name, requested);
+                if (renamed is null) return Results.BadRequest(new { error = error ?? "Could not rename that account." });
+                var from = name!;
+                name = renamed.Name;
+                if (!string.Equals(from, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    leaderboard.Rename(from, name);
+                    chat.RenameAuthor(from, name);
+                    settings.Rename(from, name);
+                    ratings.Rename(from, name);
+                    stats.RenameUser(from, name);
+                }
+            }
             try
             {
-                var updated = accounts.UpdateUser(edit.Name, edit.GrantAdmin, accessories, edit.Xp);
+                var updated = accounts.UpdateUser(name, edit.GrantAdmin, accessories, edit.Xp);
                 if (updated is null) return Results.NotFound();
                 unranked.RefreshAppearance(updated.Name);
                 matchmaker.RefreshAppearance(updated.Name);
@@ -770,7 +829,7 @@ public static class Bootstrap
     private sealed record AuthPost(string? Name, string? Password);
     private sealed record SkinPost(string? Skin);
     private sealed record AdminPost(string? Name);
-    private sealed record UserEdit(string? Name, bool GrantAdmin, BirdAccessory? Accessories, long? Xp = null);
+    private sealed record UserEdit(string? Name, bool GrantAdmin, BirdAccessory? Accessories, long? Xp = null, string? NewName = null);
     private sealed record ScoreEdit(string? Name, int? Easy, int? Hard, int? Race);
     private sealed record BanPost(string? Name, bool Banned);
 }

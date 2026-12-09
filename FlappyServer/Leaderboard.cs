@@ -67,6 +67,34 @@ public class Leaderboard
         }
     }
 
+    /// <summary>
+    /// Move one player's bests to a new name (admin rename). When the new
+    /// name already carries an entry on a board — a guest score stored under
+    /// that name — the two merge, keeping the higher best.
+    /// </summary>
+    public void Rename(string oldName, string newName)
+    {
+        oldName = Normalize(oldName);
+        newName = Normalize(newName);
+        if (oldName.Length == 0 || newName.Length == 0) return;
+        if (string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase)) return;
+        lock (_lock)
+        {
+            var changed = false;
+            foreach (var board in _best.Values)
+            {
+                if (!board.TryGetValue(oldName, out var entry)) continue;
+                board.Remove(oldName);
+                var keep = !board.TryGetValue(newName, out var existing)
+                    || entry.Score > existing.Score
+                    || (entry.Score == existing.Score && entry.WhenUtc < existing.WhenUtc);
+                if (keep) board[newName] = new Entry(newName, entry.Score, entry.WhenUtc);
+                changed = true;
+            }
+            if (changed) Save();
+        }
+    }
+
     /// <summary>One player's best score in a mode, or null when they have
     /// none (the profile page reads this per player).</summary>
     public Entry? Best(string name, ScoreMode mode)

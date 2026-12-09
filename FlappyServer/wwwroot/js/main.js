@@ -4,6 +4,7 @@ import { rankBadge } from './rank-badges.js';
 import { createRankedHistory } from './ranked-history.js';
 import { setPlayerName, playerName } from './player-name.js';
 import { initAdmin } from './admin.js';
+import { initChangelog } from './changelog.js';
 import { initMultiplayer } from './multiplayer.js';
 import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGhosts, ghostPosition, ghostFlapFrame } from './netcode.js';
 import { drawOverlay, ScoreFeedback } from './render.js';
@@ -12,6 +13,7 @@ import { WorldRenderer } from './world3d.js';
 import { AudioEngine, MUSIC_MAX_LEVEL, TITLE_BPM } from './audio.js';
 
 const $ = id => document.getElementById(id);
+const changelog = initChangelog();
 const audio = new AudioEngine();
 
 // The release build this page was served with. Bootstrap stamps every deploy's
@@ -191,6 +193,7 @@ async function refreshAccount() {
     } else { accountName = ''; account = null; setAdmin(false); }
   } catch { accountName = ''; account = null; setAdmin(false); }
   applyAccountUI();
+  changelog.refresh();
   // When the account changes (sign-in, or already signed in on page load):
   // pull its server settings so they follow the account to this browser.
   // The synced-for guard keeps later refreshes (XP credit after a round,
@@ -257,6 +260,7 @@ $('btn-logout').addEventListener('click', async () => {
   settingsSyncedFor = '';
   restoreLocalSettings();   // guests play on this browser's local copy
   applyAccountUI();
+  changelog.refresh();
 });
 for (const id of ['auth-user', 'auth-pass'])
   $(id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); authSubmit('login'); } });
@@ -344,6 +348,7 @@ function show(name) {
   if (changed && inTitleMenu) menuContent.scrollTop = 0;
   if (name === 'multiplayer') syncMultiplayerName();
   $('game').hidden = name !== 'game';
+  $('btn-changelog').hidden = name !== 'game' && name !== 'menu';
   $('admin').hidden = name !== 'admin';
   $('profile').hidden = name !== 'profile';
   if (inTitleMenu) {
@@ -423,18 +428,18 @@ async function renderSkins() {
 
     const state = document.createElement('div');
     state.className = 'skin-state';
-    state.textContent = equipped ? 'Equipped'
-      : special ? 'Special'
+    state.textContent = special ? 'Special'
       : unlocked ? 'Unlocked'
       : !signedIn ? (s.unlockLevel ? `Unlocks at level ${s.unlockLevel}` : 'Log in to equip')
       : `Unlocks at level ${s.unlockLevel}`;
 
     card.append(cvs, name, state);
 
-    if (unlocked && !equipped) {
+    if (unlocked || equipped) {
       const btn = document.createElement('button');
       btn.className = 'glossy menu-button';
-      btn.textContent = 'Equip';
+      btn.textContent = equipped ? 'Equipped' : 'Equip';
+      btn.disabled = equipped;
       btn.addEventListener('click', async () => {
         btn.disabled = true;
         try {
@@ -1283,8 +1288,7 @@ function renderPlayerList(ul, players) {
 
 // ---------- ready-up screen (waiting room between rounds) ----------
 // Refresh the waiting-room cards from the current lobby snapshot.
-function renderReadyupPlayers(players) {
-  const wrap = $('readyup-players');
+function renderReadyupPlayers(players, wrap = $('readyup-players')) {
   wrap.textContent = '';
   for (const p of sortLivePlayers(players)) {
     const card = document.createElement('div');
@@ -1539,6 +1543,10 @@ function renderResults(standings, forfeitedPlayerId, rankedRecord) {
 // waiting for whom, like the ready-up screen always has.
 function stampResultsReady() {
   if ($('results').hidden) return;
+  const standingIds = new Set(Array.from($('standings').children, li => li._playerId));
+  const otherPlayers = rankedTrack ? [] : lastLobbyPlayers.filter(p => !standingIds.has(p.playerId));
+  $('results-lobby').hidden = otherPlayers.length === 0;
+  renderReadyupPlayers(otherPlayers, $('results-lobby-players'));
   if (rankedTrack || adminObserverId) {
     // Competitive: the round is over and the lobby is being dissolved (the
     // server closes the sockets). The ready-up/spectate controls make no
@@ -1580,8 +1588,8 @@ function stampResultsReady() {
     if (!st) continue;
     const p = lastLobbyPlayers.find(x => x.playerId === li._playerId);
     const spect = !!(p && p.spectator);
-    st.className = 'ru-status ' + (spect ? 'spect' : (p && p.ready ? 'ready' : 'wait'));
-    st.textContent = spect ? 'SPECTATING' : (p && p.ready ? 'READY' : 'NOT READY');
+    st.className = 'ru-status ' + (spect ? 'spect' : (p?.ready ? 'ready' : 'wait'));
+    st.textContent = !p ? 'LEFT LOBBY' : spect ? 'SPECTATING' : p.ready ? 'READY' : 'NOT READY';
   }
 }
 
@@ -1740,7 +1748,7 @@ window.addEventListener('keydown', e => {
   // Don't hijack Space/Escape while the user is typing in a field —
   // preventDefault on Space made it impossible to type spaces in chat.
   const t = e.target;
-  if (gameSettings.open) return;
+  if (gameSettings.open || $('changelog-dialog').open) return;
   // Escape backs out of the account overlay (the exit from login AND sign
   // up — the visible Back button does the same).
   if (e.code === 'Escape' && !$('auth').hidden) {

@@ -187,6 +187,30 @@ public class Ratings
         }
     }
 
+    /// <summary>
+    /// Move a player's rating entry to a new name (admin rename) and carry
+    /// their duel history rows across with it, so the competitive record
+    /// follows the account.
+    /// </summary>
+    public void Rename(string oldName, string newName)
+    {
+        oldName = CleanName(oldName);
+        newName = CleanName(newName);
+        if (oldName.Length == 0 || newName.Length == 0) return;
+        if (string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase)) return;
+        lock (_lock)
+        {
+            _store.RenameDuelPlayer(oldName, newName);
+            if (_entries.TryGetValue(oldName, out var entry))
+            {
+                _entries.Remove(oldName);
+                entry.Name = newName;
+                _entries[newName] = entry;
+                Save();
+            }
+        }
+    }
+
     /// <summary>The top ratings, highest first (the competitive leaderboard).</summary>
     public List<LeaderEntry> Top(int n)
     {

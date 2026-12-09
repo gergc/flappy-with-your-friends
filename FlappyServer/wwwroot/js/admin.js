@@ -55,12 +55,14 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me }) {
 
   function openPanel(panel) {
     ++searchId;
-    for (const name of ['gameplay', 'users', 'online-users', 'games']) {
+    for (const name of ['gameplay', 'users', 'online-users', 'games', 'changelog']) {
       $(`admin-${name}`).hidden = panel !== name;
       $(`btn-admin-${name}`).setAttribute('aria-pressed', String(panel === name));
     }
     status('');
   }
+
+  $('btn-admin-changelog').addEventListener('click', () => openPanel('changelog'));
 
   function renderSettings(values) {
     gameplayFields.replaceChildren();
@@ -182,6 +184,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me }) {
       return;
     }
     setPlayerName($('admin-edit-name'), user.name, user.admin);
+    $('admin-user-newname').value = user.name;
     $('admin-edit-summary').textContent = `Level ${user.level} · ${user.xp.toLocaleString()} XP${user.banned ? ' · Banned' : ''}`;
     xpInput.defaultValue = xpInput.value = String(user.xp);
     grantAdmin.disabled = grantAdmin.checked = user.admin;
@@ -253,6 +256,11 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me }) {
     if (!selectedUser) return;
     const name = selectedUser.name;
     const edit = { name, grantAdmin: grantAdmin.checked, accessories: selectedAccessories() };
+    // A changed username rides along on the same save: the server renames the
+    // account and carries its scores, stats, settings, ratings and chat
+    // history across before applying the rest of the edit.
+    const wanted = $('admin-user-newname').value.trim();
+    if (wanted && wanted.toLowerCase() !== name.toLowerCase()) edit.newName = wanted;
     if (xpInput.value !== xpInput.defaultValue) {
       const xp = xpInput.valueAsNumber;
       if (!Number.isSafeInteger(xp) || xp < 0) {
@@ -268,15 +276,18 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me }) {
         method: 'PUT', headers: jsonHeaders,
         body: JSON.stringify(edit),
       });
+      const renamed = updated.name !== name;
       users = users.map(user => user.name === name ? updated : user);
       const button = [...userList.querySelectorAll('button')].find(b => b.dataset.name === name);
       if (button) {
+        button.dataset.name = updated.name;
         setPlayerName(button.firstElementChild, updated.name, updated.admin);
         button.lastElementChild.textContent = userDetail(updated);
       }
       if (selectedUser?.name === name) selectUser(updated);
       accountEdited(name);
-      status(`Saved changes for ${name}.`);
+      if (renamed) accountEdited(updated.name);
+      status(renamed ? `Renamed ${name} to ${updated.name}.` : `Saved changes for ${name}.`);
     } catch (error) { status(error.message); }
     finally { save.disabled = false; }
   });

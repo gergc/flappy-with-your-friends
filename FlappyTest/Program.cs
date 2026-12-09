@@ -941,6 +941,8 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var settings = new GameplaySettings(new TestSnapshot(TestFile("gameplay.json")));
     var preferencesStore = new TestSnapshot(TestFile("settings.json"));
     var preferences = new Settings(preferencesStore);
+    var changelogStore = new TestSnapshot(TestFile("changelog.json"));
+    var changelog = new Changelog(changelogStore);
     var ranked = new Ratings();
     await File.WriteAllTextAsync(TestFile("chat.json"), """[{"Name":"Matt","Text":"legacy message"}]""");
     var chat = new Chat(new TestSnapshot(TestFile("chat.json")));
@@ -949,7 +951,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         "legacy chat history receives stable message IDs");
     await using var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(new TestSnapshot(TestFile("scores.json"))),
         accounts: accounts, chat: chat, records: new CrewRecords(new TestSnapshot(TestFile("crews.json"))), stats: new Stats(new TestSnapshot(TestFile("flaps.json"))),
-        gameplay: settings, settings: preferences, ratings: ranked);
+        gameplay: settings, settings: preferences, ratings: ranked, changelog: changelog);
     await app.StartAsync();
     var uri = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
     var adminCookies = new CookieContainer();
@@ -957,6 +959,25 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     using var member = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri };
     await admin.PostAsJsonAsync("/api/auth/signup", new { name = "Matt", password = "fixture-password" });
     await member.PostAsJsonAsync("/api/auth/signup", new { name = "Example/User", password = "fixture-password" });
+    using var changelogGuest = new HttpClient { BaseAddress = uri };
+    var draft = new Changelog.Draft("Lobby improvements", "**Ready up** with your friends.");
+    Check((await changelogGuest.PostAsJsonAsync("/api/admin/changelog", draft)).StatusCode == HttpStatusCode.Unauthorized &&
+        (await member.PostAsJsonAsync("/api/admin/changelog", draft)).StatusCode == HttpStatusCode.Forbidden,
+        "only admins can publish release notes");
+    Check((await admin.PostAsJsonAsync("/api/admin/changelog", draft with { Body = " " })).StatusCode == HttpStatusCode.BadRequest &&
+        (await admin.PostAsJsonAsync("/api/admin/changelog", draft)).StatusCode == HttpStatusCode.Created,
+        "changelog publishing validates drafts and accepts formatted notes");
+    Check((await member.PostAsync("/api/changelog/2/read", null)).StatusCode == HttpStatusCode.NotFound &&
+        (await member.PostAsync("/api/changelog/1/read", null)).StatusCode == HttpStatusCode.NoContent,
+        "players can mark published entries as read");
+    preferences.Set("Example/User", new Settings.Profile { Music = 25 });
+    Check(new Settings(preferencesStore).Get("Example/User").ChangelogReadId == 1 &&
+        preferences.Get("Matt").ChangelogReadId == 0 &&
+        new Changelog(changelogStore).Entries.Single().Body == draft.Body,
+        "read receipts survive settings updates and release notes survive a reload");
+    var history = await changelogGuest.GetFromJsonAsync<JsonElement>("/api/changelog?history=true");
+    Check(history.GetProperty("entries")[0].GetProperty("title").GetString() == draft.Title,
+        "guests can read published release notes");
     for (int i = 0; i < 10; i++) accounts.Signup($"Player{i:00}", "fixture-password");
     var firstPage = await admin.GetFromJsonAsync<Accounts.UserPage>("/api/admin/users");
     var secondPage = await admin.GetFromJsonAsync<Accounts.UserPage>("/api/admin/users?page=2");
@@ -1120,13 +1141,45 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         hardBoard.GetProperty("entries")[0].GetProperty("score").GetInt32() == 340,
         "edited scores surface on the public leaderboard");
 
+    // ---- admin rename ----
+    // A rename moves the account AND its history: the session keeps working,
+    // scores, settings, ratings and chat follow the new name, and taken or
+    // invalid targets are rejected without touching anything.
+    Check((await admin.PutAsJsonAsync("/api/admin/users", new { name = editedUser, newName = "example/USER", grantAdmin = true, accessories = Accounts.AvailableAccessories }))
+        .IsSuccessStatusCode, "a same-name rename (any case) succeeds as a no-op");
+    Check((await admin.PutAsJsonAsync("/api/admin/users", new { name = editedUser, newName = "Player00", grantAdmin = true, accessories = Accounts.AvailableAccessories }))
+        .StatusCode == HttpStatusCode.BadRequest, "renaming onto a taken username is rejected");
+    await member.PostAsJsonAsync("/api/chat", new { text = "rename me" });
+    var renameRes = await admin.PutAsJsonAsync("/api/admin/users", new { name = editedUser, newName = "Renamed/User", grantAdmin = true, accessories = Accounts.AvailableAccessories });
+    Check(renameRes.IsSuccessStatusCode && await renameRes.Content.ReadFromJsonAsync<Accounts.Profile>() is { Name: "Renamed/User" },
+        "admin renames an account");
+    Check((await member.GetAsync("/api/auth/me")).IsSuccessStatusCode &&
+        (await member.GetFromJsonAsync<JsonElement>("/api/auth/me")).GetProperty("name").GetString() == "Renamed/User",
+        "a renamed account keeps its session under the new name");
+    using (var anonymous = new HttpClient { BaseAddress = uri })
+        Check((await anonymous.GetAsync("/api/profile?name=Example%2FUser")).StatusCode == HttpStatusCode.NotFound &&
+            (await anonymous.GetAsync("/api/profile?name=Renamed%2FUser")).IsSuccessStatusCode,
+            "profiles resolve under the new name only");
+    Check((await admin.GetFromJsonAsync<JsonElement>(scoreRoute + "?name=Renamed%2FUser")).GetProperty("hard").GetInt32() == 340,
+        "leaderboard bests follow the rename");
+    Check(new Settings(preferencesStore).Get("Renamed/User") is { Music: 50 },
+        "saved settings follow the rename");
+    Check(ranked.History("Renamed/User", 1).Matches.Any(m => m.Opponent == "Matt"),
+        "ranked history follows the rename");
+    Check((await admin.GetFromJsonAsync<JsonElement>("/api/chat")).GetProperty("messages").EnumerateArray()
+        .Any(m => m.GetProperty("text").GetString() == "rename me" && m.GetProperty("name").GetString() == "Renamed/User"),
+        "chat history follows the rename");
+    Check(new Accounts(new TestSnapshot(TestFile("accounts.json"))).GetProfile("Example/User") is null &&
+        new Accounts(new TestSnapshot(TestFile("accounts.json"))).GetProfile("Renamed/User") is { Admin: true },
+        "the rename persists and the old name is free");
+
     // ---- admin bans ----
     const string banRoute = "/api/admin/users/ban";
     Check((await rando.PostAsJsonAsync(banRoute, new { name = "Player00", banned = true })).StatusCode == HttpStatusCode.Forbidden,
         "non-admins cannot ban");
     Check((await admin.PostAsJsonAsync(banRoute, new { name = "Matt", banned = true })).StatusCode == HttpStatusCode.BadRequest,
         "default admins cannot be banned");
-    Check((await member.PostAsJsonAsync(banRoute, new { name = "Example/User", banned = true })).StatusCode == HttpStatusCode.BadRequest,
+    Check((await member.PostAsJsonAsync(banRoute, new { name = "Renamed/User", banned = true })).StatusCode == HttpStatusCode.BadRequest,
         "admins cannot ban their own account");
     using (var target = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri })
     {
