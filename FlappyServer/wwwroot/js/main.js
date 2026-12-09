@@ -22,7 +22,7 @@ const soloResults = $('solo-results');
 // ---------- state ----------
 let screen = 'menu';
 let mp = false;
-let rankedTrack = false;      // this lobby is the Competitive track (Glicko-2 ratings)
+let rankedTrack = false;      // this lobby is the Competitive track
 // Competitive matchmaking: true from connect until the matchmaker places me
 // in a lobby (the FINDING MATCH overlay is up). Taps/SPACE do nothing while
 // searching — there is no lobby to ready up in yet.
@@ -38,7 +38,6 @@ let myName = '';
 let myPlayerId = null;
 let accountName = '';         // signed-in account name (empty for guests)
 let myAdmin = false;          // signed-in account carries the admin flag (server-verified)
-let renderedChatAdmin = false;
 let chatMessages = [];
 let roundStarted = false;
 let myReady = false;
@@ -114,6 +113,13 @@ function syncMultiplayerName() {
   if (!accountName) player.textContent = `Playing as ${guestName()} · Guest`;
 }
 
+function setAdmin(isAdmin) {
+  if (myAdmin === isAdmin) return;
+  myAdmin = isAdmin;
+  $('btn-admin').hidden = !myAdmin;
+  renderChat(chatMessages);
+}
+
 function applyAccountUI() {
   const rankSlot = $('account-rank');
   rankSlot.replaceChildren();
@@ -125,8 +131,6 @@ function applyAccountUI() {
   $('btn-logout').hidden = !signedIn;
   $('level-plate').hidden = !signedIn;
   if (!$('multiplayer').hidden) syncMultiplayerName();
-  $('btn-admin').hidden = !myAdmin;
-  if (renderedChatAdmin !== myAdmin) renderChat(chatMessages);
   // The global chat is signed-in only: guests can read the transcript, but
   // the composer is locked until they log in (the server rejects guest posts).
   chatInput.disabled = !signedIn;
@@ -156,7 +160,7 @@ async function refreshAccount() {
     if (res.ok) {
       const d = await res.json();
       accountName = d.name || '';
-      myAdmin = !!d.admin;
+      setAdmin(!!accountName && d.admin === true);
       account = accountName ? {
         name: d.name,
         level: d.level || 0,
@@ -169,8 +173,8 @@ async function refreshAccount() {
         rank: d.rank ?? null,           // bird-rank name for the rating
         ratedGames: d.ratedGames ?? 0,
       } : null;
-    } else { accountName = ''; account = null; myAdmin = false; }
-  } catch { accountName = ''; account = null; myAdmin = false; }
+    } else { accountName = ''; account = null; setAdmin(false); }
+  } catch { accountName = ''; account = null; setAdmin(false); }
   applyAccountUI();
   // When the account changes (sign-in, or already signed in on page load):
   // pull its server settings so they follow the account to this browser.
@@ -207,6 +211,7 @@ async function authSubmit(kind) {
     const data = await res.json().catch(() => ({}));
     if (res.ok && data.name) {
       accountName = data.name;
+      setAdmin(data.admin === true);
       $('auth-pass').value = '';
       $('auth').hidden = true;
       refreshAccount();     // pull level/XP/skin for the new session
@@ -231,7 +236,7 @@ $('btn-logout').addEventListener('click', async () => {
   try { await fetch('/api/auth/logout', { method: 'POST' }); } catch { }
   accountName = '';
   account = null;
-  myAdmin = false;
+  setAdmin(false);
   myName = '';
   settingsSyncedFor = '';
   restoreLocalSettings();   // guests play on this browser's local copy
@@ -455,8 +460,9 @@ $('btn-admin').addEventListener('click', () => openAdmin());
 
 // ---------- leaderboard ----------
 const leaderboardButtons = [...$('lb-categories').querySelectorAll('button')];
-const leaderboardNumber = new Intl.NumberFormat();
-let leaderboardCategory = 'all';
+const leaderboardNumber = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+const defaultLeaderboardCategory = leaderboardButtons[0].dataset.category;
+let leaderboardCategory = defaultLeaderboardCategory;
 let leaderboardRequest;
 
 function showLeaderboard(category = leaderboardCategory) {
@@ -535,7 +541,7 @@ async function loadLeaderboard(category) {
       const value = document.createElement('strong');
       value.className = 'lb-value';
       if (category === 'competitive') {
-        // The rating ladder: bird rank first, the Glicko-2 number behind it.
+        // Show the bird rank alongside its Elo.
         value.append(rankBadge(entry.rank, true), ' · ' + leaderboardNumber.format(entry.rating));
       } else {
         value.textContent = category === 'level' ? 'Level ' + entry.level : leaderboardNumber.format(entry.score);
@@ -641,7 +647,7 @@ function renderProfile(d) {
   if (d.ratedGames > 0 && d.rank) {
     const row = document.createElement('div');
     row.className = 'ustat';
-    row.title = 'Competitive rating (Glicko 2) from ' + d.ratedGames + ' rated round' + (d.ratedGames === 1 ? '' : 's');
+    row.title = 'Elo from ' + d.ratedGames + ' rated round' + (d.ratedGames === 1 ? '' : 's');
     const lab = document.createElement('span');
     lab.className = 'ustat-label';
     lab.textContent = '🪶 Competitive rank';
@@ -667,7 +673,6 @@ const chatInput = $('chat-input');
 
 function renderChat(messages) {
   chatMessages = messages;
-  renderedChatAdmin = myAdmin;
   chatLog.textContent = '';
   if (!messages.length) {
     const li = document.createElement('li');
@@ -968,10 +973,7 @@ function handleMessage(m, requestedId) {
       lobbyHost = m.hostId;
       lobbyMinPlayers = m.minPlayers ?? 2;
       const mine = m.players.find(p => p.playerId === myPlayerId);
-      if (typeof mine?.admin === 'boolean' && myAdmin !== mine.admin) {
-        myAdmin = mine.admin;
-        applyAccountUI();
-      }
+      if (accountName && typeof mine?.admin === 'boolean') setAdmin(mine.admin);
       mySpectating = !!adminObserverId || !!mine?.spectator;
       myReady = !!mine?.ready;
       renderPlayerList($('roster'), mergeLiveScores(m.players.filter(p => !p.spectator)));
@@ -1154,7 +1156,7 @@ function renderReadyupPlayers(players) {
     // Competitive track: the player's bird rank + rating under the level.
     const rank = document.createElement('div');
     rank.className = 'ru-level ru-rankbird';
-    rank.title = 'Competitive rating (Glicko 2)';
+    rank.title = 'Elo';
     rank.hidden = !rankedTrack || p.rating == null;
     if (!rank.hidden) {
       if (p.rank) rank.append(rankBadge(p.rank, true), ' · ');
@@ -1208,7 +1210,7 @@ function refreshReadyup() {
   $('readyup-hint').textContent = adminObserverId ? 'Watching this lobby. The round will appear when it starts.' : mySpectating
     ? 'You’re spectating — hit “Join next game” to fly the next round.'
     : myReady ? waitingForPlayers(eligiblePlayers().length) || 'Waiting for other players to ready up.'
-    : rankedTrack ? 'Competitive race: every round moves your bird rating (Glicko 2).'
+    : rankedTrack ? 'Competitive race: every round moves your Elo.'
     : (lobbyMode === ENDURANCE
       ? 'Two or more players. Share one bird and pass control during the run.'
       : 'At least two players must join and everyone must ready up.');
@@ -1315,10 +1317,6 @@ function renderResults(standings) {
     const score = document.createElement('div');
     score.className = 'ru-score';
     score.textContent = s.score + (s.score === 1 ? ' pipe' : ' pipes');
-    // This run's flaps (server-counted): the death screen's flap report.
-    const flaps = document.createElement('div');
-    flaps.className = 'ru-flaps';
-    flaps.textContent = '🐦 ' + (s.flaps || 0) + (s.flaps === 1 ? ' flap' : ' flaps');
     // All-time win total, refreshed by the server right before the standings.
     const wins = document.createElement('div');
     wins.className = 'ru-level ru-wins';
@@ -1330,10 +1328,11 @@ function renderResults(standings) {
     ratingRow.className = 'ru-rating';
     ratingRow.hidden = !rankedTrack || s.ratingDelta == null;
     if (!ratingRow.hidden) {
-      if (s.ratingDelta > 0) ratingRow.classList.add('up');
-      else if (s.ratingDelta < 0) ratingRow.classList.add('down');
-      const sign = s.ratingDelta > 0 ? '+' : '';
-      ratingRow.textContent = (s.ratingDelta !== 0 ? sign + s.ratingDelta.toFixed(1) + ' → ' : '→ ')
+      const change = Math.sign(s.ratingDelta) * Math.round(Math.abs(s.ratingDelta));
+      if (change > 0) ratingRow.classList.add('up');
+      else if (change < 0) ratingRow.classList.add('down');
+      const sign = change > 0 ? '+' : '';
+      ratingRow.textContent = (change ? sign + leaderboardNumber.format(change) + ' → ' : '→ ')
         + leaderboardNumber.format(s.rating);
       if (s.rank) ratingRow.append(' · ', rankBadge(s.rank, true));
     }
@@ -1343,8 +1342,8 @@ function renderResults(standings) {
     const st = document.createElement('div');
     st.className = 'ru-status';
     li._playerId = s.playerId;
-    if (round?.endurance) li.append(cvs, name, lvl, wins, flaps, st);
-    else li.append(cvs, rank, name, lvl, wins, score, flaps, ratingRow, st);
+    if (round?.endurance) li.append(cvs, name, lvl, wins, st);
+    else li.append(cvs, rank, name, lvl, wins, score, ratingRow, st);
     // The server marks personal bests in Race standings.
     if (s.newBest) {
       const pb = document.createElement('div');
@@ -1762,10 +1761,10 @@ function loop(now) {
     if (!searchingMatch && !wantReadyup && !lastLobbyPlayers.length) overlay = 'Connecting to lobby…';
   }
   else if (mp && watching && $('results').hidden) {
-    const who = leader ? `Spectating ${leader.name}… ` : '';
-    overlay = adminObserverId ? who.trim() : mySpectating
-      ? who + 'hit “Join next game” to fly the next round'
-      : who + (!round.spectating ? '(tap or SPACE to ready up)' : '');
+    const who = leader ? `Spectating ${leader.name}…` : 'Spectating';
+    overlay = mySpectating && !adminObserverId
+      ? who + ' · Select “Join next game” to fly the next round'
+      : who;
   }
   else if (round?.endurance && sim.state === PHASE.Dead) overlay = 'Team run ended';
 
@@ -1868,7 +1867,7 @@ $('btn-skins').addEventListener('click', () => {
     $('btn-skins-back').focus({ preventScroll: true });
   } else openAuth();
 });
-$('btn-lb').addEventListener('click', () => showLeaderboard('all'));
+$('btn-lb').addEventListener('click', () => showLeaderboard(defaultLeaderboardCategory));
 for (const id of ['btn-sp-back', 'btn-mp-back', 'btn-skins-back', 'btn-lb-back'])
   $(id).addEventListener('click', backToMainMenu);
 

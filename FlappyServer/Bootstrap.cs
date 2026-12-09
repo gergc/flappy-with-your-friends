@@ -624,7 +624,7 @@ public static class Bootstrap
             Path = "/",
             MaxAge = TimeSpan.FromDays(365),
         });
-        return Results.Json(new { name = result.Name });
+        return Results.Json(new { name = result.Name, admin = accounts.IsAdmin(result.Name) });
     }
 
     /// <summary>Account name behind a session cookie, or null for guests.</summary>
