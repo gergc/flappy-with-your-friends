@@ -2003,6 +2003,18 @@ await UnrankedLobbyTests.Check(Check);
             && easyGame.GetProperty("inProgress").GetBoolean()
             && easyGame.GetProperty("players")[0].GetProperty("name").GetString() == "SoloPilot",
             "an active Easy run shows its mode and authenticated player on Active Games");
+        const int scheduledFrame = GameSim.TickRate * 3 / 10;
+        await disconnected.Send(new Protocol.FlapMsg { RoundId = id, Seq = 2, Frame = scheduledFrame });
+        await disconnected.Send(new Protocol.FlapMsg { RoundId = id, Seq = 3, Frame = int.MaxValue });
+        var before = (await disconnected.RecvType("soloState")).GetProperty("state");
+        Check(before.GetProperty("frame").GetInt32() < scheduledFrame
+            && before.GetProperty("players")[0].GetProperty("inputAck").GetInt32() == 1,
+            "solo leaves a future flap unacknowledged until its simulation frame");
+        var applied = (await disconnected.RecvType("soloState", predicate: m =>
+            m.GetProperty("state").GetProperty("players")[0].GetProperty("inputAck").GetInt32() == 3))
+            .GetProperty("state").GetProperty("players")[0];
+        Check(applied.GetProperty("flapFrame").GetInt32() == scheduledFrame,
+            "solo applies the scheduled flap at the requested frame and rejects a far-future flap");
         await disconnected.CloseOutput(timeout.Token);
     }
 
@@ -2134,7 +2146,8 @@ await UnrankedLobbyTests.Check(Check);
                 "an admin observer receives the run's rebuild with its server tuning");
             await observer.Send(new Protocol.PingMsg { T = 7 });
             await observer.RecvType("pong");
-            var state = await observer.RecvType("soloState");
+            var state = await observer.RecvType("soloState", predicate: m =>
+                m.GetProperty("state").GetProperty("frame").GetInt32() > 0);
             Check(state.GetProperty("state").GetProperty("players")[0].GetProperty("name").GetString() == "SoloPilot"
                 && state.GetProperty("state").GetProperty("frame").GetInt32() > 0
                 && (await ActiveGames()).EnumerateArray().Single().GetProperty("players").GetArrayLength() == 1,

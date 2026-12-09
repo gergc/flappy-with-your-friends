@@ -63,7 +63,7 @@ test('the ranked match cue uses the effects bus and respects mute and zero effec
   assert.equal(started, 1);
 });
 
-test('solo predicts the opening flap and takes score, level and death from checkpoints', () => {
+test('solo predicts takeoff and collision while the server confirms the final score and impact', () => {
   const round = new RoundPrediction(start, 0, new ServerClock(), 'easy');
   const sim = round.sim;
   round.advance(1000);
@@ -87,7 +87,9 @@ test('solo predicts the opening flap and takes score, level and death from check
   assert.equal(sim.score, 2);
   assert.equal(round.pending.length, 0);
   round.advance(1180);
-  assert.equal(sim.state, PHASE.Playing);
+  assert.equal(sim.state, PHASE.Dead);
+  assert.equal(round.finished, false);
+  assert.equal(sim.frame, 36, 'the course stops at the predicted collision');
   assert.equal(sim.score, 2);
 
   const impact = { surface: 'ground', x: 116, y: 506, edgeY: 520 };
@@ -98,6 +100,117 @@ test('solo predicts the opening flap and takes score, level and death from check
   assert.equal(sim.score, 3);
   assert.equal(sim.impact, impact);
   assert.equal(round.flap(1200), null);
+});
+
+test('solo can recover from a provisional collision and previews only newly passed pipes', () => {
+  const startAt = 1000;
+  const round = new RoundPrediction(start, 0, null, 'easy');
+  round.flap(startAt);
+  const server = new Sim(start.seed);
+  server.flap();
+  server.frame = 16;
+  server.birdY = 505;
+  server.setBirdVelocity(450);
+  assert.ok(round.reconcile(capture(server, { playerId: 0, inputAck: 1 }), startAt + at(20)));
+  assert.equal(round.sim.state, PHASE.Dead);
+
+  server.frame = 18;
+  server.birdY = 260;
+  server.setBirdVelocity(0);
+  server.pipes = [
+    { X: -120, GapY: 160, Gap: 200 },
+    { X: BIRD_X - BIRD_R - PIPE_W + 4, GapY: 160, Gap: 200 },
+  ];
+  assert.ok(round.reconcile(capture(server, { playerId: 0, inputAck: 1, score: 4 }), startAt + at(20)));
+  assert.equal(round.sim.state, PHASE.Playing);
+  assert.equal(round.sim.impact, null);
+  assert.equal(round.sim.deathWorldX, null);
+  assert.equal(round.sim.score, 4, 'restoring a passed pipe does not count it again');
+  round.advance(startAt + at(24));
+  assert.equal(round.sim.score, 5, 'a newly passed pipe scores before its checkpoint arrives');
+});
+
+test('Hard solo keeps its flap frames and course motion through delayed and bunched checkpoints', () => {
+  const startAt = 1000;
+  const round = new RoundPrediction(start, 0, new ServerClock(), 'hard');
+  const server = new Sim(start.seed, { difficulty: 'hard' });
+  server.flap();
+  assert.equal(round.flap(startAt).frame, 0);
+  const second = round.flap(startAt + at(35));
+  assert.equal(second.frame, 35);
+
+  function stepTo(sim, frame) {
+    while (sim.frame < frame) {
+      if (sim.frame === second.frame) sim.flap();
+      sim.step();
+    }
+  }
+
+  function receive(frame, time, ack) {
+    stepTo(server, frame);
+    assert.ok(round.reconcile(capture(server, { playerId: 0, inputAck: ack }), startAt + time));
+  }
+
+  receive(0, 170, 1);
+  receive(12, 171, 1);
+  round.advance(startAt + at(45));
+  assert.equal(round.sim.frame, 45);
+  assert.deepEqual(round.pending, [second]);
+  assert.equal(round.sim.flapFrame, 35);
+
+  receive(36, 315, 2);
+  const expected = new Sim(start.seed, { difficulty: 'hard' });
+  expected.flap();
+  stepTo(expected, 75);
+  assert.equal(round.sim.frame, expected.frame);
+  assert.ok(Math.abs(round.sim.distance - expected.distance) < 1e-9);
+  assert.ok(Math.abs(round.sim.birdY - expected.birdY) < 1e-9);
+  assert.ok(Math.abs(round.yOffset) < 1e-9);
+  assert.deepEqual(round.pending, []);
+
+  round.advance(startAt + 1000);
+  receive(200, 1005, 2);
+  assert.equal(round.sim.frame, 241, 'a fresh checkpoint does not interrupt course motion');
+});
+
+test('solo caps prediction during an outage and resumes after a fresh checkpoint', () => {
+  const tuning = { ...new Sim(start.seed).tuning, flapStrength: 0, gravity: 0 };
+  const round = new RoundPrediction({ ...start, tuning }, 0, null, 'easy');
+  const server = new Sim(start.seed, { tuning });
+  assert.ok(round.flap(1000));
+  server.flap();
+
+  round.advance(2300);
+  assert.equal(round.sim.frame, TICK);
+  assert.equal(round.flap(2300), null, 'an outage does not queue inputs at a stalled frame');
+  while (server.frame < 120) server.step();
+  assert.ok(round.reconcile(capture(server, { playerId: 0, inputAck: 1 }), 2305));
+  assert.equal(round.sim.frame, 313);
+  assert.equal(round.flap(2306).frame, 313);
+});
+
+test('solo spectators extrapolate between checkpoints and wait for the authoritative collision', () => {
+  const round = new RoundPrediction({ ...start, spectating: true }, 0, null, 'hard');
+  const server = new Sim(start.seed, { difficulty: 'hard' });
+  server.flap();
+  while (server.frame < 100) server.step();
+  server.birdY = 504;
+  server.setBirdVelocity(450);
+  const state = capture(server, { playerId: 0, inputAck: 1 });
+
+  assert.ok(round.reconcile(state, 1000));
+  round.advance(1080);
+  assert.equal(round.sim.frame, 119);
+  assert.equal(round.sim.state, PHASE.Playing);
+  assert.equal(round.flap(1080), null);
+
+  server.step();
+  server.step();
+  assert.equal(server.state, PHASE.Dead);
+  const final = capture(server, { playerId: 0, inputAck: 1, deathFrame: server.frame, impact: server.impact });
+  assert.ok(round.reconcile(final, 1085, true));
+  assert.equal(round.sim.frame, server.frame);
+  assert.equal(round.sim.impact, server.impact);
 });
 
 function makeRound() {

@@ -6,6 +6,7 @@ export const ENDURANCE = 'endurance';
 const TICKS_PER_MS = TICK / 1000;
 const SNAPSHOT_MS = 50;
 const MAX_PREDICTION_TICKS = TICK;
+const MAX_SOLO_SPECTATOR_TICKS = Math.ceil(2 * SNAPSHOT_MS * TICKS_PER_MS);
 const MAX_PENDING_INPUTS = 64;
 
 // Keeps clock offset and packet delay separate. The lowest RTT sample is
@@ -49,7 +50,8 @@ export class RoundPrediction {
     this.clock = clock;
     this.sim = new Sim(start.seed, { difficulty: soloDifficulty ?? 'easy', tuning: start.tuning, startYOffset: start.startYOffset });
     this.sim.multiplayer = !this.solo;
-    this.sim.predictOnly = true;
+    this.sim.widePipeHistory = this.solo;
+    this.sim.predictOnly = this.solo && this.spectating;
     this.sim.fixedDifficulty = this.endurance;
     this.sim.reset();
     this.sim.state = this.solo ? PHASE.Ready : PHASE.Countdown;
@@ -67,6 +69,8 @@ export class RoundPrediction {
     this.yOffset = 0;
     this.angleOffset = 0;
     this.visualTime = null;
+    this.soloClockAt = null;
+    this.soloEndedAt = null;
   }
 
   get controlsBird() {
@@ -81,8 +85,11 @@ export class RoundPrediction {
 
   timeline(now) {
     if (this.solo) {
-      return this.soloAt == null ? 0 : Math.max(0, this.checkpointFrame)
-        + Math.floor(Math.max(0, now - this.soloAt) * TICKS_PER_MS);
+      if (this.soloClockAt == null) return 0;
+      const elapsed = Math.floor(Math.max(0, now - this.soloClockAt) * TICKS_PER_MS);
+      // Players have a local takeoff timestamp. Observers join an ongoing run
+      // and extrapolate briefly from the latest authoritative checkpoint.
+      return this.spectating ? this.checkpointFrame + elapsed : Math.max(this.checkpointFrame, elapsed);
     }
     const clockFrame = this.clock.frame(this.startAtMs, now);
     this.clockFrame = Math.max(this.clockFrame, this.checkpointFrame, clockFrame);
@@ -103,9 +110,9 @@ export class RoundPrediction {
 
   targetFrame(now) {
     const frame = this.timeline(now);
-    if (this.solo) return Math.min(frame, Math.max(0, this.checkpointFrame) + 24);
-    const lead = frame < COUNTDOWN || !this.controlsBird ? 0 : Math.ceil(this.clock.leadMs * TICKS_PER_MS);
-    return Math.min(frame + lead, Math.max(0, this.checkpointFrame) + MAX_PREDICTION_TICKS);
+    const lead = this.solo || frame < COUNTDOWN || !this.controlsBird ? 0 : Math.ceil(this.clock.leadMs * TICKS_PER_MS);
+    const limit = this.solo && this.spectating ? MAX_SOLO_SPECTATOR_TICKS : MAX_PREDICTION_TICKS;
+    return Math.min(frame + lead, Math.max(0, this.checkpointFrame) + limit);
   }
 
   decayVisual(now) {
@@ -123,7 +130,7 @@ export class RoundPrediction {
     if (!this.finished) this.advanceTo(this.targetFrame(now));
     else if (this.solo) {
       // The result fixes the course and score. Animate only the dead bird.
-      const target = this.timeline(now);
+      const target = this.checkpointFrame + Math.floor(Math.max(0, now - this.soloEndedAt) * TICKS_PER_MS);
       while (this.sim.frame < target && this.sim.birdY < H - GROUND - BIRD_R) {
         this.sim.fallAfterDeath();
         this.sim.frame++;
@@ -132,7 +139,7 @@ export class RoundPrediction {
   }
 
   advanceTo(frame) {
-    while (this.sim.frame < frame) {
+    while (this.sim.frame < frame && !(this.solo && this.sim.state === PHASE.Dead)) {
       this.applyInputs();
       this.sim.step();
     }
@@ -151,6 +158,7 @@ export class RoundPrediction {
     const ready = this.solo && this.sim.state === PHASE.Ready;
     if (this.finished || !this.controlsBird || this.pending.length >= MAX_PENDING_INPUTS
       || (!ready && this.sim.state !== PHASE.Playing)
+      || (this.solo && this.timeline(now) > this.targetFrame(now))
       || (!this.solo && (this.clockFrame < COUNTDOWN
         || this.clockFrame - this.checkpointFrame >= MAX_PREDICTION_TICKS))) return null;
 
@@ -159,7 +167,7 @@ export class RoundPrediction {
     this.recentFlaps.push(now);
     const input = { type: 'flap', roundId: this.id, seq: this.nextSeq++, frame: this.sim.frame };
     if (this.endurance) input.controlEpoch = this.team.controlEpoch;
-    if (ready) this.soloAt = now;
+    if (ready) this.soloClockAt = now;
     this.pending.push(input);
     this.applyInputs();
     return input;
@@ -173,7 +181,7 @@ export class RoundPrediction {
       || (!final && epoch === previousEpoch && state.frame === this.checkpointFrame
         && state.serverTimeMs <= this.checkpointTime)) return false;
     const own = this.endurance ? state.players[0] : state.players.find(p => p.playerId === this.playerId);
-    if ((!this.spectating || this.endurance) && !own) return false;
+    if ((!this.spectating || this.solo || this.endurance) && !own) return false;
 
     const sim = this.sim;
     this.advance(now);
@@ -182,12 +190,15 @@ export class RoundPrediction {
     const visibleY = sim.birdY + this.yOffset;
     const visibleAngle = sim.birdAngle + this.angleOffset;
 
-    this.clock.observe(state.serverTimeMs, now);
+    if (!this.solo) this.clock.observe(state.serverTimeMs, now);
     this.checkpointFrame = state.frame;
     this.checkpointTime = state.serverTimeMs;
     if (this.solo) {
-      this.soloAt = now;
+      if (this.spectating) this.soloClockAt = now;
       this.soloLevel = Math.floor(state.course.spawned / sim.tuning.pipesPerLevel);
+      // Discard a provisional collision and replay from the server's pose.
+      sim.deathWorldX = null;
+      sim.impact = null;
     }
     if (epoch !== previousEpoch) {
       this.pending = [];
@@ -214,11 +225,12 @@ export class RoundPrediction {
     this.applied = 0;
     if (final) {
       this.finished = true;
+      if (this.solo) this.soloEndedAt = now;
     } else {
       this.advanceTo(Math.max(previousFrame, this.targetFrame(now)));
     }
 
-    if (wasFlying && sim.state === PHASE.Playing && !this.spectating
+    if (wasFlying && sim.state === PHASE.Playing && (!this.spectating || this.solo)
       && Math.abs(previousFrame - sim.frame) <= Math.ceil(2 * SNAPSHOT_MS * TICKS_PER_MS)) {
       this.yOffset = Math.max(-60, Math.min(60, visibleY - sim.birdY));
       this.angleOffset = Math.max(-0.45, Math.min(0.45, visibleAngle - sim.birdAngle));

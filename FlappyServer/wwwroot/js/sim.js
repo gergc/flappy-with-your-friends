@@ -10,7 +10,7 @@ export const PIPE_W = 60, PIPE_GAP = 160, PIPE_SPACING = 420, PIPE_SPEED = 210;
 export const BIRD_X = 90, BIRD_R = 14;
 export const COUNTDOWN = 240 * 3, GO_SHOW = 144;
 export const PHASE = { Ready: 0, Countdown: 1, Playing: 2, Dead: 3 };
-const MULTIPLAYER_PIPE_HISTORY = 1600;
+const PIPE_HISTORY = 1600;
 const DEFAULT_TUNING = Object.freeze({
   startSpeed: PIPE_SPEED, maxSpeed: PIPE_SPEED * 1.8, speedGain: 8, pipesPerLevel: 4,
   startGap: PIPE_GAP, minGap: 110, gapReduction: 8, pipeMargin: 60, maxGapShift: 0, minGapShift: 0, pipeWidth: PIPE_W,
@@ -32,6 +32,7 @@ export class Sim {
     this.profile = tuning && { ...tuning };
     this.startYOffset = startYOffset;
     this.multiplayer = false;
+    this.widePipeHistory = false;
     this.predictOnly = false;
     this.fixedDifficulty = false;
     this.reset();
@@ -99,7 +100,9 @@ export class Sim {
     this.distance = course.distance;
     this.spawned = course.spawned;
     this.rngState = course.rngState;
-    this.pipes = course.pipes.map(p => ({ X: p.x, GapY: p.gapY, Gap: p.gap }));
+    const { birdX, pipeWidth } = this.tuning;
+    this.pipes = course.pipes.map(p => ({ X: p.x, GapY: p.gapY, Gap: p.gap,
+      passed: p.x + pipeWidth < birdX - BIRD_R }));
   }
 
   fallAfterDeath() {
@@ -149,13 +152,14 @@ export class Sim {
     }
     // Widescreen reveals course behind the bird. Keep enough history for the
     // widest viewport so a resize can still reveal pipes already passed.
-    const cullAt = this.multiplayer ? -MULTIPLAYER_PIPE_HISTORY : W - MAX_VIEW_WIDTH - 10;
+    const cullAt = this.multiplayer || this.widePipeHistory ? -PIPE_HISTORY : W - MAX_VIEW_WIDTH - 10;
     this.pipes = this.pipes.filter(p => p.X + pipeWidth >= cullAt);
 
-    // Live clients only predict motion. The server decides collisions and score.
+    // Solo players preview collisions. Observers and multiplayer clients
+    // wait for the authority to report them.
     if (this.multiplayer || this.predictOnly) return;
 
-    if (this.birdY < -BIRD_R || this.birdY + BIRD_R >= H - GROUND) {
+    if (this.birdY < -BIRD_R || this.birdY >= H - GROUND - BIRD_R) {
       if (this.birdY < -BIRD_R) this.crash('ceiling', 0);
       else this.crash('ground', H - GROUND);
       return;

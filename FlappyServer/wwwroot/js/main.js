@@ -906,7 +906,7 @@ function startSP(difficulty = 'easy') {
     const message = JSON.parse(e.data);
     const now = performance.now();
     if (message.type === 'soloStart' && run.status === 'connecting') {
-      run.prediction = new RoundPrediction(message, 0, new ServerClock(), difficulty);
+      run.prediction = new RoundPrediction(message, 0, null, difficulty);
       run.status = 'ready';
       sim = run.prediction.sim;
       const level = gameplayMusicLevel();
@@ -984,7 +984,7 @@ function startSoloSpectate(game) {
     const message = JSON.parse(e.data);
     const now = performance.now();
     if (message.type === 'soloStart' && run.status === 'connecting') {
-      run.prediction = new RoundPrediction(message, 0, new ServerClock(), game.mode);
+      run.prediction = new RoundPrediction({ ...message, spectating: true }, 0, null, game.mode);
       run.status = 'playing';
       run.heardAt = now;
       sim = run.prediction.sim;
@@ -1871,8 +1871,10 @@ function loop(now) {
   if (playGameSounds && scoreSoundRun === sim && sim.score > lastScore) audio.scoreDing();
   scoreSoundRun = sim;
   lastScore = sim.score;
-  if (lastImpact !== sim.impact) {
-    lastImpact = sim.impact;
+  const awaitingSoloResult = solo?.status === 'playing' && sim.state === PHASE.Dead;
+  const confirmedImpact = awaitingSoloResult ? null : sim.impact;
+  if (lastImpact !== confirmedImpact) {
+    lastImpact = confirmedImpact;
     impactAt = now;
     if (playGameSounds && lastImpact?.pipeX != null) audio.pipeBonk();
   }
@@ -1896,7 +1898,7 @@ function loop(now) {
   }
 
   if (solo?.status === 'failed' || solo?.status === 'connecting') audio.setTrack('title');
-  else if (sim.state === PHASE.Dead || round?.finished) audio.setTrack('dead');
+  else if ((sim.state === PHASE.Dead && !awaitingSoloResult) || round?.finished) audio.setTrack('dead');
   else if (mp && !roundStarted) audio.setTrack('lobby');
   else audio.setGameplay(gameplayMusicLevel());
 

@@ -11,6 +11,8 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
     GameplaySettings gameplay, string version)
 {
     private const int SnapshotMs = 50;
+    private const int InputDelayMs = 150;
+    private const int MaxAheadFrames = GameSim.TickRate;
     /// <summary>Admin games list ids for solo runs are this prefix + the run id.</summary>
     private const string RunIdPrefix = "solo-";
     private int _nextRunId;
@@ -164,11 +166,15 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
                     break;
             }
 
-            long startedAt = Environment.TickCount64;
-            long nextSnapshot = startedAt;
-            int ack = 1;
+            // The browser starts on its first tap. Give later taps room to arrive
+            // before their frame, even when the connection's delay varies.
+            long nextSnapshot = Environment.TickCount64;
+            long startedAt = nextSnapshot + InputDelayMs;
+            int lastReceived = 1;
+            int lastScheduledFrame = 0;
             int flapFrame = 0;
             var recent = new Queue<int>();
+            var pending = new Queue<(int Seq, int Frame)>();
             FlapRate.TryAccept(recent, 0);
             sim.Flap();
             var run = new Run(roundId, join.Difficulty, name ?? "Guest", accounts.IsAdmin(account),
@@ -192,8 +198,35 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
                 }
 
                 long now = Environment.TickCount64;
+                if (command is not null && Protocol.Deserialize(command) is Protocol.FlapMsg flap
+                    && flap.RoundId == roundId && flap.ControlEpoch == 0 && flap.Seq > 0 && flap.Seq - 1 == lastReceived)
+                {
+                    lastReceived = flap.Seq;
+                    if (flap.Frame >= 0 && flap.Frame <= (long)sim.Frame + MaxAheadFrames)
+                    {
+                        // Late taps can affect the next unstepped frame. Keep accepted
+                        // taps in sequence even if their requested frames go backward.
+                        int frame = Math.Max(Math.Max(flap.Frame, sim.Frame), lastScheduledFrame);
+                        if (FlapRate.TryAccept(recent, frame))
+                        {
+                            lastScheduledFrame = frame;
+                            pending.Enqueue((flap.Seq, frame));
+                        }
+                    }
+                }
+
                 long target = Math.Min((now - startedAt) * GameSim.TickRate / 1000, (long)sim.Frame + GameSim.TickRate);
-                while (sim.Frame < target && sim.State == GameSim.Phase.Playing) sim.Step();
+                while (sim.State == GameSim.Phase.Playing)
+                {
+                    while (pending.TryPeek(out var next) && next.Frame <= sim.Frame)
+                    {
+                        pending.Dequeue();
+                        sim.Flap();
+                        flapFrame = sim.Frame;
+                    }
+                    if (sim.Frame >= target) break;
+                    sim.Step();
+                }
                 if (sim.State == GameSim.Phase.Dead)
                 {
                     _activeRuns.TryRemove(roundId, out _);
@@ -217,16 +250,6 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
                     return;
                 }
 
-                if (command is not null && Protocol.Deserialize(command) is Protocol.FlapMsg flap
-                    && flap.RoundId == roundId && flap.ControlEpoch == 0 && flap.Seq > 0 && flap.Seq - 1 == ack)
-                {
-                    ack = flap.Seq;
-                    if (FlapRate.TryAccept(recent, sim.Frame))
-                    {
-                        sim.Flap();
-                        flapFrame = sim.Frame;
-                    }
-                }
                 if (now >= nextSnapshot)
                 {
                     // One serialization feeds the player socket and every admin
@@ -248,7 +271,8 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
                 RoundId = roundId, Frame = sim.Frame, ServerTimeMs = Environment.TickCount64,
                 Course = sim.CaptureCourse(),
                 Players = [new(0, name ?? "", Skins.DefaultId, sim.WorldX, sim.BirdY, sim.BirdV, sim.BirdAngle,
-                    sim.Score, sim.State == GameSim.Phase.Dead ? sim.Frame : null, ack, sim.Impact, FlapFrame: flapFrame)],
+                    sim.Score, sim.State == GameSim.Phase.Dead ? sim.Frame : null,
+                    pending.TryPeek(out var next) ? next.Seq - 1 : lastReceived, sim.Impact, FlapFrame: flapFrame)],
             };
         }
         catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException)
