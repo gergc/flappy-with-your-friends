@@ -1,3 +1,5 @@
+using FlappyServer.Persistence;
+using FlappyServer.Persistence.Entities;
 using System.Text.Json;
 
 namespace FlappyServer;
@@ -120,7 +122,9 @@ public class Settings
     private void WriteProfile(string name, Profile updated)
     {
         var next = new Dictionary<string, Profile>(_byName, StringComparer.OrdinalIgnoreCase) { [name] = updated };
-        _store.Write(JsonSerializer.Serialize(next));
+        if (_store is RelationalStore rows)
+                WriteRows(rows, next);
+            else _store.Write(JsonSerializer.Serialize(next));
         _byName[name] = updated;
     }
 
@@ -137,10 +141,50 @@ public class Settings
         ChangelogReadId = p.ChangelogReadId,
     };
 
+    private static void WriteRows(RelationalStore rows, Dictionary<string, Profile> profiles) =>
+        rows.Save(db => rows.Settings.Stage(db, profiles.Select(e => new FlappySetting
+        {
+            Player = e.Key,
+            Music = e.Value.Music,
+            Sfx = e.Value.Sfx,
+            Fps = e.Value.Fps,
+            LiveScores = e.Value.LiveScores,
+            Muted = e.Value.Muted,
+            FlapSounds = e.Value.FlapSounds,
+            OtherFlapSounds = e.Value.OtherFlapSounds,
+            HideRankedHistory = e.Value.HideRankedHistory,
+            ChangelogReadId = e.Value.ChangelogReadId,
+        })));
+
+    internal object SyncRoot => _lock;
+    internal void ReloadAfterRollback()
+    {
+        _byName.Clear();
+        if (_store is RelationalStore store) store.ResetMarker();
+        Load();
+    }
+
     private void Load()
     {
         try
         {
+            if (_store is RelationalStore rows)
+            {
+                foreach (var r in rows.Query(rows.Settings.Load))
+                    _byName.Add(r.Player, new Profile
+                    {
+                        Music = r.Music,
+                        Sfx = r.Sfx,
+                        Fps = r.Fps,
+                        LiveScores = r.LiveScores,
+                        Muted = r.Muted,
+                        FlapSounds = r.FlapSounds,
+                        OtherFlapSounds = r.OtherFlapSounds,
+                        HideRankedHistory = r.HideRankedHistory,
+                        ChangelogReadId = r.ChangelogReadId ?? 0,
+                    });
+                return;
+            }
             if (_store.Read() is not { } snapshot) return;
             var map = JsonSerializer.Deserialize<Dictionary<string, Profile>>(snapshot);
             if (map is null) return;
@@ -157,7 +201,9 @@ public class Settings
     {
         try
         {
-            _store.Write(JsonSerializer.Serialize(_byName));
+            if (_store is RelationalStore rows)
+                WriteRows(rows, _byName);
+            else _store.Write(JsonSerializer.Serialize(_byName));
         }
         catch { /* best effort — never crash the server over settings */ }
     }

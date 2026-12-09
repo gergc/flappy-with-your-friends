@@ -1,3 +1,5 @@
+using FlappyServer.Persistence;
+using FlappyServer.Persistence.Entities;
 using System.Text;
 using System.Text.Json;
 
@@ -155,10 +157,25 @@ public class Chat
         return sb.ToString();
     }
 
+    internal object SyncRoot => _lock;
+    internal void ReloadAfterRollback()
+    {
+        _messages.Clear(); _nextId = 0; Version++;
+        if (_store is RelationalStore store) store.ResetMarker();
+        Load();
+    }
+
     private void Load()
     {
         try
         {
+            if (_store is RelationalStore rows)
+            {
+                foreach (var r in rows.Query(rows.Chat.Load).OrderBy(m => m.Id))
+                    _messages.Add(new Message { Id = r.Id, Name = r.Name, Text = r.Text, WhenUtc = r.WhenUtc, Level = r.Level });
+                _nextId = _messages.LastOrDefault()?.Id ?? 0;
+                return;
+            }
             if (_store.Read() is not { } snapshot) return;
             var list = JsonSerializer.Deserialize<List<StoredMessage>>(snapshot);
             if (list is null || list.Count == 0) return;
@@ -202,7 +219,9 @@ public class Chat
     {
         try
         {
-            _store.Write(JsonSerializer.Serialize(_messages));
+            if (_store is RelationalStore rows)
+                rows.Save(db => rows.Chat.Stage(db, _messages.Select(r => new FlappyChat { Id = r.Id, Name = r.Name, Text = r.Text, WhenUtc = r.WhenUtc, Level = r.Level })));
+            else _store.Write(JsonSerializer.Serialize(_messages));
             return true;
         }
         catch { return false; }

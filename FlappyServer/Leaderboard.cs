@@ -1,3 +1,5 @@
+using FlappyServer.Persistence;
+using FlappyServer.Persistence.Entities;
 using System.Text.Json;
 
 namespace FlappyServer;
@@ -43,6 +45,14 @@ public class Leaderboard
         {
             var board = _best[mode];
             if (board.TryGetValue(name, out var cur) && cur.Score >= score) return;
+            if (_store is RelationalStore rows)
+            {
+                var key = board.GetValueOrDefault(name)?.Name ?? name;
+                var row = rows.Query(db => RoundWrites.Best(db,key,(int)mode,score,DateTime.UtcNow));
+                rows.Scores.Remember(row);
+                board[key] = new Entry(row.Name,row.Score,row.WhenUtc);
+                return;
+            }
             board[name] = new Entry(name, score, DateTime.UtcNow);
             Save();
         }
@@ -152,10 +162,25 @@ public class Leaderboard
         return name.Length > 16 ? name[..16] : name;
     }
 
+    internal object SyncRoot => _lock;
+    internal void ReloadAfterRollback()
+    {
+        foreach (var board in _best.Values) board.Clear();
+        if (_store is RelationalStore store) store.ResetMarker();
+        Load();
+    }
+
     private void Load()
     {
         try
         {
+            if (_store is RelationalStore rows)
+            {
+                foreach (var r in rows.Query(rows.Scores.Load))
+                    if (_best.TryGetValue((ScoreMode)r.Mode, out var scores))
+                        scores[r.Name] = new Entry(r.Name,r.Score,r.WhenUtc);
+                return;
+            }
             if (_store.Read() is not { } snapshot) return;
             var list = JsonSerializer.Deserialize<List<StoredEntry>>(snapshot);
             if (list is null) return;
@@ -179,7 +204,9 @@ public class Leaderboard
         {
             var entries = _best.SelectMany(board => board.Value.Values
                 .Select(e => new StoredEntry(e.Name, e.Score, e.WhenUtc, board.Key)));
-            _store.Write(JsonSerializer.Serialize(entries));
+            if (_store is RelationalStore rows)
+                rows.Save(db => rows.Scores.Stage(db, entries.Select(r => new FlappyScore { Mode = (int)r.Mode, Name = r.Name, Score = r.Score, WhenUtc = r.WhenUtc })));
+            else _store.Write(JsonSerializer.Serialize(entries));
         }
         catch { /* best effort — never crash the server over the scoreboard */ }
     }

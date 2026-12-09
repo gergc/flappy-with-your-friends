@@ -117,7 +117,7 @@ export function initChangelog() {
       }
       if (data.readId === null) {
         guestSeen = Math.max(guestSeen, guestReadId(), data.latestId);
-        try { localStorage.setItem('flappy-changelog-read', String(guestSeen)); } catch { /* Private browsing. */ }
+        await request('/api/device/read/' + data.latestId, { method: 'POST' });
       } else if (data.latestId > data.readId) {
         await request('/api/changelog/' + data.latestId + '/read', { method: 'POST' });
       }
@@ -133,11 +133,54 @@ export function initChangelog() {
   const body = $('changelog-body');
   const preview = $('changelog-preview');
   const publish = $('changelog-publish');
+  const deleteButton = $('changelog-delete');
   const publishStatus = $('changelog-publish-status');
   const updatePreview = () => renderEntry(preview, title.value.trim() || 'Untitled update', body.value);
   title.addEventListener('input', updatePreview);
   body.addEventListener('input', updatePreview);
   updatePreview();
+
+  const picker = $('changelog-entry-picker');
+  let entriesById = new Map();
+  let selected = null;
+  let editorRequest = 0;
+  const dirty = () => title.value !== (selected?.title ?? '') || body.value !== (selected?.body ?? '');
+
+  function selectEntry(entry) {
+    selected = entry;
+    picker.value = entry ? String(entry.id) : '';
+    title.value = entry?.title ?? '';
+    body.value = entry?.body ?? '';
+    publish.textContent = entry ? 'Save changes' : 'Publish changelog';
+    deleteButton.hidden = !entry;
+    updatePreview();
+  }
+
+  async function loadEditor() {
+    const generation = ++editorRequest;
+    try {
+      const data = await request('/api/changelog?history=true', { cache: 'no-store' });
+      if (generation !== editorRequest) return;
+      entriesById = new Map(data.entries.map(entry => [String(entry.id), entry]));
+      picker.replaceChildren(new Option('New entry', ''));
+      for (const entry of data.entries) {
+        picker.add(new Option(dateFormat.format(new Date(entry.publishedUtc)) + ' · ' + entry.title, String(entry.id)));
+      }
+      picker.value = selected ? String(selected.id) : '';
+      if (selected && !dirty()) selectEntry(entriesById.get(picker.value) ?? null);
+    } catch (error) {
+      if (generation === editorRequest) publishStatus.textContent = error.message;
+    }
+  }
+
+  picker.addEventListener('change', () => {
+    if (dirty() && !confirm('Discard unsaved changelog changes?')) {
+      picker.value = selected ? String(selected.id) : '';
+      return;
+    }
+    selectEntry(entriesById.get(picker.value) ?? null);
+    publishStatus.textContent = '';
+  });
 
   $('changelog-tools').addEventListener('click', event => {
     const format = event.target.closest('[data-format]')?.dataset.format;
@@ -165,26 +208,48 @@ export function initChangelog() {
     updatePreview();
   });
 
-  $('changelog-form').addEventListener('submit', async event => {
-    event.preventDefault();
+  async function changeEntry(message, action) {
     if (publish.disabled) return;
-    publish.disabled = title.readOnly = body.readOnly = true;
-    publishStatus.textContent = 'Publishing…';
+    ++editorRequest;
+    picker.disabled = publish.disabled = deleteButton.disabled = title.readOnly = body.readOnly = true;
+    publishStatus.textContent = message;
     try {
-      await request('/api/admin/changelog', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: title.value, body: body.value }),
-      });
-      event.target.reset();
-      updatePreview();
-      publishStatus.textContent = 'Changelog published.';
+      await action();
+      await loadEditor();
       refresh();
     } catch (error) {
       publishStatus.textContent = error.message;
     } finally {
-      publish.disabled = title.readOnly = body.readOnly = false;
+      picker.disabled = publish.disabled = deleteButton.disabled = title.readOnly = body.readOnly = false;
     }
+  }
+
+  $('changelog-form').addEventListener('submit', event => {
+    event.preventDefault();
+    changeEntry(selected ? 'Saving…' : 'Publishing…', async () => {
+      const editing = selected !== null;
+      const saved = await request(editing ? '/api/admin/changelog/' + selected.id : '/api/admin/changelog', {
+        method: editing ? 'PUT' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: title.value, body: body.value, originalTitle: selected?.title, originalBody: selected?.body }),
+      });
+      selectEntry(editing ? saved : null);
+      publishStatus.textContent = editing ? 'Changes saved.' : 'Changelog published.';
+    });
+  });
+
+  deleteButton.addEventListener('click', () => {
+    const entry = selected;
+    if (!entry || !confirm('Permanently delete “' + entry.title + '” from the changelog?')) return;
+    changeEntry('Deleting…', async () => {
+      await request('/api/admin/changelog/' + entry.id, { method: 'DELETE' });
+      entriesById.delete(String(entry.id));
+      for (const option of picker.options) {
+        if (option.value === String(entry.id)) { option.remove(); break; }
+      }
+      selectEntry(null);
+      publishStatus.textContent = 'Entry deleted.';
+    });
   });
 
   refresh();
@@ -193,5 +258,5 @@ export function initChangelog() {
   window.addEventListener('storage', event => {
     if (event.key === 'flappy-changelog-read') refresh();
   });
-  return { refresh };
+  return { refresh, loadEditor, setGuestReadId(id) { guestSeen = Math.max(guestSeen, id); refresh(); } };
 }

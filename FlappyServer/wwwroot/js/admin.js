@@ -25,7 +25,7 @@ function paintBird(canvas, skin, admin, accessories) {
   drawBirdSprite(ctx, skin, admin, accessories);
 }
 
-export function initAdmin({ showAdmin, back, accountEdited, spectate, me }) {
+export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openChangelog }) {
   const modePicker = $('admin-game-mode');
   const gameplayForm = $('admin-gameplay-form');
   const gameplayFields = $('admin-gameplay-fields');
@@ -55,6 +55,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me }) {
 
   function openPanel(panel) {
     ++searchId;
+    if (panel === 'changelog') openChangelog();
     for (const name of ['gameplay', 'users', 'online-users', 'games', 'changelog']) {
       $(`admin-${name}`).hidden = panel !== name;
       $(`btn-admin-${name}`).setAttribute('aria-pressed', String(panel === name));

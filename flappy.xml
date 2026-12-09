@@ -52,6 +52,4 @@
   </Changes>
   <Config Name="Web Port" Target="8080" Default="8080" Mode="tcp" Description="Port the game (web + WebSocket) listens on inside the container" Type="Port" Display="always" Required="true" Mask="false">8080</Config>
   <Config Name="PostgreSQL connection" Target="FLAPPY_POSTGRES" Default="" Description="Npgsql connection string for the dedicated Flappy database on PostgreSQL 18 or newer" Type="Variable" Display="always" Required="true" Mask="true"/>
-  <Config Name="Legacy AppData backup" Target="/app/legacy" Default="" Mode="ro" Description="Optional read-only backup of the previous JSON installation for the first startup" Type="Path" Display="advanced" Required="false" Mask="false"/>
-  <Config Name="Legacy import directory" Target="FLAPPY_IMPORT_DIR" Default="" Description="Set to /app/legacy during the first startup to import the mounted backup" Type="Variable" Display="advanced" Required="false" Mask="false"/>
 </Container>

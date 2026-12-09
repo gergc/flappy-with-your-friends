@@ -1,7 +1,7 @@
 # Flappy With Your Friends — single container: web client + WebSocket lobby server.
 # Build from the flappy-exe directory:  docker build -t flappy .
 # Run with FLAPPY_POSTGRES as described in README-unraid.md.
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
 COPY FlappyCore/FlappyCore.csproj FlappyCore/
 COPY FlappyServer/FlappyServer.csproj FlappyServer/
@@ -9,7 +9,7 @@ RUN dotnet restore FlappyServer/FlappyServer.csproj
 COPY . .
 RUN dotnet publish FlappyServer/FlappyServer.csproj -c Release -o /app --no-restore
 
-FROM mcr.microsoft.com/dotnet/aspnet:8.0
+FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 COPY --from=build /app .
 ENV PORT=8080

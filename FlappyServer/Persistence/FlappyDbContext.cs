@@ -1,0 +1,214 @@
+﻿using System;
+using System.Collections.Generic;
+using FlappyServer.Persistence.Entities;
+using Microsoft.EntityFrameworkCore;
+
+namespace FlappyServer.Persistence;
+
+public partial class FlappyDbContext : DbContext
+{
+    public FlappyDbContext(DbContextOptions<FlappyDbContext> options)
+        : base(options)
+    {
+    }
+
+    public virtual DbSet<FlappyAccount> FlappyAccounts { get; set; }
+
+    public virtual DbSet<FlappyChangelog> FlappyChangelogs { get; set; }
+
+    public virtual DbSet<FlappyChat> FlappyChats { get; set; }
+
+    public virtual DbSet<FlappyCrew> FlappyCrews { get; set; }
+
+    public virtual DbSet<FlappyGameplay> FlappyGameplays { get; set; }
+
+    public virtual DbSet<FlappyPlayerStat> FlappyPlayerStats { get; set; }
+
+    public virtual DbSet<FlappyRankedDuel> FlappyRankedDuels { get; set; }
+
+    public virtual DbSet<FlappyRating> FlappyRatings { get; set; }
+
+    public virtual DbSet<FlappyScore> FlappyScores { get; set; }
+
+    public virtual DbSet<FlappySession> FlappySessions { get; set; }
+
+    public virtual DbSet<FlappySetting> FlappySettings { get; set; }
+
+    public virtual DbSet<FlappyStat> FlappyStats { get; set; }
+
+    public virtual DbSet<FlappyStoreState> FlappyStoreStates { get; set; }
+
+    public DbSet<GuestDevice> GuestDevices => Set<GuestDevice>();
+
+    protected override void OnModelCreating(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<FlappyAccount>(entity =>
+        {
+            entity.HasKey(e => e.Name).HasName("flappy_accounts_pkey");
+
+            entity.ToTable("flappy_accounts");
+        });
+
+        modelBuilder.Entity<FlappyChangelog>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("flappy_changelog_pkey");
+
+            entity.ToTable("flappy_changelog");
+
+            entity.Property(e => e.Id).ValueGeneratedNever();
+        });
+
+        modelBuilder.Entity<FlappyChat>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("flappy_chat_pkey");
+
+            entity.ToTable("flappy_chat");
+
+            entity.Property(e => e.Id).ValueGeneratedNever();
+        });
+
+        modelBuilder.Entity<FlappyCrew>(entity =>
+        {
+            entity.HasKey(e => e.Crew).HasName("flappy_crews_pkey");
+
+            entity.ToTable("flappy_crews");
+
+            entity.Property(e => e.Crew).HasColumnName("crew");
+        });
+
+        modelBuilder.Entity<FlappyGameplay>(entity =>
+        {
+            entity.HasKey(e => e.Mode).HasName("flappy_gameplay_pkey");
+
+            entity.ToTable("flappy_gameplay");
+
+            entity.Property(e => e.Mode).HasColumnName("mode");
+            entity.Property(e => e.BirdX).HasColumnName("birdX");
+            entity.Property(e => e.FirstPipeLead).HasColumnName("firstPipeLead");
+            entity.Property(e => e.FlapStrength).HasColumnName("flapStrength");
+            entity.Property(e => e.GapReduction).HasColumnName("gapReduction");
+            entity.Property(e => e.Gravity).HasColumnName("gravity");
+            entity.Property(e => e.MaxFallSpeed).HasColumnName("maxFallSpeed");
+            entity.Property(e => e.MaxGapShift).HasColumnName("maxGapShift");
+            entity.Property(e => e.MaxSpeed).HasColumnName("maxSpeed");
+            entity.Property(e => e.MinGap).HasColumnName("minGap");
+            entity.Property(e => e.MinGapShift).HasColumnName("minGapShift");
+            entity.Property(e => e.MinSpacing).HasColumnName("minSpacing");
+            entity.Property(e => e.PipeMargin).HasColumnName("pipeMargin");
+            entity.Property(e => e.PipeWidth).HasColumnName("pipeWidth");
+            entity.Property(e => e.PipesPerLevel).HasColumnName("pipesPerLevel");
+            entity.Property(e => e.SpacingReduction).HasColumnName("spacingReduction");
+            entity.Property(e => e.SpeedGain).HasColumnName("speedGain");
+            entity.Property(e => e.StartGap).HasColumnName("startGap");
+            entity.Property(e => e.StartSpacing).HasColumnName("startSpacing");
+            entity.Property(e => e.StartSpeed).HasColumnName("startSpeed");
+            entity.Property(e => e.StartY).HasColumnName("startY");
+            entity.Property(e => e.StartYspread).HasColumnName("startYSpread");
+        });
+
+        modelBuilder.Entity<FlappyPlayerStat>(entity =>
+        {
+            entity.HasKey(e => e.Player).HasName("flappy_player_stats_pkey");
+
+            entity.ToTable("flappy_player_stats");
+
+            entity.Property(e => e.Player).HasColumnName("player");
+            entity.Property(e => e.Flaps).HasColumnName("flaps");
+            entity.Property(e => e.Pipes).HasColumnName("pipes");
+            entity.Property(e => e.Rounds).HasColumnName("rounds");
+            entity.Property(e => e.Wins).HasColumnName("wins");
+        });
+
+        modelBuilder.Entity<FlappyRankedDuel>(entity =>
+        {
+            entity.HasKey(e => e.Id).HasName("flappy_ranked_duels_pkey");
+
+            entity.ToTable("flappy_ranked_duels", t => t.HasCheckConstraint("flappy_ranked_duels_Outcome_check", "\"Outcome\" BETWEEN 0 AND 4"));
+
+            entity.HasIndex(e => new { e.PlayerOne, e.WhenUtc, e.Id }, "flappy_ranked_duels_player_one").IsDescending(false, true, true);
+
+            entity.HasIndex(e => new { e.PlayerTwo, e.WhenUtc, e.Id }, "flappy_ranked_duels_player_two").IsDescending(false, true, true);
+
+            entity.Property(e => e.Id).ValueGeneratedNever();
+        });
+
+        modelBuilder.Entity<FlappyRating>(entity =>
+        {
+            entity.HasKey(e => e.Name).HasName("flappy_ratings_pkey");
+
+            entity.ToTable("flappy_ratings");
+        });
+
+        modelBuilder.Entity<FlappyScore>(entity =>
+        {
+            entity.HasKey(e => new { e.Mode, e.Name }).HasName("flappy_scores_pkey");
+
+            entity.ToTable("flappy_scores");
+        });
+
+        modelBuilder.Entity<FlappySession>(entity =>
+        {
+            entity.HasKey(e => new { e.Account, e.Position }).HasName("flappy_sessions_pkey");
+
+            entity.ToTable("flappy_sessions");
+
+            entity.Property(e => e.Account).HasColumnName("account");
+            entity.Property(e => e.Position).HasColumnName("position");
+
+            entity.HasOne(d => d.AccountNavigation).WithMany(p => p.FlappySessions)
+                .HasForeignKey(d => d.Account)
+                .HasConstraintName("flappy_sessions_account_fkey");
+        });
+
+        modelBuilder.Entity<FlappySetting>(entity =>
+        {
+            entity.HasKey(e => e.Player).HasName("flappy_settings_pkey");
+
+            entity.ToTable("flappy_settings");
+
+            entity.Property(e => e.Player).HasColumnName("player");
+            entity.Property(e => e.HideRankedHistory).HasDefaultValue(false);
+            entity.Property(e => e.ChangelogReadId).HasDefaultValue(0L);
+        });
+
+        modelBuilder.Entity<FlappyStat>(entity =>
+        {
+            entity.HasKey(e => e.Singleton).HasName("flappy_stats_pkey");
+
+            entity.ToTable("flappy_stats", t => t.HasCheckConstraint("flappy_stats_singleton_check", "singleton"));
+
+            entity.Property(e => e.Singleton)
+                .HasDefaultValue(true)
+                .ValueGeneratedNever()
+                .HasColumnName("singleton");
+            entity.Property(e => e.Flaps).HasColumnName("flaps");
+        });
+
+        modelBuilder.Entity<FlappyStoreState>(entity =>
+        {
+            entity.HasKey(e => e.Name).HasName("flappy_store_state_pkey");
+
+            entity.ToTable("flappy_store_state");
+
+            entity.Property(e => e.Name).HasColumnName("name");
+        });
+
+        modelBuilder.Entity<GuestDevice>(entity =>
+        {
+            entity.ToTable("flappy_guest_devices");
+            entity.HasKey(e => e.TokenHash);
+            entity.Property(e => e.DisplayName).HasMaxLength(16);
+        });
+
+        modelBuilder.Entity<CounterWriter>(entity =>
+        {
+            entity.ToTable("flappy_counter_writers");
+            entity.HasKey(r => r.Id);
+            entity.Property(r => r.Id).ValueGeneratedNever();
+        });
+
+        OnModelCreatingPartial(modelBuilder);
+    }
+
+    partial void OnModelCreatingPartial(ModelBuilder modelBuilder);
+}
