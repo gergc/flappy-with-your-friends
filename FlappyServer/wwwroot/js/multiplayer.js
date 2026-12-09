@@ -1,18 +1,13 @@
 import { playerName } from './player-name.js';
-import { drawBirdSprite } from './birds.js';
+import { drawModeCardBird } from './birds.js';
 import { renderRankGuide } from './rank-badges.js';
 const $ = id => document.getElementById(id);
 const modeName = mode => mode === 'endurance' ? 'Endurance Co-op' : 'Race';
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
 function paintModeCards() {
-  function bird(card, skin, x, y, scale, facing = 1) {
-    const ctx = $(card).querySelector('canvas').getContext('2d');
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(scale * facing, scale);
-    drawBirdSprite(ctx, skin);
-    ctx.restore();
+  function bird(card, skin, x, y, scale, facing) {
+    drawModeCardBird($(card).querySelector('canvas'), skin, x, y, scale, facing);
   }
   bird('btn-quick-play', 'default', 180, 102, 4);
   bird('btn-ranked', 'cardinal', 104, 110, 3);

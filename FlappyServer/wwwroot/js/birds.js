@@ -315,6 +315,15 @@ export function birdModel(skin, admin = false, wingAngle = 0, accessories = 0) {
   return poses.get(step);
 }
 
+export function drawModeCardBird(canvas, skin, x, y, scale, facing = 1) {
+  const ctx = canvas.getContext('2d');
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale * facing, scale);
+  drawBirdSprite(ctx, skin);
+  ctx.restore();
+}
+
 export function drawBirdSprite(ctx, skin, admin = false, accessories = 0) {
   const mesh = birdModel(skin, admin, 0, accessories);
   if (!portrait.has(mesh)) portrait.set(mesh, bakeMeshSprite(ctx.canvas.ownerDocument, mesh));

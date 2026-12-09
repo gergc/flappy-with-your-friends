@@ -8,7 +8,7 @@ import { initChangelog } from './changelog.js';
 import { initMultiplayer } from './multiplayer.js';
 import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGhosts, ghostPosition, ghostFlapFrame } from './netcode.js';
 import { drawOverlay, ScoreFeedback } from './render.js';
-import { drawBirdSprite, wingBeat } from './birds.js';
+import { drawBirdSprite, drawModeCardBird, wingBeat } from './birds.js';
 import { WorldRenderer } from './world3d.js';
 import { AudioEngine, MUSIC_MAX_LEVEL, TITLE_BPM } from './audio.js';
 
@@ -1992,6 +1992,11 @@ function drawMenuWorld(now) {
 requestAnimationFrame(loop);
 
 // ---------- menu wiring ----------
+$('btn-sp').addEventListener('click', () => {
+  for (const canvas of $('solo').querySelectorAll('canvas[data-skin]')) {
+    drawModeCardBird(canvas, canvas.dataset.skin, canvas.width / 2, canvas.height / 2, 4);
+  }
+}, { once: true });
 $('btn-sp').addEventListener('click', () => { show('solo'); $('btn-sp-easy').focus({ preventScroll: true }); });
 for (const difficulty of ['easy', 'hard']) {
   $('btn-sp-' + difficulty).addEventListener('click', async () => {

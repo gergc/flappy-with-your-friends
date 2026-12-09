@@ -58,9 +58,25 @@
           <h2 id="solo-title">Single Player</h2>
           <button id="btn-sp-back" class="glossy alt menu-button">Back</button>
         </header>
-        <div class="menu-choices">
-          <button id="btn-sp-easy" class="glossy" type="button">Easy</button>
-          <button id="btn-sp-hard" class="glossy ranked" type="button">Hard</button>
+        <div class="mode-cards">
+          <button id="btn-sp-easy" class="glossy mode-card" type="button" aria-labelledby="solo-easy-title" aria-describedby="solo-easy-copy">
+            <canvas class="mode-card-art" width="360" height="200" data-skin="default" aria-hidden="true"></canvas>
+            <span class="mode-card-title" id="solo-easy-title">Easy</span>
+            <span class="mode-card-copy" id="solo-easy-copy">Start slow and find your rhythm as the pipes pick up speed.</span>
+          </button>
+          <button id="btn-sp-hard" class="glossy ranked mode-card" type="button" aria-labelledby="solo-hard-title" aria-describedby="solo-hard-copy">
+            <canvas class="mode-card-art" width="360" height="200" data-skin="falcon" aria-hidden="true"></canvas>
+            <span class="mode-card-title" id="solo-hard-title">Hard</span>
+            <span class="mode-card-copy" id="solo-hard-copy">Start at high speed. Line up each gap from the very first flap.</span>
+          </button>
+          <button class="glossy alt mode-card solo-extreme" type="button" disabled aria-labelledby="solo-extreme-title" aria-describedby="solo-extreme-copy solo-extreme-status">
+            <canvas class="mode-card-art" width="360" height="200" data-skin="raven" aria-hidden="true"></canvas>
+            <span class="solo-extreme-label">
+              <span class="mode-card-title" id="solo-extreme-title">Extreme</span>
+              <span class="mode-card-copy" id="solo-extreme-copy">Peak difficulty.</span>
+            </span>
+            <span class="solo-ribbon"><span id="solo-extreme-status">COMING SOON</span></span>
+          </button>
         </div>
       </section>
 
@@ -71,19 +87,19 @@
         </header>
         <p id="mp-player"></p>
         <p id="mp-message" class="mp-message" role="status" hidden></p>
-        <div id="mp-modes" class="mp-modes">
-          <button id="btn-quick-play" class="glossy mp-mode" type="button" aria-labelledby="mp-quick-title" aria-describedby="mp-quick-description mp-quick-count">
-            <canvas class="mp-mode-art" width="360" height="200" aria-hidden="true"></canvas>
-            <span class="mp-mode-title" id="mp-quick-title">Quick Play</span>
-            <span id="mp-quick-description" class="mp-mode-copy">Unranked races with up to eight players.</span>
-            <span id="mp-quick-count" class="mp-mode-detail">Loading player count…</span>
+        <div id="mp-modes" class="mode-cards">
+          <button id="btn-quick-play" class="glossy mode-card" type="button" aria-labelledby="mp-quick-title" aria-describedby="mp-quick-description mp-quick-count">
+            <canvas class="mode-card-art" width="360" height="200" aria-hidden="true"></canvas>
+            <span class="mode-card-title" id="mp-quick-title">Quick Play</span>
+            <span id="mp-quick-description" class="mode-card-copy">Unranked races with up to eight players.</span>
+            <span id="mp-quick-count" class="mode-card-detail">Loading player count…</span>
           </button>
           <div class="mp-ranked-card">
-            <button id="btn-ranked" class="glossy ranked mp-mode" type="button" aria-labelledby="mp-ranked-title" aria-describedby="mp-ranked-rating">
-              <canvas class="mp-mode-art" width="360" height="200" aria-hidden="true"></canvas>
-              <span class="mp-mode-title" id="mp-ranked-title">Ranked 1v1</span>
-              <span class="mp-mode-copy">Race one opponent and climb the ranks.</span>
-              <span id="mp-ranked-rating" class="mp-mode-detail">Sign in to play</span>
+            <button id="btn-ranked" class="glossy ranked mode-card" type="button" aria-labelledby="mp-ranked-title" aria-describedby="mp-ranked-rating">
+              <canvas class="mode-card-art" width="360" height="200" aria-hidden="true"></canvas>
+              <span class="mode-card-title" id="mp-ranked-title">Ranked 1v1</span>
+              <span class="mode-card-copy">Race one opponent and climb the ranks.</span>
+              <span id="mp-ranked-rating" class="mode-card-detail">Sign in to play</span>
             </button>
             <button id="mp-rank-help" type="button" aria-label="Show ranks by Elo" popovertarget="mp-rank-guide">?</button>
             <aside id="mp-rank-guide" class="menu-card" popover aria-labelledby="mp-rank-guide-title">
@@ -92,10 +108,10 @@
               <ol id="mp-rank-list" class="rank-guide-list"></ol>
             </aside>
           </div>
-          <button id="btn-private-lobbies" class="glossy alt mp-mode" type="button" aria-labelledby="mp-private-title" aria-describedby="mp-private-description">
-            <canvas class="mp-mode-art" width="360" height="200" aria-hidden="true"></canvas>
-            <span class="mp-mode-title" id="mp-private-title">Private Lobbies</span>
-            <span id="mp-private-description" class="mp-mode-copy">Host or join a password-protected Race or Endurance Co-op.</span>
+          <button id="btn-private-lobbies" class="glossy alt mode-card" type="button" aria-labelledby="mp-private-title" aria-describedby="mp-private-description">
+            <canvas class="mode-card-art" width="360" height="200" aria-hidden="true"></canvas>
+            <span class="mode-card-title" id="mp-private-title">Private Lobbies</span>
+            <span id="mp-private-description" class="mode-card-copy">Host or join a password-protected Race or Endurance Co-op.</span>
           </button>
         </div>
         <section id="mp-directory" class="menu-card" aria-labelledby="mp-directory-title" hidden>
