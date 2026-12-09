@@ -59,6 +59,7 @@ internal static class PostgresMigrationTests
         string bannedToken;
         var completedId = Guid.NewGuid();
         var forfeitedId = Guid.NewGuid();
+        var coinAwardId = Guid.NewGuid();
         const BirdAccessory accessories = BirdAccessory.DetroitCap | BirdAccessory.Bacon | BirdAccessory.Coffee;
         double mattRating;
         double flyerRating;
@@ -76,9 +77,15 @@ internal static class PostgresMigrationTests
 
             var accounts = new Accounts(new RelationalStore(storage, "Accounts"));
             check(accounts.GetProfile("matt") is { Admin: true, Xp: 12 }, "PostgreSQL imports legacy account data");
+            check(accounts.GetWallet("Matt") is { Coins: 0, Owned.Length: 0, Theme: Customization.ClassicTheme },
+                "legacy accounts start with an empty wallet and the Classic theme");
             var signup = accounts.Signup("TestFlyer", "test-secret");
             check(signup.Error is null, "PostgreSQL saves new accounts");
             token = signup.Token;
+            check(accounts.AwardXp("TestFlyer", 200, coinAwardId, earnsXp: false) is { CoinsGained: 62 }
+                && accounts.ChangeCustomization("TestFlyer", "golden-hour", "buy").Wallet is { Coins: 7 }
+                && accounts.ChangeCustomization("TestFlyer", "golden-hour", "equip").Wallet is { Theme: "golden-hour" },
+                "PostgreSQL saves coin earnings, purchases, and equipped themes");
             var banned = accounts.Signup("ModeratedFlyer", "fixture-password");
             bannedToken = banned.Token;
             check(banned.Error is null && accounts.SetBan("ModeratedFlyer", true, "Matt").Ok,
@@ -150,6 +157,9 @@ internal static class PostgresMigrationTests
         {
             var accounts = new Accounts(new RelationalStore(storage, "Accounts"));
             check(accounts.ResolveSession(token) == "TestFlyer", "PostgreSQL reloads session hashes after restart");
+            check(accounts.AwardXp("TestFlyer", 200, coinAwardId) is null
+                && accounts.GetWallet("TestFlyer") is { Coins: 7, Owned: ["golden-hour"], Theme: "golden-hour" },
+                "PostgreSQL reloads the wallet and rejects a duplicate coin award after restart");
             check(accounts.GetProfile("ModeratedFlyer") is { Banned: true }
                 && accounts.ResolveSession(bannedToken) is null
                 && accounts.Login("ModeratedFlyer", "fixture-password").Error == "This account has been banned.",

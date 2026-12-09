@@ -23,6 +23,16 @@ namespace FlappyServer.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("FlappyServer.Persistence.Entities.CoinAwardReceipt", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("flappy_coin_awards", (string)null);
+                });
+
             modelBuilder.Entity("FlappyServer.Persistence.Entities.CounterWriter", b =>
                 {
                     b.Property<Guid>("Id")
@@ -50,6 +60,21 @@ namespace FlappyServer.Persistence.Migrations
                     b.Property<bool?>("Banned")
                         .HasColumnType("boolean");
 
+                    b.Property<long>("CoinPipes")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("Coins")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("EquippedCosmetics")
+                        .HasColumnType("integer");
+
+                    b.PrimitiveCollection<string[]>("OwnedCosmetics")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text[]")
+                        .HasDefaultValueSql("ARRAY[]::text[]");
+
                     b.Property<string>("PasswordHash")
                         .IsRequired()
                         .HasColumnType("text");
@@ -57,6 +82,12 @@ namespace FlappyServer.Persistence.Migrations
                     b.Property<string>("Skin")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<string>("Theme")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("classic");
 
                     b.Property<long>("Xp")
                         .HasColumnType("bigint");

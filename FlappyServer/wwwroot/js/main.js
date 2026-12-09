@@ -6,6 +6,7 @@ import { setPlayerName, playerName } from './player-name.js';
 import { initAdmin } from './admin.js';
 import { initChangelog } from './changelog.js';
 import { initMultiplayer } from './multiplayer.js';
+import { createCustomization } from './customization.js';
 import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGhosts, ghostPosition, ghostFlapFrame } from './netcode.js';
 import { drawOverlay, ScoreFeedback } from './render.js';
 import { drawBirdSprite, drawModeCardBird, wingBeat } from './birds.js';
@@ -138,7 +139,7 @@ function applyAccountUI() {
     myName = accountName;
     renderLevelPlate();
   }
-  if (screen === 'skins') renderSkins();
+  customization.render();
 }
 
 function renderLevelPlate() {
@@ -166,7 +167,9 @@ async function refreshAccount() {
         xpIntoLevel: d.xpIntoLevel || 0,
         xpForNextLevel: d.xpForNextLevel || 0,
         skin: d.skin || 'default',
+        admin: d.admin === true,
         accessories: d.accessories ?? 0,
+        wallet: d.wallet ?? null,
         rating: d.rating ?? null,       // competitive rating (server-authoritative)
         rank: d.rank ?? null,           // bird-rank name for the rating
         ratedGames: d.ratedGames ?? 0,
@@ -353,11 +356,7 @@ function restoreTitleView(view) {
   else show(view);
 }
 
-// ---------- bird skins (customization page) ----------
-// Catalog comes from the server; each card previews the bird
-// with the same sprite the game draws. Locked skins show their unlock level;
-// equipping is verified server-side against the account's level. Special
-// skins (granted by an accessory) lead the list and simply say "Special".
+// The XP toast and the Customization page share the skin catalog.
 let skinCatalog;
 function loadSkinCatalog() {
   return skinCatalog ??= fetch('/api/skins')
@@ -368,109 +367,12 @@ function loadSkinCatalog() {
     .catch(error => { skinCatalog = undefined; throw error; });
 }
 
-async function renderSkins() {
-  const list = $('skin-list');
-  const skins = await loadSkinCatalog().catch(() => []);
-  if (screen !== 'skins') return;
-  const signedIn = !!account;
-  $('skins-hint').textContent = signedIn
-    ? `Level ${account.level} — earn XP by flying, longer runs earn more`
-    : 'Log in to unlock and equip bird skins';
-  list.replaceChildren();
-  if (!skins.length) {
-    const p = document.createElement('p');
-    p.className = 'skin-state';
-    p.textContent = 'Could not load skins.';
-    list.append(p);
-    return;
-  }
-  const level = account ? account.level : 0;
-  const accessories = account?.accessories ?? 0;
-  for (const s of skins) {
-    // Special skins ride on an accessory instead of a level: the server
-    // lists them first, only owners see them, and equipping one is optional.
-    if (s.requiresAccessory && !(accessories & s.requiresAccessory)) continue;
-    const special = !!s.requiresAccessory;
-    const unlocked = signedIn && (special || level >= (s.unlockLevel || 0));
-    const equipped = signedIn && account.skin === s.id;
-    const card = document.createElement('div');
-    card.className = 'skin-card' + (equipped ? ' equipped' : '') + (unlocked ? '' : ' locked');
-
-    const cvs = document.createElement('canvas');
-    cvs.width = 144; cvs.height = 144;           // 2x for crisp sprites
-    const cctx = cvs.getContext('2d');
-    cctx.setTransform(3, 0, 0, 3, 62, 72);       // world units -> backing px, bird centered
-    cctx.rotate(-0.12);
-    drawBirdSprite(cctx, s.id, myAdmin, accessories);
-
-    const name = document.createElement('div');
-    name.className = 'skin-name';
-    name.textContent = s.name;
-
-    const state = document.createElement('div');
-    state.className = 'skin-state';
-    state.textContent = special ? 'Special'
-      : unlocked ? 'Unlocked'
-      : !signedIn ? (s.unlockLevel ? `Unlocks at level ${s.unlockLevel}` : 'Log in to equip')
-      : `Unlocks at level ${s.unlockLevel}`;
-
-    card.append(cvs, name, state);
-
-    if (unlocked || equipped) {
-      const btn = document.createElement('button');
-      btn.className = 'glossy menu-button';
-      btn.textContent = equipped ? 'Equipped' : 'Equip';
-      btn.disabled = equipped;
-      btn.addEventListener('click', async () => {
-        btn.disabled = true;
-        try {
-          const res = await fetch('/api/auth/skin', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ skin: s.id }),
-          });
-          if (res.ok) {
-            if (account) account.skin = s.id;
-            showToast(`${s.name} equipped!`);
-            if (screen === 'skins') renderSkins();
-          } else {
-            const d = await res.json().catch(() => ({}));
-            showToast(d.error || 'Could not equip that skin.');
-            btn.disabled = false;
-          }
-        } catch { showToast('Could not reach the server.'); btn.disabled = false; }
-      });
-      card.append(btn);
-    }
-    list.append(card);
-  }
-}
-
-let adminOrigin = 'menu';
-const openAdmin = initAdmin({
-  openChangelog: changelog.loadEditor,
-  showAdmin: () => {
-    if (titleViews.has(screen)) adminOrigin = screen;
-    show('admin');
-    $('btn-admin-back').focus();
-  },
-  back: () => {
-    restoreTitleView(adminOrigin);
-    $('btn-admin').focus({ preventScroll: true });
-  },
-  accountEdited: name => { if (accountName === name) refreshAccount(); },
-  me: () => accountName,
-  spectate: game => {
-    if (!myAdmin || !accountName) return;
-    audio.init().then(() => { audio.resume(); applyVolumes(); });
-    myName = accountName;
-    // Solo runs ("solo-N") replay through the solo stream; everything else is
-    // an MP lobby the hub already knows how to observe.
-    if (game.id.startsWith('solo-')) startSoloSpectate(game);
-    else startMP(game.ranked, null, game.id);
-  },
+const customization = createCustomization({
+  getAccount: () => account,
+  isOpen: () => screen === 'customization',
+  loadSkins: loadSkinCatalog,
 });
-$('btn-admin').addEventListener('click', () => openAdmin());
+
 // clicking the "users online" plate on the main menu opens the admin
 // Online Users tab (admins only; the plate is disabled for everyone else)
 $('stat-online-plate').addEventListener('click', () => {
@@ -914,6 +816,7 @@ function soloConnectionLost(reason = null) {
   solo.status = 'failed';
   ws?.close();
   $('solo-results-title').textContent = 'Solo run interrupted';
+  $('solo-coins').hidden = true;
   $('solo-final-score').parentElement.hidden = true;
   $('solo-status').textContent = reason
     ?? 'Connection lost. Retry to start a new run. A result may already have been saved if the run ended.';
@@ -969,6 +872,7 @@ function startSoloSpectate(game) {
       const final = message.type === 'soloResult';
       if (!run.prediction.reconcile(message.state, now, final)) return;
       run.heardAt = now;
+      run.appearance = message.state.players?.[0];
       if (final) {
         run.status = 'finished';
         showSoloResult(message.result, true);
@@ -1175,6 +1079,7 @@ function handleMessage(m, requestedId) {
       $('readyup').hidden = true;
       if (rankedTrack) compRoundOver = true;   // the lobby is over: server kicks everyone out
       renderResults(m.standings, m.forfeitedPlayerId, m.rankedRecord);
+      renderCoinAward('round-coins', adminObserverId ? 0 : m.coinsGained);
       refreshModeControls();
       refreshCrew();
       if (!adminObserverId) creditRoundXp();
@@ -1597,13 +1502,19 @@ async function announceXp(beforeLevel, progress, gained) {
   if (progress.level > beforeLevel) {
     const skins = await loadSkinCatalog().catch(() => []);
     const unlocked = skins.filter(s => s.unlockLevel > beforeLevel && s.unlockLevel <= progress.level);
-    const message = unlocked.length ? ` Unlocked ${unlocked.map(s => s.name).join(', ')}. Check Skins.` : '';
+    const message = unlocked.length ? ` Unlocked ${unlocked.map(s => s.name).join(', ')}. Check Customization.` : '';
     showToast(`⭐ Level ${progress.level}!` + message);
     return;
   }
   showToast(progress.xpForNextLevel > 0
     ? `+${gained} XP (${progress.xpIntoLevel}/${progress.xpForNextLevel} to level ${progress.level + 1})`
     : `+${gained} XP · Max level`);
+}
+
+function renderCoinAward(id, coins) {
+  const line = $(id);
+  line.hidden = !(coins > 0);
+  line.textContent = coins > 0 ? `+${coins.toLocaleString()} ${coins === 1 ? 'coin' : 'coins'}` : '';
 }
 
 function showSoloResult(result, spectating = false) {
@@ -1622,6 +1533,7 @@ function showSoloResult(result, spectating = false) {
   // player's — an admin watching someone else's run gets neither, and there
   // is no run to retry: the card's single exit leads back to Active Games.
   board.hidden = spectating || !parts.length;
+  renderCoinAward('solo-coins', spectating ? 0 : result.progress?.coinsGained);
   $('btn-solo-retry').hidden = spectating;
   $('btn-solo-menu').textContent = spectating ? 'Back to Active Games' : 'Back to Menu';
   if (!spectating && result.progress?.xpGained) {
@@ -1955,10 +1867,11 @@ function loop(now) {
     impact, cameraX: camPan, pipeWidth: sim.tuning.pipeWidth,
     progress: reducedMotion ? 0.25 : impactAge / impactDuration,
   });
-  const appearance = shared ?? ghosts.get(myPlayerId);
+  const appearance = shared ?? ghosts.get(myPlayerId) ?? solo?.appearance;
   world.game(sim, viewW, camPan, appearance?.skin ?? mySkin(), ghostList, {
-    admin: appearance?.admin ?? myAdmin, accessories: appearance?.accessories ?? account?.accessories,
-    animateSun: !reducedMotion, wing,
+    admin: appearance?.admin ?? myAdmin,
+    accessories: appearance?.accessories ?? ((account?.accessories ?? 0) | (account?.wallet?.equipped ?? 0)),
+    animateSun: !reducedMotion, wing, theme: account?.wallet?.theme,
   });
   drawOverlay(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, viewW, showScore ? score : null, crashes);
 
@@ -1975,18 +1888,20 @@ function drawMenuWorld(now) {
   lastMenuTick = stationary ? null : now;
   const viewport = menuCanvas.width + '/' + menuCanvas.height;
   const width = H * menuCanvas.width / menuCanvas.height;
+  const theme = account?.wallet?.theme ?? 'classic';
+  if ($('menu').dataset.theme !== theme) $('menu').dataset.theme = theme;
 
   // The title scenery is a static 3D backdrop. Avoid repainting it while
   // the clouds, birds and sun follow the display refresh.
-  const backdrop = viewport + '/' + menuWorld.revision;
+  const backdrop = viewport + '/' + menuWorld.revision + '/' + theme;
   if (menuWorldFrame !== backdrop) {
     menuWorldFrame = backdrop;
-    menuWorld.drawMenuBackdrop(width, 3);
+    menuWorld.drawMenuBackdrop(width, 3, theme);
   }
-  const foreground = viewport + '/' + menuBirds.revision + '/' + stationary;
+  const foreground = viewport + '/' + menuBirds.revision + '/' + stationary + '/' + theme;
   if (!stationary || menuForegroundFrame !== foreground) {
     menuForegroundFrame = foreground;
-    menuBirds.drawMenuForeground(width, menuSeconds, !stationary);
+    menuBirds.drawMenuForeground(width, menuSeconds, !stationary, theme);
   }
 }
 requestAnimationFrame(loop);
@@ -2018,17 +1933,14 @@ const openMultiplayer = initMultiplayer({
 });
 $('btn-mp').addEventListener('click', () => openMultiplayer());
 $('btn-menu').addEventListener('click', leaveToMenu);
-// Skins are account-only: guests get pointed at the login overlay instead of
-// the (read-only) catalog, so the menu never shows a page they can't use.
-$('btn-skins').addEventListener('click', () => {
-  if (account) {
-    show('skins');
-    renderSkins();
-    $('btn-skins-back').focus({ preventScroll: true });
-  } else openAuth();
+$('btn-customization').addEventListener('click', () => {
+  show('customization');
+  customization.open();
+  $('btn-customization-back').focus({ preventScroll: true });
 });
+$('btn-customization-login').addEventListener('click', () => openAuth());
 $('btn-lb').addEventListener('click', () => showLeaderboard(defaultLeaderboardCategory));
-for (const id of ['btn-sp-back', 'btn-skins-back', 'btn-lb-back'])
+for (const id of ['btn-sp-back', 'btn-customization-back', 'btn-lb-back'])
   $(id).addEventListener('click', backToMainMenu);
 
 // ---------- menu: beat pulse and title loop colors ----------

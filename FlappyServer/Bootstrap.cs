@@ -158,6 +158,7 @@ public static class Bootstrap
         // ---- accounts: sign up / log in / log out / who am I ----
         app.MapGet("/api/auth/me", (HttpContext ctx) =>
         {
+            ctx.Response.Headers.CacheControl = "no-store";
             var name = ResolveAccountName(ctx, accounts);
             if (name is null) return Results.Unauthorized();
             var p = accounts.GetProfile(name)!;
@@ -166,7 +167,7 @@ public static class Bootstrap
             {
                 name = p.Name, level = p.Level, xp = p.Xp, xpIntoLevel = p.XpIntoLevel,
                 xpForNextLevel = p.XpForNextLevel, skin = p.Skin, admin = p.Admin,
-                accessories = p.Accessories,
+                accessories = p.Accessories, wallet = accounts.GetWallet(name),
                 rating = Math.Round(rating.Rating, 1), rank = BirdRanks.For(rating.Rating).Name,
                 ratedGames = ratings.Games(name),
             });
@@ -180,6 +181,27 @@ public static class Bootstrap
         // Bird-skin catalog (public): id + display name + unlock level.
         app.MapGet("/api/skins", () =>
             Results.Json(new { skins = Skins.All }));
+
+        app.MapGet("/api/customization", () =>
+            Results.Json(new { items = Customization.Items }));
+
+        app.MapPost("/api/auth/customization", (Func<HttpContext, Task<IResult>>)(async ctx =>
+        {
+            var name = ResolveAccountName(ctx, accounts);
+            if (name is null) return Results.Unauthorized();
+            CustomizationPost? post;
+            try { post = await ctx.Request.ReadFromJsonAsync<CustomizationPost>(); }
+            catch (JsonException) { return Results.BadRequest(); }
+            catch (InvalidOperationException) { return Results.BadRequest(); }
+            var (wallet, error) = accounts.ChangeCustomization(name, post?.Item, post?.Action);
+            if (wallet is null) return Results.BadRequest(new { error });
+            if (post?.Action is "equip" or "remove")
+            {
+                unranked.RefreshAppearance(name);
+                matchmaker.RefreshAppearance(name);
+            }
+            return Results.Json(wallet);
+        }));
 
         // Equip a skin. Server validates the catalog entry and the unlock level.
         app.MapPost("/api/auth/skin", (Func<HttpContext, Task<IResult>>)(async ctx =>
@@ -428,7 +450,7 @@ public static class Bootstrap
                 xpForNextLevel = profile?.XpForNextLevel,
                 skin = profile?.Skin ?? Skins.DefaultId,
                 admin = profile?.Admin == true,
-                accessories = profile?.Accessories ?? BirdAccessory.None,
+                accessories = profile?.VisibleAccessories ?? BirdAccessory.None,
                 flaps = user?.Flaps ?? 0,
                 rounds = user?.Rounds ?? 0,
                 wins = user?.Wins ?? 0,
@@ -864,6 +886,7 @@ public static class Bootstrap
     private sealed record ChatDeletePost(int? Id);
     private sealed record AuthPost(string? Name, string? Password);
     private sealed record SkinPost(string? Skin);
+    private sealed record CustomizationPost(string? Item, string? Action);
     private sealed record AdminPost(string? Name);
     private sealed record UserEdit(string? Name, bool GrantAdmin, BirdAccessory? Accessories, long? Xp = null, string? NewName = null);
     private sealed record ScoreEdit(string? Name, int? Easy, int? Hard, int? Race);

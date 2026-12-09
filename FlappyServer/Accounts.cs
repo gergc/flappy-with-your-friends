@@ -36,6 +36,12 @@ public class Accounts
         /// <summary>Id of the equipped bird skin (see Skins.cs).</summary>
         public string Skin { get; set; } = Skins.DefaultId;
         public BirdAccessory Accessories { get; set; }
+        public long Coins { get; set; }
+        public long CoinPipes { get; set; }
+        public string[] OwnedCosmetics { get; set; } = [];
+        public BirdAccessory EquippedCosmetics { get; set; }
+        public string Theme { get; set; } = Customization.ClassicTheme;
+        public HashSet<Guid> CoinAwardIds { get; set; } = [];
         /// <summary>
         /// Admins get the red force-start buttons and the Admin menu. Seeded
         /// for the default admins below (on load AND signup) and granted to
@@ -70,12 +76,18 @@ public class Accounts
 
     /// <summary>Level/skin snapshot for one account (what /api/auth/me serves).</summary>
     public sealed record Profile(string Name, int Level, long Xp, long XpIntoLevel, long XpForNextLevel,
-        string Skin, bool Admin, BirdAccessory Accessories, bool Banned = false);
+        string Skin, bool Admin, BirdAccessory Accessories, bool Banned = false,
+        BirdAccessory EquippedCosmetics = BirdAccessory.None)
+    {
+        public BirdAccessory VisibleAccessories => Accessories | EquippedCosmetics;
+    }
+    public sealed record Wallet(long Coins, string[] Owned, BirdAccessory Equipped, string Theme);
     public sealed record UserPage(IReadOnlyList<Profile> Users, int Page, int Pages, int Total);
     public sealed record LevelEntry(string Name, int Level, long Xp, bool Admin = false);
 
     /// <summary>Result of crediting one run's XP to an account.</summary>
-    public sealed record XpAward(int Score, long XpGained, int LevelBefore, int LevelAfter, long Xp, long XpIntoLevel, long XpForNextLevel)
+    public sealed record XpAward(int Score, long XpGained, int LevelBefore, int LevelAfter, long Xp, long XpIntoLevel,
+        long XpForNextLevel, long CoinsGained = 0)
     {
         public bool LevelUp => LevelAfter > LevelBefore;
     }
@@ -436,22 +448,100 @@ public class Accounts
     /// Credit a completed run to the account (server-authoritative: only ever
     /// called with the session-resolved name). Returns null for guests.
     /// </summary>
-    public XpAward? AwardXp(string? name, int score)
+    public XpAward? AwardXp(string? name, int score, Guid? coinAwardId = null, bool multiplayer = false, bool earnsXp = true)
     {
         name = CleanName(name);
         if (name.Length == 0 || score < 0) return null;
         lock (_lock)
         {
-            if (!_accounts.TryGetValue(name, out var acc)) return null;
-            var before = LevelForXp(acc.Xp);
-            var gained = XpForRun(score);
-            acc.Xp = Math.Min(long.MaxValue / 2, acc.Xp + gained);   // absurd cap: never overflow
+            if (!_accounts.TryGetValue(name, out var acc) || acc.Banned) return null;
+            try
+            {
+                if (coinAwardId is Guid id && (_store is RelationalStore rows
+                    ? rows.Query(db => db.CoinAwardReceipts.Any(receipt => receipt.Id == id))
+                    : acc.CoinAwardIds.Contains(id))) return null;
+            }
+            catch { return null; }
+
+            var previousXp = acc.Xp;
+            var previousCoins = acc.Coins;
+            var previousPipes = acc.CoinPipes;
+            var before = LevelForXp(previousXp);
+            var gained = earnsXp ? XpForRun(score) : 0;
+            acc.Xp = Math.Min(long.MaxValue / 2, previousXp + gained);
+            if (coinAwardId is Guid awardId)
+            {
+                var pipes = Math.Min(score, Leaderboard.MaxScore);
+                acc.CoinPipes = Math.Min(long.MaxValue / 2, previousPipes + pipes);
+                var milestones = acc.CoinPipes / Customization.PipesPerMilestone
+                    - previousPipes / Customization.PipesPerMilestone;
+                var runCoins = (multiplayer ? 3 : 2) + Math.Min(pipes, 20);
+                acc.Coins = Math.Min(MaxEditableXp, previousCoins + runCoins + milestones * Customization.MilestoneCoins);
+                if (_store is not RelationalStore) acc.CoinAwardIds.Add(awardId);
+            }
+            if (!Save(acc, coinAwardId: coinAwardId))
+            {
+                acc.Xp = previousXp;
+                acc.Coins = previousCoins;
+                acc.CoinPipes = previousPipes;
+                if (coinAwardId is Guid failedId) acc.CoinAwardIds.Remove(failedId);
+                return null;
+            }
             var after = LevelForXp(acc.Xp);
-            Save(acc);
             return new XpAward(score, gained, before, after, acc.Xp, acc.Xp - XpForLevel(after),
-                after >= MaxLevel ? 0 : XpToNext(after));
+                after >= MaxLevel ? 0 : XpToNext(after), acc.Coins - previousCoins);
         }
     }
+
+    public Wallet? GetWallet(string name)
+    {
+        lock (_lock)
+            return _accounts.TryGetValue(name, out var acc) && !acc.Banned ? MakeWallet(acc) : null;
+    }
+
+    public (Wallet? Wallet, string? Error) ChangeCustomization(string name, string? id, string? action)
+    {
+        var item = Customization.Find(id);
+        if (item is null) return (null, "Unknown customization item.");
+        lock (_lock)
+        {
+            if (!_accounts.TryGetValue(name, out var acc) || acc.Banned) return (null, "Sign in to customize.");
+            var owned = item.Price == 0 || acc.OwnedCosmetics.Contains(item.Id);
+            var previous = MakeWallet(acc);
+            switch (action)
+            {
+                case "buy":
+                    if (owned) return (previous, null);
+                    if (acc.Coins < item.Price) return (null, "You need more coins for that item.");
+                    acc.Coins -= item.Price;
+                    acc.OwnedCosmetics = [.. acc.OwnedCosmetics, item.Id];
+                    break;
+                case "equip" when owned && item.Slot == "theme":
+                    acc.Theme = item.Id;
+                    break;
+                case "equip" when owned:
+                    foreach (var option in Customization.Items.Where(option => option.Slot == item.Slot))
+                        acc.EquippedCosmetics &= ~option.Accessory;
+                    acc.EquippedCosmetics |= item.Accessory;
+                    break;
+                case "remove" when owned && item.Slot != "theme":
+                    acc.EquippedCosmetics &= ~item.Accessory;
+                    break;
+                case "equip" or "remove":
+                    return (null, "That item is unavailable.");
+                default:
+                    return (null, "Unknown customization action.");
+            }
+            if (Save(acc)) return (MakeWallet(acc), null);
+            acc.Coins = previous.Coins;
+            acc.OwnedCosmetics = previous.Owned;
+            acc.EquippedCosmetics = previous.Equipped;
+            acc.Theme = previous.Theme;
+            return (null, "Could not save your customization. Try again.");
+        }
+    }
+
+    private static Wallet MakeWallet(Account acc) => new(acc.Coins, acc.OwnedCosmetics, acc.EquippedCosmetics, acc.Theme);
 
     /// <summary>
     /// Equip a skin, verified server-side: it must exist in the catalog, the
@@ -495,7 +585,7 @@ public class Accounts
             acc.Xp - XpForLevel(level),
             level >= MaxLevel ? 0 : XpToNext(level),
             ResolveSkin(acc.Skin, acc.Accessories),
-            acc.Admin, acc.Accessories, acc.Banned);
+            acc.Admin, acc.Accessories, acc.Banned, acc.EquippedCosmetics);
     }
 
     private void TrimSessions(Account acc)
@@ -563,6 +653,8 @@ public class Accounts
                     {
                         Name = a.Name, PasswordHash = a.PasswordHash, Xp = a.Xp, Admin = a.Admin || IsDefaultAdmin(a.Name),
                         Banned = a.Banned ?? false, Accessories = accessories, Skin = ResolveSkin(a.Skin, accessories),
+                        Coins = a.Coins, CoinPipes = a.CoinPipes, OwnedCosmetics = a.OwnedCosmetics,
+                        EquippedCosmetics = (BirdAccessory)a.EquippedCosmetics, Theme = a.Theme,
                         Sessions = sessions[a.Name].Select(s => new Session { TokenHash = s.TokenHash, CreatedUtc = s.CreatedUtc }).ToList()
                     });
                 }
@@ -591,6 +683,12 @@ public class Accounts
                     // falls back to the default bird rather than stranding it.
                     Skin = ResolveSkin(acc.Skin, accessories),
                     Accessories = accessories,
+                    Coins = acc.Coins,
+                    CoinPipes = acc.CoinPipes,
+                    OwnedCosmetics = acc.OwnedCosmetics,
+                    EquippedCosmetics = acc.EquippedCosmetics,
+                    Theme = acc.Theme,
+                    CoinAwardIds = acc.CoinAwardIds,
                     Admin = admin,
                     Banned = acc.Banned,
                 };
@@ -601,7 +699,7 @@ public class Accounts
         catch when (_store.IsFixture) { /* corrupt or unreadable fixture: start fresh rather than crash */ }
     }
 
-    private bool Save(Account? changed = null, string? oldName = null, bool sessionsChanged = false)
+    private bool Save(Account? changed = null, string? oldName = null, bool sessionsChanged = false, Guid? coinAwardId = null)
     {
         try
         {
@@ -610,7 +708,9 @@ public class Accounts
                 var account = new FlappyAccount
                 {
                     Name = changed.Name, PasswordHash = changed.PasswordHash, Xp = changed.Xp, Skin = changed.Skin,
-                    Admin = changed.Admin, Accessories = (int)changed.Accessories, Banned = changed.Banned
+                    Admin = changed.Admin, Accessories = (int)changed.Accessories, Banned = changed.Banned,
+                    Coins = changed.Coins, CoinPipes = changed.CoinPipes, OwnedCosmetics = changed.OwnedCosmetics,
+                    EquippedCosmetics = (int)changed.EquippedCosmetics, Theme = changed.Theme
                 };
                 var sessions = changed.Sessions.Select((session, index) => new FlappySession
                 {
@@ -618,6 +718,7 @@ public class Accounts
                 }).ToList();
                 rows.Save(db =>
                 {
+                    if (coinAwardId is Guid id) db.CoinAwardReceipts.Add(new CoinAwardReceipt { Id = id });
                     var accounts = rows.Accounts.StageChanges(db,[account],oldName == null ? [] : [oldName]);
                     if (!sessionsChanged) return accounts;
                     var removed = db.FlappySessions.Where(s => s.Account == changed.Name || s.Account == oldName)

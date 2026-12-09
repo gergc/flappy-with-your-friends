@@ -9,4 +9,8 @@ public enum BirdAccessory
     Liopleurodon = 4,
     Bacon = 8,
     Coffee = 16,
+    CloudCap = 32,
+    BerryBeanie = 64,
+    FlightGoggles = 128,
+    Stardust = 256,
 }

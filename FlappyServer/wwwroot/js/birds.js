@@ -22,8 +22,9 @@ const palettes = {
 const models = new Map(), portrait = new Map();
 const WING_POSES_PER_RADIAN = 8;
 const DETROIT_CAP = 1, MAGIC_WAND = 2, BACON = 8, COFFEE = 16;
+const CLOUD_CAP = 32, BERRY_BEANIE = 64, FLIGHT_GOGGLES = 128, STARDUST = 256;
 const HELD_ACCESSORIES = MAGIC_WAND | BACON | COFFEE;
-const MESH_ACCESSORIES = DETROIT_CAP | HELD_ACCESSORIES;
+const MESH_ACCESSORIES = DETROIT_CAP | HELD_ACCESSORIES | CLOUD_CAP | BERRY_BEANIE | FLIGHT_GOGGLES | STARDUST;
 export const LIOPLEURODON = 4;
 // The Liopleurodon accessory no longer replaces the bird on its own: it
 // unlocks the matching "Special" skin (see Skins.cs), which the player can
@@ -142,6 +143,20 @@ function buildBird(id, admin, accessories) {
     ? ['#286a6b', '#327d7c', '#327778', '#e9ce94'] : palettes[id];
   const hinges = [];
   const mesh = makeMesh(m => {
+    if (accessories & STARDUST) {
+      for (const [x, y, size] of [[-23, 0, 2.7], [-29, -3, 1.8], [-34, 2, 1.2]]) {
+        m.oval(x, y, 1, size, size * 0.52, 0.6, '#ffdf75', 0, 4, 8);
+        m.oval(x, y, 1, size * 0.44, size * 1.2, 0.6, '#ffe6a1', 0, 4, 8);
+      }
+    }
+    const drawEye = (x, y, z, pale) => {
+      eye(m, x, y, z, pale);
+      if (accessories & FLIGHT_GOGGLES) {
+        m.oval(x, y, z + 0.4, 3.8, 2.8, 1.4, '#432f33');
+        m.oval(x, y, z + 1.5, 2.7, 1.9, 0.6, '#55d9e1');
+        m.oval(x - 0.7, y - 0.6, z + 2, 1.1, 0.38, 0.3, '#e1fbff', -0.3);
+      }
+    };
     const hingedWing = (x, y, z, draw, mirror = true, holdAccessory = true) => {
       const start = m.vertices.length;
       draw();
@@ -166,9 +181,16 @@ function buildBird(id, admin, accessories) {
     };
 
     const [headX, headY] = liopleurodon ? [11, -6] : crownSeats[id] ?? [7, -14];
-    const cap = Boolean(accessories & DETROIT_CAP);
-    if (admin) crown(m, headX, headY - (cap ? 6 : 0));
-    if (cap) baseballCap(m, headX, headY);
+    const hat = accessories & (CLOUD_CAP | BERRY_BEANIE | DETROIT_CAP);
+    if (admin) crown(m, headX, headY - (accessories & BERRY_BEANIE ? 9 : hat ? 6 : 0));
+    if (accessories & CLOUD_CAP) {
+      m.oval(headX, headY - 1.5, 0, 7.4, 4.5, 6.1, '#82c5f5');
+      m.oval(headX + 5.2, headY + 0.5, 0, 7.4, 0.9, 5.3, '#e4f6ff');
+    } else if (accessories & BERRY_BEANIE) {
+      m.oval(headX, headY - 1.5, 0, 6.8, 5.3, 6, '#b13869');
+      m.oval(headX, headY + 0.8, 0, 7.1, 2.1, 6.3, '#e97292');
+      m.oval(headX, headY - 6.5, 0, 2.9, 2.7, 2.8, '#ffc5d1');
+    } else if (hat) baseballCap(m, headX, headY);
     if (liopleurodon) {
       m.wedge([-10, -2, -3], [-10, -3, 3], [-9, 4, 0], [-21, 0, 0], body);
       m.oval(-4, 0, 0, 13, 6.5, 6, body, -0.12, 6, 10);
@@ -185,7 +207,7 @@ function buildBird(id, admin, accessories) {
         m.wedge([x - 0.6, 0.6, 3.5], [x + 0.6, 0.6, 3.5],
           [x, 0.6, 2.9], [x, 2, 3.5], '#fff3de');
       }
-      eye(m, 10, -3.2, 4.6, true);
+      drawEye(10, -3.2, 4.6, true);
       return;
     }
     if (id === 'goose') {
@@ -199,7 +221,7 @@ function buildBird(id, admin, accessories) {
       m.oval(8, -12, 0, 3.3, 7.5, 3.3, head, -0.12);
       m.oval(10, -17, 0, 5.5, 4.7, 4.3, head, 0, 9, 20);
       bill(m, 14, -15, 7.5, 2.6, beak, 1);
-      eye(m, 11, -18, 3.6, true);
+      drawEye(11, -18, 3.6, true);
       for (const z of [-2, 3]) {
         m.oval(-2, 11, z, 1.2, 3, 1.1, beak, -0.25, 4, 7);
         m.wedge([-3, 14, z - 1.7], [-3, 14, z + 1.7], [-2, 12, z],
@@ -215,7 +237,7 @@ function buildBird(id, admin, accessories) {
       m.oval(6, -7, 0, 3.5, ostrich ? 14 : 10, 3, head, 0.18);
       m.oval(8, ostrich ? -18 : -15, 0, 5, 5, 4, head);
       const eyeY = ostrich ? -19 : -16;
-      eye(m, 10, eyeY, 3.5, ostrich);
+      drawEye(10, eyeY, 3.5, ostrich);
       bill(m, 10, eyeY + 3, 7, 2, beak);
       for (const z of [-2, 3]) {
         m.oval(-2, 12, z, 1.4, 7, 1.1, ostrich ? head : '#a18c83', -0.25, 4, 7);
@@ -236,7 +258,7 @@ function buildBird(id, admin, accessories) {
       bill(m, 12, -8, 18, 2, beak, -1);
       hingedWing(4, 0, 3, () => m.wedge([4, 0, 3], [-11, 3, 8], [-17, 13, 5], [-14, -8, 15], wing), false);
       hingedWing(4, -1, -2, () => m.wedge([4, -1, -2], [-9, 3, -8], [-17, 4, -13], [-11, -7, -15], '#52516d'), false);
-      eye(m, 10, -11, 2.5);
+      drawEye(10, -11, 2.5);
       return;
     }
 
@@ -274,7 +296,7 @@ function buildBird(id, admin, accessories) {
     if (id === 'falcon') m.oval(9, -4, 5, 2.3, 4.5, 2, '#424965', -0.28, 4, 8);
     if (id === 'eagle') m.oval(5, -2, 3, 5.5, 4.5, 4.4, '#f8efd5', 0.3, 4, 9);
     bill(m, hx + 5, hy + 3, seabird ? 12 : id === 'raven' ? 10 : raptor ? 7 : 8, classic ? 5 : 4, beak, raptor ? 4 : 0);
-    eye(m, hx + 2, hy - 1, classic ? 7.5 : 6.2, classic || seabird);
+    drawEye(hx + 2, hy - 1, classic ? 7.5 : 6.2, classic || seabird);
   });
   return { mesh, hinges, poses: new Map([[0, mesh]]) };
 }
@@ -331,7 +353,7 @@ export function drawBirdSprite(ctx, skin, admin = false, accessories = 0) {
   // Tall-crown birds shrink so the crown fits; the liopleurodon model has no
   // crown seat, so its lookup simply comes up empty.
   const tallCrown = (crownSeats[skin]?.[1] ?? 0) <= -17;
-  const scale = admin && (tallCrown || (accessories & DETROIT_CAP))
+  const scale = admin && (tallCrown || (accessories & (DETROIT_CAP | CLOUD_CAP | BERRY_BEANIE)))
     ? 0.6 : accessories & MESH_ACCESSORIES ? 0.72 : 0.84;
   ctx.save();
   ctx.rotate(-0.06);

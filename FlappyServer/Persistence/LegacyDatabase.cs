@@ -126,7 +126,9 @@ internal sealed class LegacyDatabase : IDisposable
         ["CrewRecords"] = Map("flappy_crews", "crew"),
         ["Gameplay"] = Map("flappy_gameplay", "mode"),
         ["Accounts"] = """
-            INSERT INTO flappy_accounts SELECT * FROM json_populate_recordset(NULL::flappy_accounts, @snapshot::json);
+            INSERT INTO flappy_accounts ("Name", "PasswordHash", "Xp", "Skin", "Accessories", "Admin", "Banned")
+            SELECT "Name", "PasswordHash", "Xp", "Skin", "Accessories", "Admin", "Banned"
+            FROM json_populate_recordset(NULL::flappy_accounts, @snapshot::json);
             INSERT INTO flappy_sessions
             SELECT a.value->>'Name', s.ordinality, s.value->>'TokenHash', (s.value->>'CreatedUtc')::timestamptz
             FROM json_array_elements(@snapshot::json) a
