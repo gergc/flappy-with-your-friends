@@ -28,44 +28,118 @@
       <div class="stat-plate" title="Flaps registered on this server, all time">🐦 <span id="stat-flap-count">…</span> flaps</div>
     </div>
 
-    <h1 class="title" aria-label="Flappy With Your Friends">FLAPPY WITH<br>YOUR FRIENDS</h1>
-    <p class="byline">a game by matt and greg</p>
-    <!-- level + XP plate (signed-in accounts only; level is account-bound) -->
-    <div id="level-plate" hidden>
-      <span id="level-badge">LV 0</span>
-      <div id="xp-bar"><div id="xp-fill"></div></div>
-      <span id="xp-text">0 / 100 XP</span>
-    </div>
-    <div id="main-menu-buttons" class="menu-buttons">
-      <button id="btn-sp" class="glossy">Single Player</button>
-      <button id="btn-mp" class="glossy" aria-controls="multiplayer" aria-expanded="false">Multiplayer</button>
-      <button id="btn-skins" class="glossy alt">Skins</button>
-      <button id="btn-lb" class="glossy alt">Leaderboard</button>
-      <button id="btn-settings" class="glossy alt">Settings</button>
-      <!-- admins only: red so it reads as an admin-only control -->
-      <button id="btn-admin" class="glossy danger" hidden>Admin</button>
-    </div>
-    <section id="multiplayer" aria-labelledby="mp-title" hidden>
-      <header class="mp-header">
-        <h2 id="mp-title">Multiplayer</h2>
-        <button id="btn-mp-back" class="glossy alt mp-button">Back</button>
-      </header>
-      <p id="mp-player"></p>
-      <div class="menu-buttons mp-choices">
-        <button id="btn-quick-play" class="glossy">Unranked Quick Play</button>
-        <button id="btn-ranked" class="glossy ranked">Competitive 1v1</button>
-      </div>
-      <section class="mp-directory" aria-labelledby="mp-directory-title">
-        <div class="mp-header">
-          <h3 id="mp-directory-title">Lobby Browser</h3>
-          <button id="btn-create-lobby" class="glossy mp-button">Create Lobby</button>
+    <header class="menu-brand">
+      <h1 class="title" aria-label="Flappy With Your Friends">FLAPPY WITH<br>YOUR FRIENDS</h1>
+      <p class="byline">a game by matt and greg</p>
+    </header>
+
+    <main id="menu-content">
+      <div id="main-menu-buttons">
+        <div id="level-plate" hidden>
+          <span id="level-badge">LV 0</span>
+          <div id="xp-bar"><div id="xp-fill"></div></div>
+          <span id="xp-text">0 / 100 XP</span>
         </div>
-        <p id="mp-message" class="mp-message" role="status" hidden></p>
-        <p id="mp-list-status">Loading lobbies…</p>
-        <ul id="mp-lobbies" aria-label="Unranked lobbies"></ul>
+        <nav class="menu-choices" aria-label="Main menu">
+          <button id="btn-sp" class="glossy" aria-controls="solo">Single Player</button>
+          <button id="btn-mp" class="glossy" aria-controls="multiplayer">Multiplayer</button>
+          <button id="btn-skins" class="glossy alt" aria-controls="skins">Skins</button>
+          <button id="btn-lb" class="glossy alt" aria-controls="leaderboard">Leaderboard</button>
+          <button id="btn-settings" class="glossy alt" aria-controls="settings">Settings</button>
+        </nav>
+      </div>
+
+      <section id="solo" aria-labelledby="solo-title" hidden>
+        <header class="menu-heading">
+          <h2 id="solo-title">Single Player</h2>
+          <button id="btn-sp-back" class="glossy alt menu-button">Back</button>
+        </header>
+        <div class="menu-choices">
+          <button id="btn-sp-easy" class="glossy" type="button">Easy</button>
+          <button id="btn-sp-hard" class="glossy ranked" type="button">Hard</button>
+        </div>
       </section>
-    </section>
-    <button id="btn-mute" class="glossy alt" title="Mute" aria-label="Mute">🔊</button>
+
+      <section id="multiplayer" aria-labelledby="mp-title" hidden>
+        <header class="menu-heading">
+          <h2 id="mp-title">Multiplayer</h2>
+          <button id="btn-mp-back" class="glossy alt menu-button">Back</button>
+        </header>
+        <p id="mp-player"></p>
+        <div class="menu-choices">
+          <button id="btn-quick-play" class="glossy">Unranked Quick Play</button>
+          <button id="btn-ranked" class="glossy ranked">Competitive 1v1</button>
+        </div>
+        <section class="menu-card" aria-labelledby="mp-directory-title">
+          <div class="menu-heading">
+            <h3 id="mp-directory-title">Lobby Browser</h3>
+            <button id="btn-create-lobby" class="glossy menu-button">Create Lobby</button>
+          </div>
+          <p id="mp-message" class="mp-message" role="status" hidden></p>
+          <p id="mp-list-status">Loading lobbies…</p>
+          <ul id="mp-lobbies" aria-label="Unranked lobbies"></ul>
+        </section>
+      </section>
+
+      <section id="skins" aria-labelledby="skins-title" hidden>
+        <header class="menu-heading">
+          <h2 id="skins-title">Bird Skins</h2>
+          <button id="btn-skins-back" class="glossy alt menu-button">Back</button>
+        </header>
+        <p id="skins-hint"></p>
+        <div id="skin-list"></div>
+      </section>
+
+      <section id="leaderboard" aria-labelledby="leaderboard-title" hidden>
+        <header class="menu-heading">
+          <h2 id="leaderboard-title">Leaderboard</h2>
+          <button id="btn-lb-back" class="glossy alt menu-button">Back</button>
+        </header>
+        <div class="menu-card">
+          <div id="lb-categories" role="group" aria-label="Leaderboard categories">
+            <button type="button" class="glossy alt menu-button" data-category="all" aria-pressed="true">All-Time</button>
+            <button type="button" class="glossy alt menu-button" data-category="level" aria-pressed="false">Level</button>
+            <button type="button" class="glossy alt menu-button" data-category="single-player-easy" aria-pressed="false">Single Player - Easy</button>
+            <button type="button" class="glossy alt menu-button" data-category="single-player-hard" aria-pressed="false">Single Player - Hard</button>
+            <button type="button" class="glossy alt menu-button" data-category="multiplayer" aria-pressed="false">Multiplayer Race</button>
+            <button type="button" class="glossy alt menu-button" data-category="competitive" aria-pressed="false">Competitive</button>
+            <button type="button" class="glossy alt menu-button" data-category="endurance" aria-pressed="false">Endurance</button>
+          </div>
+          <p id="lb-status" role="status" hidden></p>
+          <ol id="lb-list" aria-label="Rankings" tabindex="0" hidden></ol>
+        </div>
+      </section>
+
+      <section id="settings" aria-labelledby="settings-title" hidden>
+        <header class="menu-heading">
+          <h2 id="settings-title">Settings</h2>
+          <button id="btn-settings-back" class="glossy alt menu-button">Back</button>
+        </header>
+        <div class="menu-card settings-box">
+          <label for="vol-music">Music</label>
+          <input id="vol-music" type="range" min="0" max="100" step="1">
+          <span id="vol-music-val">100</span>
+
+          <label for="vol-sfx">Sound effects</label>
+          <input id="vol-sfx" type="range" min="0" max="100" step="1">
+          <span id="vol-sfx-val">100</span>
+
+          <label for="fps-toggle" id="fps-label">FPS counter</label>
+          <button id="fps-toggle" class="glossy alt menu-button" aria-labelledby="fps-label" type="button">On</button>
+
+          <label for="live-toggle" id="live-label">Live scores</label>
+          <button id="live-toggle" class="glossy alt menu-button" aria-labelledby="live-label" type="button">On</button>
+
+          <label for="flap-toggle" id="flap-label">Flap sounds</label>
+          <button id="flap-toggle" class="glossy alt menu-button" aria-labelledby="flap-label" type="button">On</button>
+        </div>
+      </section>
+    </main>
+
+    <div class="menu-corner">
+      <button id="btn-admin" class="glossy menu-button" aria-controls="admin" hidden><span aria-hidden="true">♛</span> Admin</button>
+      <button id="btn-mute" class="glossy alt" title="Mute" aria-label="Mute">🔊</button>
+    </div>
 
     <!-- global chat (menu only) -->
     <button id="chat-toggle" class="glossy" title="Chat" aria-label="Open chat">💬</button>
@@ -82,16 +156,6 @@
     </div>
   </div>
 
-  <!-- ============ solo difficulty ============ -->
-  <div id="solo" class="screen" hidden>
-    <h1 class="title small">SINGLE PLAYER</h1>
-    <div class="menu-buttons">
-      <button id="btn-sp-easy" class="glossy" type="button">Easy</button>
-      <button id="btn-sp-hard" class="glossy" type="button">Hard</button>
-      <button id="btn-sp-back" class="glossy alt" type="button">Back</button>
-    </div>
-  </div>
-
   <!-- ============ game screen ============ -->
   <div id="game" class="screen" hidden>
     <div id="field-wrap">
@@ -99,7 +163,7 @@
       <canvas id="cv" aria-label="Game field"></canvas>
       <div class="game-corner">
         <span id="game-mode" aria-live="polite"></span>
-        <button id="btn-menu" title="Back to menu">Menu</button>
+        <button id="btn-menu" class="glossy alt menu-button" title="Back to menu">Menu</button>
       </div>
       <div id="coop-controls" hidden>
         <span id="coop-status" aria-live="polite"></span>
@@ -115,20 +179,21 @@
            copy of it instead (this one hides while an overlay is up). -->
       <button id="btn-join-next" class="glossy alt join-float" hidden>Join next game</button>
 
-      <!-- Round results center over the playfield on larger viewports. -->
-      <div id="results" class="screen round-screen" hidden>
-        <div class="round-panel">
-          <h1 class="title small">ROUND OVER</h1>
+      <section id="results" class="round-screen" aria-labelledby="results-title" hidden>
+        <div class="round-panel menu-card">
+          <header class="menu-heading round-heading">
+            <h2 id="results-title">Round Over</h2>
+          </header>
           <p id="team-result" hidden></p>
-          <ol id="standings"></ol>
+          <ol id="standings" class="round-players" aria-label="Round standings"></ol>
           <p class="round-hint" id="results-hint" aria-live="polite"></p>
           <label class="round-mode">Mode <select data-round-mode>
             <option value="race">Race</option>
             <option value="endurance">Endurance Co-op</option>
           </select></label>
-          <div class="game-actions">
-            <button id="btn-join-next-rs" class="glossy alt" hidden>Join next game</button>
-            <button id="btn-ready" class="glossy alt" aria-pressed="false">Ready</button>
+          <div class="menu-choices round-actions">
+            <button id="btn-join-next-rs" class="glossy" hidden>Join next game</button>
+            <button id="btn-ready" class="glossy" aria-pressed="false">Ready</button>
             <button id="btn-spectate-rs" class="glossy alt">Spectate</button>
             <button id="btn-settings-rs" class="glossy alt">Settings</button>
             <button id="btn-results-menu" class="glossy alt">Main Menu</button>
@@ -136,20 +201,22 @@
         </div>
         <button id="btn-force-start-rs" class="glossy danger round-admin" hidden
           title="Admin: start the round now, regardless of ready state">Force Start</button>
-      </div>
+      </section>
 
-      <div id="readyup" class="screen round-screen" hidden>
-        <div class="round-panel">
-          <h1 class="title small">READY UP</h1>
-          <div id="readyup-players" aria-label="Players"></div>
+      <section id="readyup" class="round-screen" aria-labelledby="readyup-title" hidden>
+        <div class="round-panel menu-card">
+          <header class="menu-heading round-heading">
+            <h2 id="readyup-title">Ready Up</h2>
+          </header>
+          <div id="readyup-players" class="round-players" aria-label="Lobby players"></div>
           <p class="round-hint" id="readyup-hint" aria-live="polite"></p>
           <label class="round-mode">Mode <select data-round-mode>
             <option value="race">Race</option>
             <option value="endurance">Endurance Co-op</option>
           </select></label>
-          <div class="game-actions">
-            <button id="btn-join-next-ru" class="glossy alt" hidden>Join next game</button>
-            <button id="btn-readyup" class="glossy alt" aria-pressed="false">Ready</button>
+          <div class="menu-choices round-actions">
+            <button id="btn-join-next-ru" class="glossy" hidden>Join next game</button>
+            <button id="btn-readyup" class="glossy" aria-pressed="false">Ready</button>
             <button id="btn-spectate" class="glossy alt">Spectate</button>
             <button id="btn-settings-ru" class="glossy alt">Settings</button>
             <button id="btn-readyup-menu" class="glossy alt">Main Menu</button>
@@ -157,32 +224,36 @@
         </div>
         <button id="btn-force-start-ru" class="glossy danger round-admin" hidden
           title="Admin: start the round now, regardless of ready state">Force Start</button>
-      </div>
+      </section>
 
       <!-- Competitive matchmaking: shown while the matchmaker looks for a
            lobby of nearby ratings. Replaced by the ready-up screen the moment
            a lobby is found. -->
-      <div id="matchmaking" class="screen round-screen" hidden>
-        <div class="round-panel">
-          <h1 class="title small">FINDING MATCH</h1>
+      <section id="matchmaking" class="round-screen" aria-labelledby="matchmaking-title" hidden>
+        <div class="round-panel menu-card">
+          <header class="menu-heading round-heading">
+            <h2 id="matchmaking-title">Finding Match</h2>
+          </header>
           <p class="round-hint mm-pulse" id="matchmaking-hint" aria-live="polite">Searching for opponents near your rating…</p>
           <p class="round-hint" id="matchmaking-detail"></p>
-          <div class="game-actions">
+          <div class="menu-choices round-actions">
             <button id="btn-matchmaking-menu" class="glossy alt">Cancel Search</button>
           </div>
         </div>
-      </div>
+      </section>
 
-      <section id="solo-results" class="screen" aria-labelledby="solo-results-title" hidden>
-        <div class="solo-summary">
-          <h1 id="solo-results-title">Game Over</h1>
-          <p class="solo-totals">Score: <strong id="solo-final-score">0</strong></p>
+      <section id="solo-results" class="round-screen" aria-labelledby="solo-results-title" hidden>
+        <div class="round-panel menu-card">
+          <header class="menu-heading round-heading">
+            <h2 id="solo-results-title">Game Over</h2>
+          </header>
+          <p class="solo-totals">Score <strong id="solo-final-score">0</strong></p>
           <!-- Signed-in only: personal best, the board's #1 score, and the
                player's current position. Hidden for guests and until the
                score submission's response lands. -->
-          <p id="solo-board" class="solo-totals solo-board" hidden></p>
+          <p id="solo-board" hidden></p>
           <p class="solo-retry-hint">Click or press Space to retry</p>
-          <div class="game-actions">
+          <div class="menu-choices round-actions">
             <button id="btn-solo-retry" class="glossy">Retry</button>
             <button id="btn-solo-menu" class="glossy alt">Back to Menu</button>
           </div>
@@ -195,7 +266,7 @@
     </div>
   </div>
 
-  <dialog id="create-lobby" class="lobby-dialog" aria-labelledby="create-lobby-title">
+  <dialog id="create-lobby" class="menu-dialog menu-card" aria-labelledby="create-lobby-title">
     <form id="create-lobby-form">
       <h2 id="create-lobby-title">Create Lobby</h2>
       <label class="mp-field">Game mode
@@ -209,12 +280,12 @@
         <input id="create-lobby-password" type="password" maxlength="64" autocomplete="off">
       </label>
       <div class="mp-dialog-actions">
-        <button class="glossy alt mp-button" type="button" data-lobby-cancel>Cancel</button>
-        <button class="glossy mp-button">Create Lobby</button>
+        <button class="glossy alt menu-button" type="button" data-lobby-cancel>Cancel</button>
+        <button class="glossy menu-button" type="submit">Create Lobby</button>
       </div>
     </form>
   </dialog>
-  <dialog id="join-private" class="lobby-dialog" aria-labelledby="join-private-title">
+  <dialog id="join-private" class="menu-dialog menu-card" aria-labelledby="join-private-title">
     <form id="join-private-form">
       <h2 id="join-private-title">Join Private Lobby</h2>
       <p id="join-private-error" class="mp-message" role="alert" hidden></p>
@@ -222,42 +293,13 @@
         <input id="join-private-password" type="password" maxlength="64" autocomplete="off" required>
       </label>
       <div class="mp-dialog-actions">
-        <button class="glossy alt mp-button" type="button" data-lobby-cancel>Cancel</button>
-        <button class="glossy mp-button">Join Lobby</button>
+        <button class="glossy alt menu-button" type="button" data-lobby-cancel>Cancel</button>
+        <button class="glossy menu-button">Join Lobby</button>
       </div>
     </form>
   </dialog>
 
-  <!-- ============ leaderboard ============ -->
-  <div id="leaderboard" class="screen" hidden>
-    <h1 class="title small">LEADERBOARD</h1>
-    <div id="lb-categories" role="group" aria-label="Leaderboard categories">
-      <button type="button" data-category="all" aria-pressed="true">All-Time</button>
-      <button type="button" data-category="level" aria-pressed="false">Level</button>
-      <button type="button" data-category="single-player-easy" aria-pressed="false">Single Player - Easy</button>
-      <button type="button" data-category="single-player-hard" aria-pressed="false">Single Player - Hard</button>
-      <button type="button" data-category="multiplayer" aria-pressed="false">Multiplayer Race</button>
-      <button type="button" data-category="competitive" aria-pressed="false">Competitive</button>
-      <button type="button" data-category="endurance" aria-pressed="false">Endurance</button>
-    </div>
-    <p id="lb-status" role="status" hidden></p>
-    <ol id="lb-list" aria-label="Rankings" tabindex="0" hidden></ol>
-    <div class="menu-buttons">
-      <button id="btn-lb-back" class="glossy">Back</button>
-    </div>
-  </div>
-
-  <!-- ============ bird skins (customization) ============ -->
-  <div id="skins" class="screen" hidden>
-    <h1 class="title small">BIRD SKINS</h1>
-    <p id="skins-hint" class="foot">earn XP by flying — longer runs earn more</p>
-    <div id="skin-list"></div>
-    <div class="menu-buttons">
-      <button id="btn-skins-back" class="glossy">Back</button>
-    </div>
-  </div>
-
-  <!-- ============ admin menu (admins only — the red button on the main screen) ============ -->
+  <!-- ============ admin menu ============ -->
   <div id="admin" class="screen" hidden>
     <div class="admin-shell">
       <header class="admin-header">
@@ -356,34 +398,7 @@
   <!-- transient notification (XP earned / level up), floats above everything -->
   <div id="toast" role="status" hidden></div>
 
-  <!-- ============ settings overlay ============ -->
-  <div id="settings" class="overlay" hidden>
-    <h1 class="title small">SETTINGS</h1>
-    <div class="settings-box">
-      <label for="vol-music">Music</label>
-      <input id="vol-music" type="range" min="0" max="100" step="1">
-      <span id="vol-music-val">100</span>
-
-      <label for="vol-sfx">Sound effects</label>
-      <input id="vol-sfx" type="range" min="0" max="100" step="1">
-      <span id="vol-sfx-val">100</span>
-
-      <label for="fps-toggle">FPS counter</label>
-      <button id="fps-toggle" class="glossy alt small">On</button>
-      <span></span>
-
-      <label for="live-toggle">Live scores</label>
-      <button id="live-toggle" class="glossy alt small">On</button>
-      <span></span>
-
-      <label for="flap-toggle">Flap sounds</label>
-      <button id="flap-toggle" class="glossy alt small" title="Mute the bird flap noise">On</button>
-      <span></span>
-    </div>
-    <div class="menu-buttons">
-      <button id="btn-settings-back" class="glossy">Back</button>
-    </div>
-  </div>
+  <dialog id="game-settings" class="menu-dialog menu-card" aria-labelledby="settings-title"></dialog>
 
   <!-- ============ account sign-in / sign-up overlay ============ -->
   <div id="auth" class="overlay" hidden>

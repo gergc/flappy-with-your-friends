@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 const modeName = mode => mode === 'endurance' ? 'Endurance Co-op' : 'Race';
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
-export function initMultiplayer({ enter, play, back }) {
+export function initMultiplayer({ enter, play }) {
   const panel = $('multiplayer');
   const list = $('mp-lobbies');
   const create = $('create-lobby');
@@ -58,7 +58,7 @@ export function initMultiplayer({ enter, play, back }) {
     details.append(summary, values);
     const join = document.createElement('button');
     join.type = 'button';
-    join.className = 'glossy alt mp-button';
+    join.className = 'glossy alt menu-button';
     join.disabled = isFull;
     join.dataset.lobby = lobby.id;
     join.textContent = isFull ? 'Full' : lobby.private ? 'Enter Password' : lobby.inProgress ? 'Join as Spectator' : 'Join Lobby';
@@ -99,12 +99,6 @@ export function initMultiplayer({ enter, play, back }) {
     }
   }
 
-  $('btn-mp-back').addEventListener('click', back);
-  panel.addEventListener('keydown', event => {
-    if (event.key !== 'Escape') return;
-    event.preventDefault();
-    back();
-  });
   $('btn-quick-play').addEventListener('click', () => play(false));
   $('btn-ranked').addEventListener('click', () => play(true));
   $('btn-create-lobby').addEventListener('click', () => {
@@ -143,7 +137,6 @@ export function initMultiplayer({ enter, play, back }) {
 
   return (message = '', retryLobby = null) => {
     enter();
-    if (!message) panel.scrollTop = 0;
     showStatus(retryLobby ? '' : message);
     refresh();
     if (retryLobby) askPassword(retryLobby, message);

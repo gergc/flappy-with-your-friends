@@ -6,10 +6,13 @@ body { background: #123; }
 [hidden] { display: none !important; }
 
 /* ---------- menu ---------- */
-#menu, #solo {
+#menu {
+  --menu-chat-width: clamp(260px, 27vw, 330px);
+  display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  justify-items: center; align-items: start; gap: clamp(12px, 3vh, 24px);
+  padding: clamp(30px, 6vh, 58px) 12px 30px;
   background: linear-gradient(#8ed6df, #c9eef2 70%, #dfe8c8 100%);
 }
-
 #menu-world, #menu-birds { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 
 .title {
@@ -35,6 +38,8 @@ body { background: #123; }
   z-index: 1;
 }
 .title.small { font-size: clamp(32px, 8vmin, 64px); }
+.menu-brand { position: relative; z-index: 1; text-align: center; }
+.menu-brand .title { font-size: clamp(28px, min(9vmin, 8.6vw), 72px); }
 #menu .title.loop-colors {
   -webkit-text-stroke-color: #183e59;
   text-shadow: 0 4px 0 #183e59, 0 0 16px rgba(121,230,255,.5), 0 8px 18px rgba(0,0,0,.35);
@@ -62,14 +67,6 @@ body { background: #123; }
 }
 
 .menu-buttons { display: flex; flex-direction: column; gap: 14px; margin-top: 6vmin; z-index: 1; }
-@media (max-height: 760px) {
-  #menu > .title { font-size: clamp(36px, 10vmin, 74px); }
-  #menu .menu-buttons { gap: 12px; margin-top: 3.5vmin; }
-  #menu .menu-buttons .glossy { padding-block: 9px; }
-}
-@media (max-width: 440px) {
-  #menu > .title { font-size: clamp(32px, 10vmin, 46px); }
-}
 .glossy {
   font: 700 clamp(18px, 4vmin, 26px) "Segoe UI", sans-serif;
   color: #fff;
@@ -98,40 +95,56 @@ body { background: #123; }
 }
 .glossy.ranked:active { box-shadow: 0 1px 0 #9a6b00, 0 4px 8px rgba(0,0,0,.3); }
 
-/* ---------- title-screen multiplayer menu ---------- */
-#menu.multiplayer-open { padding: clamp(78px, 11vh, 94px) 12px 52px; }
-#menu.multiplayer-open > .title { font-size: clamp(28px, min(8vmin, 9vw), 64px); }
-#menu.multiplayer-open > .title, #menu.multiplayer-open > .byline { flex-shrink: 0; }
-#menu.multiplayer-open > #level-plate { display: none; }
-#multiplayer {
-  position: relative; z-index: 2; width: min(100%, 420px); min-height: 0;
-  margin-top: 12px; padding: 4px 6px 10px; overflow-y: auto; overscroll-behavior: contain;
+/* ---------- title-screen panels ---------- */
+#menu-content {
+  position: relative; z-index: 2; width: min(100%, 540px); min-height: 0; max-height: 100%;
+  padding: 4px 6px 14px; overflow-y: auto; overscroll-behavior: contain;
   scrollbar-width: thin; scrollbar-color: #b88037 transparent;
   color: #5b3c10;
 }
 @media (min-width: 900px) {
-  #multiplayer { width: min(420px, calc(100% - clamp(260px, 27vw, 330px) - clamp(260px, 27vw, 330px) - 40px)); }
+  #menu-content { width: min(540px, calc(100% - var(--menu-chat-width) - var(--menu-chat-width) - 40px)); }
 }
-@media (max-width: 440px) and (orientation: portrait) {
-  #menu.multiplayer-open { padding-block: 102px 94px; }
+@media (max-width: 899px) {
+  #menu { padding-bottom: 94px; }
+}
+@media (max-width: 719px) {
+  #menu { padding-top: 102px; }
 }
 @media (max-height: 480px) and (orientation: landscape) {
-  #menu.multiplayer-open { padding-block: 30px 24px; }
+  #menu { padding-top: 25px; }
+  .menu-brand .title { font-size: 28px; }
 }
-.mp-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
-#mp-title { font-size: 22px; font-weight: 900; color: #7a4a12; text-shadow: 0 1px 0 #fffbe8; }
-#mp-player, #mp-list-status { font-size: 13px; font-weight: 600; }
-#mp-player { margin-top: 4px; }
-#menu .mp-choices { width: min(100%, 244px); margin: 10px auto 14px; gap: 10px; }
-#menu .mp-choices .glossy { padding: 9px 12px; font-size: clamp(16px, 3vmin, 19px); }
-.mp-button.glossy { min-height: 36px; padding: 6px 11px; border-width: 2px; border-radius: 9px; font-size: 13px; }
-.mp-button.glossy:disabled { opacity: .55; cursor: default; }
-.mp-directory, .lobby-dialog {
-  background: linear-gradient(#fffbe8, #ffe9b8);
+.menu-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.menu-heading h2 { font-size: 23px; font-weight: 900; color: #7a4a12; text-shadow: 0 1px 0 #fffbe8; }
+.menu-heading + .menu-card { margin-top: 14px; }
+.menu-choices {
+  display: grid; gap: 12px; width: min(100%, 264px); margin: 12px auto 16px;
+}
+.menu-choices .glossy { padding: 10px 14px; font-size: clamp(16px, 3vmin, 20px); }
+@media (max-width: 440px) and (max-height: 680px) {
+  #menu { gap: 12px; padding-bottom: 88px; }
+  #main-menu-buttons .menu-choices { gap: 7px; margin-block: 8px; }
+  #main-menu-buttons .glossy { padding-block: 5px; }
+  #main-menu-buttons #level-plate { margin-bottom: 9px; }
+}
+.menu-button.glossy { min-height: 38px; padding: 6px 11px; border-width: 2px; border-radius: 9px; font-size: 13px; }
+.menu-button.glossy:disabled { opacity: .55; cursor: default; }
+.menu-card {
+  padding: 10px; background: linear-gradient(#fffbe8, #ffe9b8);
   border: 2px solid #a85a10; border-radius: 12px; color: #5b3c10;
   box-shadow: 0 3px 0 #a85a10, 0 5px 12px rgba(0,0,0,.22);
 }
-.mp-directory { padding: 10px; }
+.menu-dialog {
+  inset: 0; margin: auto; width: min(calc(100% - 28px), 410px); max-height: calc(100% - 28px);
+  padding: 18px; overflow: auto;
+}
+.menu-dialog::backdrop { background: rgba(6,26,34,.65); }
+.menu-dialog form { display: grid; gap: 13px; }
+
+/* ---------- multiplayer lobby browser ---------- */
+#mp-player, #mp-list-status { font-size: 13px; font-weight: 600; }
+#mp-player { margin-top: 4px; }
 #mp-directory-title { font-size: 17px; }
 #mp-list-status { margin-top: 10px; }
 #mp-lobbies { display: grid; gap: 8px; list-style: none; }
@@ -151,13 +164,7 @@ body { background: #123; }
 }
 .mp-lobby dd { font-variant-numeric: tabular-nums; text-align: right; }
 .mp-message { margin-block: 6px; color: #9a3022; font-weight: 700; }
-.lobby-dialog {
-  inset: 0; margin: auto; width: min(calc(100% - 28px), 380px); max-height: calc(100% - 28px);
-  padding: 18px; overflow: auto;
-}
-.lobby-dialog::backdrop { background: rgba(6,26,34,.65); }
-.lobby-dialog form, .mp-field { display: grid; gap: 6px; }
-.lobby-dialog form { gap: 13px; }
+.mp-field { display: grid; gap: 6px; }
 .mp-field, .mp-private { font-size: 14px; font-weight: 650; }
 .mp-field input, .mp-field select {
   min-height: 40px; min-width: 0; padding: 7px 9px; border: 1px solid #b88037;
@@ -181,11 +188,17 @@ body { background: #123; }
   user-select: none; pointer-events: none;
 }
 
-/* mute toggle, bottom-left just above the version badge — same glossy
-   arcade language as the menu buttons, in the cool grey "alt" palette */
+.menu-corner {
+  position: absolute; left: 12px; bottom: 40px; z-index: 3;
+  display: flex; align-items: center; gap: 10px;
+}
+.menu-corner #btn-admin {
+  min-height: 44px; padding-inline: 13px;
+  background: #ffe0a1; color: #6d380b; text-shadow: 0 1px 0 #fffbe8;
+}
+#btn-admin span { margin-right: 3px; font-size: 17px; vertical-align: -1px; }
 #btn-mute {
-  position: absolute; left: 12px; bottom: 40px; z-index: 2;
-  width: 48px; height: 48px; padding: 0;
+  width: 44px; height: 44px; padding: 0;
   font-size: 21px; line-height: 1; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
 }
@@ -197,7 +210,7 @@ body { background: #123; }
    panel; narrow screens use the 💬 tab to open it as a bottom sheet. */
 #chat {
   position: fixed; right: 14px; bottom: 14px;
-  width: clamp(260px, 27vw, 330px); height: min(58vh, 460px);
+  width: var(--menu-chat-width); height: min(58vh, 460px);
   display: flex; flex-direction: column; z-index: 5;
   background: linear-gradient(#fffbe8, #ffe9b8);
   border: 3px solid #a85a10; border-radius: 14px;
@@ -308,6 +321,11 @@ body { background: #123; }
   box-shadow: 0 3px 0 #a85a10, 0 6px 10px rgba(0,0,0,.25), inset 0 2px 3px rgba(255,255,255,.8);
   max-width: 42vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+@media (max-width: 440px) {
+  #account { max-width: calc(100% - 150px); }
+  #account-name { min-width: 0; padding-inline: 9px; }
+  #account .glossy.small { white-space: nowrap; }
+}
 
 /* ---------- main-menu live plates (top-left): users online + all-time flaps ---------- */
 /* Same cream-and-gold arcade language as the name plate and level plate:
@@ -358,12 +376,12 @@ body { background: #123; }
 /* Same cream-and-gold arcade language as the name plate: level badge,
    XP progress bar, and the raw numbers, all in one pill under the title. */
 #level-plate {
-  margin-top: 3vmin; z-index: 1;
-  display: flex; align-items: center; gap: 12px;
+  width: fit-content; max-width: 100%; margin: 2px auto 18px;
+  display: flex; align-items: center; gap: clamp(7px, 2vw, 12px);
   background: linear-gradient(#fffbe8, #ffe9b8);
   border: 3px solid #a85a10; border-radius: 999px;
   box-shadow: 0 4px 0 #a85a10, 0 8px 14px rgba(0,0,0,.25), inset 0 2px 3px rgba(255,255,255,.8);
-  padding: 8px 18px 8px 10px;
+  padding: 7px 12px 7px 8px;
 }
 #level-badge {
   font: 900 15px "Segoe UI", sans-serif; letter-spacing: 1px; color: #fff;
@@ -385,16 +403,12 @@ body { background: #123; }
 }
 #xp-text { font: 700 12px "Segoe UI", sans-serif; color: #5b3c10; white-space: nowrap; }
 
-/* ---------- bird skins page ---------- */
-#skins { background: linear-gradient(#8ed6df, #c9eef2 70%, #dfe8c8 100%); }
+/* ---------- bird skins ---------- */
+#skins-hint { margin: 10px 0; font-size: 14px; font-weight: 650; }
 #skin-list {
-  margin-top: 2.5vmin; z-index: 1;
-  display: flex; flex-wrap: wrap; justify-content: center; gap: 16px;
-  max-width: min(92vw, 760px); max-height: 56vh; overflow-y: auto;
-  padding: 6px; overscroll-behavior: contain;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 124px), 1fr)); gap: 10px;
 }
 .skin-card {
-  width: 168px;
   display: flex; flex-direction: column; align-items: center; gap: 8px;
   background: linear-gradient(#fffbe8, #ffe9b8);
   border: 3px solid #a85a10; border-radius: 14px;
@@ -404,19 +418,8 @@ body { background: #123; }
 .skin-card.equipped { border-color: #ff9d2e; background: linear-gradient(#fff6dd, #ffedc2); }
 .skin-card.locked { border-color: #987756; background: linear-gradient(#fff8eb, #f2dfc4); }
 .skin-card canvas { width: 72px; height: 72px; }
-.skin-name { font: 800 15px "Segoe UI", sans-serif; color: #5b3c10; letter-spacing: .5px; }
+.skin-name { font: 800 15px "Segoe UI", sans-serif; color: #5b3c10; text-align: center; }
 .skin-state { font: 600 12px "Segoe UI", sans-serif; color: rgba(91,60,16,.7); text-align: center; min-height: 16px; }
-.skin-equip {
-  font: 700 13px "Segoe UI", sans-serif; color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,.4);
-  background: #ff9d2e;
-  border: 2px solid #a85a10; border-radius: 10px; padding: 6px 16px; cursor: pointer;
-  box-shadow: 0 3px 0 #a85a10, 0 5px 10px rgba(0,0,0,.25);
-}
-.skin-equip:active { transform: translateY(2px); box-shadow: 0 1px 0 #a85a10, 0 2px 6px rgba(0,0,0,.25); }
-.skin-equip[disabled] {
-  background: #8fa2ad;
-  border-color: #4d5a63; box-shadow: 0 3px 0 #4d5a63; cursor: default;
-}
 
 /* ---------- admin menu ---------- */
 #admin {
@@ -527,14 +530,11 @@ body { background: #123; }
 .ustat-value { font-variant-numeric: tabular-nums; color: #5b3c10; }
 #profile .menu-buttons { margin-top: 3vmin; }
 
-/* Clickable player names: leaderboard + chat use real links (cream
-   backgrounds); the dark lobby cards and roster rows are clickable divs. */
+/* Player names in the menus and roster open a profile. */
 .name-link { color: #a85a10; text-decoration: none; cursor: pointer; }
 .name-link:hover { text-decoration: underline; color: #8a4a12; }
 .ru-name, .plist li .name { cursor: pointer; }
 .ru-name:hover, .plist li .name:hover { text-decoration: underline; }
-/* This run's flap count on the results (death) screen cards. */
-.ru-flaps { font: 600 11px "Segoe UI", sans-serif; color: #ffd27d; }
 #account-name { cursor: pointer; }
 #account-name:hover { text-decoration: underline; }
 
@@ -575,27 +575,22 @@ body { background: #123; }
   font: inherit; color: #132c35; background: #d8f4ef;
 }
 @media (pointer: coarse) { #coop-pass kbd { display: none; } }
-#coop-target, [data-round-mode] {
-  max-width: 100%; padding: 5px 8px; border-radius: 7px; border: 1px solid #71919c;
+#coop-target {
+  max-width: 135px; padding: 5px 8px; border-radius: 7px; border: 1px solid #71919c;
   color: #f3fbff; background: #193f4b; font: inherit;
 }
-#coop-target { max-width: 135px; }
-#team-result { color: #ffe28d; text-align: center; font: 800 clamp(20px, 4vmin, 32px) "Segoe UI", sans-serif; }
 /* Keep the mode visible over the ready-up and round-results overlays. */
 .game-corner {
   position: absolute; top: 10px; left: 10px; z-index: 25;
   display: flex; flex-direction: column; align-items: flex-start; gap: 6px;
   max-width: calc(50% - 34px); pointer-events: none;
 }
-#game-mode, #btn-menu {
-  font: 600 13px "Segoe UI", sans-serif; color: #fff;
-  background: rgba(0,0,0,.35); border: 1px solid rgba(255,255,255,.4);
-  border-radius: 8px;
+#game-mode {
+  padding: 4px 8px; border: 1px solid #a85a10; border-radius: 8px;
+  background: #fff3d6; color: #5b3c10; font: 700 13px "Segoe UI", sans-serif;
 }
-#game-mode { padding: 4px 8px; background: rgba(6,26,34,.85); }
 #game-mode:empty { display: none; }
-#btn-menu { padding: 6px 12px; cursor: pointer; pointer-events: auto; }
-#btn-menu:hover { background: rgba(0,0,0,.55); }
+#btn-menu { pointer-events: auto; }
 /* The spectator's "Join next game" during a LIVE round: centered on the
    field, wearing the Ready button's glossy alt skin and its 220px width so
    the two read as the same kind of control. The :active press-down keeps
@@ -615,136 +610,119 @@ body { background: #123; }
 
 #sidebar {
   width: 280px; height: 100%; overflow-y: auto;
-  background: #123540; color: #dfeff2; padding: 18px 16px;
-  border-left: 4px solid #0a222b;
+  background: linear-gradient(#fffbe8, #ffe9b8); color: #5b3c10; padding: 18px 16px;
+  border-left: 3px solid #a85a10;
 }
-#sidebar h2 { font-size: 18px; letter-spacing: 1px; text-transform: uppercase; color: #8fd6e0; margin-bottom: 12px; }
-/* Shared player list (sidebar roster + ready-up score board). Rows are
-   absolutely positioned and animate their `top`, so the live board visibly
-   reshuffles: survivors climb, dead birds sink as their scores freeze. */
+#sidebar h2 { font-size: 18px; font-weight: 900; color: #7a4a12; margin-bottom: 12px; }
+/* Live roster rows animate their position as standings change. */
 .plist { list-style: none; position: relative; }
 .plist li {
   position: absolute; left: 0; right: 0; height: 44px;
-  background: #0d2b36; border: 1px solid #1d4a5a; border-radius: 8px;
+  background: #fff7df; border: 1px solid #b88037; border-radius: 8px;
   padding: 0 10px; font-size: 15px;
   display: flex; align-items: center; gap: 8px;
   transition: top .45s cubic-bezier(.25, .9, .3, 1.1);
 }
 .plist li .bird { width: 30px; height: 30px; flex: none; }
 .plist li .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.plist li .lvl { font: 700 11px "Segoe UI", sans-serif; color: #8fd6e0; background: #123540; border: 1px solid #1d4a5a; border-radius: 999px; padding: 2px 7px; flex: none; }
-.plist li .score { color: #ffd27d; font-weight: 700; flex: none; }
-.plist li.me { border-color: #ffb534; }
+.plist li .lvl { font: 700 11px "Segoe UI", sans-serif; color: #5b3c10; background: #ffe9b8; border: 1px solid #b88037; border-radius: 999px; padding: 2px 7px; flex: none; }
+.plist li .score { color: #7a4a12; font-weight: 800; flex: none; }
+.plist li.me { border-color: #a85a10; background: #ffedc2; }
 .plist li.dead { opacity: .62; }
-.plist li.dead .score { color: #9fb6bf; }
 
 /* ---------- round menus ---------- */
-.round-screen { position: absolute; z-index: 20; background: rgba(6, 26, 34, .82); }
+.round-screen {
+  position: absolute; inset: 0; z-index: 20;
+  display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); place-items: center;
+  padding: 40px 12px 20px; background: rgba(14, 41, 50, .36);
+}
+.round-screen:has(.round-admin:not([hidden])) { padding-bottom: 64px; }
 .round-panel {
-  flex: 1; width: 100%; min-height: 0; overflow-y: auto;
-  display: flex; flex-direction: column; align-items: center; justify-content: safe center;
-  gap: 12px; padding: 54px 14px 14px;
+  width: min(100%, 448px); max-height: 100%; min-height: 0;
+  overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #b88037 transparent;
+  display: grid; gap: 12px; padding: clamp(10px, 2vmin, 18px);
 }
-.round-panel > * { flex-shrink: 0; }
-.round-panel > :is(#standings, #readyup-players) {
-  flex-shrink: 1; min-height: min(84px, 14dvh);
-  align-content: flex-start; overflow-y: auto; padding: 5px;
+.round-heading { justify-content: center; }
+.round-heading h2 { font-size: clamp(23px, 5vmin, 30px); }
+.round-hint, .solo-retry-hint { margin-inline: auto; max-width: 42ch; font-size: 14px; text-align: center; }
+.round-hint:empty { display: none; }
+.round-mode {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px;
+  font-size: 14px; font-weight: 700;
 }
-.round-hint { max-width: 38ch; color: #ffd27d; font-size: 15px; font-weight: 600; text-align: center; }
-/* Matchmaking overlay: the searching line breathes so a queued player can
-   see the matchmaker is alive even before the first detail lands. */
-.mm-pulse { animation: mm-pulse 1.6s ease-in-out infinite; }
-@keyframes mm-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
-.round-mode { display: flex; align-items: center; gap: 8px; color: #fff1ce; font-size: 15px; font-weight: 600; }
-.game-actions {
-  gap: 10px; padding-bottom: 5px;
+[data-round-mode] {
+  max-width: 100%; padding: 7px 9px; border-radius: 8px; border: 1px solid #b88037;
+  color: #5b3c10; background: #fffdfa; font: inherit;
 }
-.round-panel .game-actions {
-  display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px;
-  width: min(100%, 220px);
+.round-actions { width: min(100%, 224px); margin: 2px auto 5px; gap: 9px; }
+.round-actions .glossy, .round-admin { min-height: 42px; padding: 6px 12px; font-size: 15px; }
+.round-actions button:focus-visible, .round-admin:focus-visible {
+  outline: 2px solid #663c10; outline-offset: 3px;
 }
-.game-actions .glossy, .round-admin {
-  min-width: 0; min-height: 44px; padding: 7px 10px; border-radius: 10px; font-size: 15px;
+.round-admin { position: absolute; right: 12px; bottom: 12px; border-radius: 10px; }
+#team-result { text-align: center; font-size: clamp(16px, 4vmin, 21px); font-weight: 800; }
+@media (prefers-reduced-motion: no-preference) {
+  .mm-pulse { animation: mm-pulse 1.6s ease-in-out infinite; }
 }
-.game-actions button:focus-visible, .round-admin:focus-visible {
-  outline: 2px solid #fff1ce; outline-offset: 3px;
-}
-.round-admin { align-self: flex-end; flex: none; margin: 0 12px 14px; }
+@keyframes mm-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .66; } }
 
-/* Retrying by tapping the playfield works through the summary. */
-#solo-results { position: absolute; z-index: 20; pointer-events: none; padding: 12px; }
-.solo-summary {
-  width: min(100%, 332px); padding: clamp(12px, 3vmin, 22px); text-align: center;
-  color: #f3fbff; background: rgba(6, 26, 34, .88);
-  border: 1px solid #618892; border-radius: 16px; box-shadow: 0 12px 32px rgba(0,0,0,.28);
-  display: grid; justify-items: center; gap: 9px;
-}
-#solo-results-title { color: #ffd27d; font-size: clamp(26px, 7vmin, 40px); line-height: 1.1; }
-.solo-totals { font-size: 16px; font-variant-numeric: tabular-nums; }
-.solo-totals span { margin-inline: 6px; color: #aee3df; }
-/* Game-over board line (signed-in only): best / #1 / position. */
-.solo-board { font-size: 13px; color: #aee3df; }
-.solo-retry-hint { color: #dfeff2; font-size: 14px; }
-#solo-results .game-actions {
-  display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch;
-  width: min(100%, 210px); margin-top: 3px;
-}
-#solo-results .game-actions button { width: 100%; pointer-events: auto; }
+/* The area outside the summary still passes taps to the playfield. */
+#solo-results { pointer-events: none; }
+#solo-results .round-panel { pointer-events: auto; width: min(100%, 332px); text-align: center; }
+.solo-totals { font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#solo-final-score { margin-inline-start: 4px; color: #a85a10; font-size: 24px; }
+#solo-board { font-size: 13px; }
 
-/* Results standings reuse the ready-up screen's player cards (bird sprite,
-   name, level) plus rank and score — the two screens finally look related. */
-#standings {
-  display: flex; flex-wrap: wrap; justify-content: center; gap: 10px;
-  list-style: none; max-width: min(100%, 760px);
+/* ---------- lobby and standings player cards ---------- */
+.round-players {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+  gap: 8px; list-style: none;
 }
-#standings li { list-style: none; position: relative; }
-#standings li.win { border-color: #ffb534; box-shadow: 0 0 0 3px rgba(255,181,52,.35); }
-.ru-rank { font: 800 11px "Segoe UI", sans-serif; letter-spacing: 1px; color: #ffd27d; }
-.ru-score { font: 700 12px "Segoe UI", sans-serif; color: #dfeff2; min-height: 15px; }
-/* Personal-best badge: a pulsing green callout floating above the results
-   card of anyone who just beat their all-time multiplayer best. The margin
-   keeps wrapped rows from crowding the badge of the row below. */
-#standings li.pb { margin-top: 24px; }
-.ru-pb {
-  position: absolute; top: -21px; left: 50%; transform: translateX(-50%);
-  font: 800 12px "Segoe UI", sans-serif; letter-spacing: .5px; white-space: nowrap;
-  color: #5ade6e; text-shadow: 0 1px 2px rgba(0, 0, 0, .65);
+.ru-card {
+  display: grid; grid-template-columns: 34px minmax(0, 1fr); align-content: start;
+  align-items: center; gap: 4px 6px; min-width: 0; padding: 7px 8px;
+  background: #fff7df; border: 1px solid #b88037; border-radius: 9px;
+  font-size: 12px; overflow-wrap: anywhere;
 }
-@keyframes pb-pulse {
-  0%, 100% { opacity: 1; transform: translateX(-50%) scale(1); }
-  50% { opacity: .55; transform: translateX(-50%) scale(1.12); }
+.ru-card.me { border-color: #a85a10; background: #fff0cc; }
+.ru-card.win { box-shadow: inset 0 0 0 1px #c28a27; }
+.ru-card > * { grid-column: 1 / -1; }
+.ru-card canvas { width: 34px; height: 34px; grid-area: 1 / 1 / span 2; }
+.ru-name { grid-area: 1 / 2; color: #7a4a12; font-size: 13px; font-weight: 800; }
+.ru-card .ru-level:not(.ru-rankbird, .ru-wins) { grid-area: 2 / 2; }
+.ru-rank, .ru-score { font-weight: 800; }
+.ru-status {
+  justify-self: start; border-radius: 999px; padding: 3px 7px;
+  font-size: 10px; font-weight: 800; letter-spacing: .3px;
 }
+.ru-status.ready { color: #173a21; background: #bce6a6; }
+.ru-status.wait { color: #5b3c10; background: #f3deac; }
+.ru-status.spect { color: #224652; background: #d6eaf1; }
+.ru-pb { order: 1; color: #286634; font-weight: 800; }
 @media (prefers-reduced-motion: no-preference) {
   .ru-pb { animation: pb-pulse 1.1s ease-in-out infinite; }
 }
-/* Competitive track: the bird-rank badge on a card, and the rating movement
-   a round produced (green = climbed, red = fell). */
-.ru-rankbird { color: #c9a6ff; }
-.ru-rating { font: 700 11px "Segoe UI", sans-serif; color: #9fb6bf; min-height: 14px; }
-.ru-rating.up { color: #5ade6e; }
-.ru-rating.down { color: #ff8d7a; }
+@keyframes pb-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .65; } }
+.ru-rankbird { color: #62457a; }
+.ru-rating { font-weight: 700; }
+.ru-rating.up { color: #286634; }
+.ru-rating.down { color: #a12626; }
 
-/* ---------- settings overlay ---------- */
+/* ---------- account overlay and game settings ---------- */
 .overlay {
   position: fixed; inset: 0; z-index: 30;
   background: rgba(6, 26, 34, .88);
   display: flex; flex-direction: column; align-items: center; justify-content: center;
 }
-/* Grid (not per-label flex) so the Music and Flap-sound bars share one
-   column layout and line up exactly, regardless of label length. */
 .settings-box {
-  display: grid;
-  grid-template-columns: max-content minmax(140px, 320px) max-content;
-  align-items: center;
-  gap: 22px 14px;
-  margin-top: 5vmin; color: #dfeff2; font-size: 18px; font-weight: 600;
+  display: grid; grid-template-columns: max-content minmax(0, 1fr) 3ch;
+  align-items: center; gap: 13px 10px;
+  padding: 14px; font-size: 14px; font-weight: 700;
 }
-.settings-box label { text-align: right; white-space: nowrap; }
-.settings-box input[type="range"] { width: 100%; accent-color: #ff9d2e; cursor: pointer; }
-.settings-box span { min-width: 34px; text-align: right; color: #ffd27d; }
-/* FPS-counter, live-scores and flap-sounds toggles: compact pills centered
-   in the control column */
-#fps-toggle, #live-toggle, #flap-toggle { justify-self: center; padding: 9px 26px; font-size: 14px; border-radius: 10px; }
+.settings-box input[type="range"] { width: 100%; accent-color: #a85a10; cursor: pointer; }
+.settings-box span { text-align: right; font-variant-numeric: tabular-nums; }
+.settings-box button { grid-column: 2 / -1; justify-self: end; min-width: 62px; }
+#game-settings .settings-box { padding: 4px 0; background: none; border: 0; box-shadow: none; }
 #btn-ready.on, #btn-readyup.on {
   background: #4fc45e;
   border-color: #1e5c33;
@@ -754,30 +732,22 @@ body { background: #123; }
 #btn-ready.on:active, #btn-readyup.on:active { box-shadow: 0 1px 0 #1e5c33, 0 4px 8px rgba(0,0,0,.3); }
 
 /* ---------- leaderboard ---------- */
-#leaderboard {
-  background: linear-gradient(#8ed6df, #c9eef2 70%, #dfe8c8 100%);
-  padding: clamp(12px, 3vh, 28px) 12px; gap: clamp(8px, 2vh, 18px);
-  justify-content: safe center; overflow: auto;
+#lb-categories { display: flex; flex-wrap: wrap; gap: 9px 7px; padding-bottom: 5px; }
+:is(#lb-categories, .settings-box) button[aria-pressed="true"] {
+  background: #ffd23e; border-color: #9a6b00; color: #3a2a10; text-shadow: none;
+  box-shadow: 0 3px 0 #9a6b00, 0 5px 8px rgba(0,0,0,.2);
 }
-#leaderboard .menu-buttons { margin-top: 0; }
-#leaderboard .menu-buttons, #leaderboard .title, #lb-categories { flex-shrink: 0; }
-#lb-categories { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
-#lb-categories button {
-  padding: 8px 12px; border: 2px solid #4b6f74; border-radius: 10px; cursor: pointer;
-  background: #e6f6f6; color: #18383d; font: 700 14px "Segoe UI", sans-serif;
-}
-#lb-categories button[aria-pressed="true"] { background: #234d58; border-color: #18383d; color: #fff; }
-#lb-status { color: #234d58; text-align: center; }
+:is(#lb-categories, .settings-box) button[aria-pressed="true"]:active { box-shadow: 0 1px 0 #9a6b00; }
+#lb-status { margin: 12px 0 4px; font-size: 14px; }
 #lb-list {
-  width: min(100%, 560px); min-height: 0; overflow-y: auto; scrollbar-gutter: stable;
-  padding: 2px 4px; color: #3a2a10; font-size: clamp(14px, 3vmin, 18px);
-  font-weight: 600; list-style: none;
+  margin-top: 10px; color: #3a2a10; font-size: clamp(14px, 3vmin, 16px);
+  font-weight: 600; list-style: none; display: grid; gap: 6px;
 }
 #lb-list li {
   display: grid; grid-template-columns: 2ch minmax(0, 1fr) auto;
   align-items: center; gap: 10px;
-  background: rgba(255, 251, 232, .75); border: 2px solid #a85a10;
-  border-radius: 10px; padding: 8px 12px; margin-block-end: 6px;
+  background: #fff7df; border: 1px solid #b88037;
+  border-radius: 9px; padding: 8px 10px;
 }
 #lb-list li.me { border-color: #ff9d2e; background: #fff3d6; }
 .lb-rank { color: #77583a; }
@@ -785,39 +755,13 @@ body { background: #123; }
 .lb-value { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .lb-value small { display: block; font-weight: 500; }
 
-/* ---------- round player cards ---------- */
-#readyup-players {
-  display: flex; flex-wrap: wrap; justify-content: center; gap: 10px;
-  max-width: min(100%, 480px);
-}
-.ru-card {
-  width: 104px;
-  display: flex; flex-direction: column; align-items: center; gap: 3px;
-  background: #0d2b36; border: 2px solid #1d4a5a; border-radius: 12px;
-  padding: 10px 6px 8px;
-}
-.ru-card.me { border-color: #ffb534; }
-.ru-card canvas { width: 52px; height: 52px; }
-.ru-name {
-  font: 700 13px "Segoe UI", sans-serif; color: #dfeff2;
-  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.ru-level { font: 600 11px "Segoe UI", sans-serif; color: #8fd6e0; min-height: 14px; }
-.ru-wins { color: #ffd27d; }
-.ru-status {
-  font: 800 10px "Segoe UI", sans-serif; letter-spacing: 1px; white-space: nowrap;
-  border-radius: 999px; padding: 3px 7px; margin-top: 2px;
-}
-.ru-status.ready { color: #06230f; background: #4fc45e; }
-.ru-status.wait { color: #9fb6bf; background: #123540; border: 1px solid #2a5666; }
-.ru-status.spect { color: #062a33; background: #6ec6dd; }
 /* ---------- narrow screens: roster becomes a bottom strip ---------- */
 @media (max-width: 719px) {
   #game { flex-direction: column; }
   #field-wrap { height: auto; flex: 1; min-height: 0; }
   #sidebar {
     width: 100%; height: 130px; order: 2;
-    border-left: none; border-top: 4px solid #0a222b;
+    border-left: none; border-top: 3px solid #a85a10;
     padding: 10px 12px;
   }
   #sidebar h2 { display: none; }
@@ -829,28 +773,17 @@ body { background: #123; }
 }
 
 @media (max-width: 719px) and (max-height: 700px) {
-  .round-panel { gap: 8px; padding-bottom: 10px; }
-  .round-panel .title { font-size: clamp(27px, 8vmin, 39px); }
-  .round-panel .ru-card {
-    width: min(100%, 284px); display: grid;
-    grid-template-columns: 34px minmax(0, 1fr) auto; gap: 2px 8px;
-    padding: 6px 8px; text-align: left;
-  }
-  .round-panel .ru-card canvas { width: 34px; height: 34px; grid-area: 1 / 1 / span 2; }
-  .round-panel .ru-name { grid-area: 1 / 2; }
-  .round-panel .ru-level { grid-area: 2 / 2; }
-  .round-panel .ru-status { grid-area: 1 / 3; justify-self: end; margin-top: 0; }
-  .round-panel .ru-wins { grid-area: 2 / 3; justify-self: end; }
-  .round-panel .ru-rank { grid-area: 3 / 1; justify-self: center; }
-  .round-panel .ru-score { grid-area: 3 / 2; }
-  .round-panel .ru-flaps { grid-area: 3 / 3; justify-self: end; }
-  .round-panel .ru-rankbird { grid-area: 3 / 2; }
-  .round-panel .ru-rating { grid-area: 4 / 2; }
-  .round-panel > :is(#standings, #readyup-players) { width: min(100%, 294px); }
+  .round-screen { padding-top: 52px; }
+  .round-panel { gap: 8px; }
 }
 
 @media (max-width: 719px) and (max-height: 620px) {
   .round-screen { position: fixed; }
+  .round-panel { gap: 6px; }
+  .round-actions { gap: 7px; margin-block: 0 4px; }
+  .round-actions .glossy { min-height: 38px; padding-block: 5px; }
+  .round-mode select { padding-block: 5px; }
+  .ru-card { row-gap: 3px; }
 }
 
 /* ---------- force-update overlay (blocks play until the player reloads) ---------- */

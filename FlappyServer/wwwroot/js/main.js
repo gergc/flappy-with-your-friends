@@ -19,7 +19,7 @@ const MY_BUILD = new URL(import.meta.url).searchParams.get('v') || '';
 const soloResults = $('solo-results');
 
 // ---------- state ----------
-let screen = 'menu';          // menu | game
+let screen = 'menu';
 let mp = false;
 let rankedTrack = false;      // this lobby is the Competitive track (Glicko-2 ratings)
 // Competitive matchmaking: true from connect until the matchmaker places me
@@ -114,9 +114,6 @@ function applyAccountUI() {
   $('btn-logout').hidden = !signedIn;
   $('level-plate').hidden = !signedIn;
   if (!$('multiplayer').hidden) syncMultiplayerName();
-  // The Admin button (and the in-lobby Force Start buttons) are admins-only.
-  // The server re-checks adminship on every admin action, so this is about
-  // not showing controls regular players should never see — not a gate.
   $('btn-admin').hidden = !myAdmin;
   if (renderedChatAdmin !== myAdmin) renderChat(chatMessages);
   // The global chat is signed-in only: guests can read the transcript, but
@@ -128,6 +125,7 @@ function applyAccountUI() {
     myName = accountName;
     renderLevelPlate();
   }
+  if (screen === 'skins') renderSkins();
 }
 
 function renderLevelPlate() {
@@ -252,10 +250,9 @@ let viewW = 360;               // visible world width in world px (set by fit)
 // stays crisp under OS display scaling, browser zoom, and high-DPI screens.
 function fit() {
   const narrow = window.innerWidth < 720;
-  // The MP roster sidebar is always present in multiplayer (desktop: beside
-  // the field; narrow screens: a strip below it). Single player has none.
-  const sideW = (narrow || !mp) ? 0 : 280;
-  const sideH = (narrow && mp) ? 138 : 0;
+  const hasRoster = !$('sidebar').hidden;
+  const sideW = !narrow && hasRoster ? 280 : 0;
+  const sideH = narrow && hasRoster ? 138 : 0;
   const availW = Math.max(1, window.innerWidth - sideW);
   const availH = Math.max(1, window.innerHeight - sideH);
   const scale = Math.min(availW / 360, availH / 600);
@@ -291,23 +288,51 @@ if (window.matchMedia) {
 }
 
 // ---------- screens ----------
+const menuContent = $('menu-content');
+const menuPanels = [...menuContent.children];
+const titleViews = new Set(menuPanels.map(panel => panel.id === 'main-menu-buttons' ? 'menu' : panel.id));
+const settingsPanel = $('settings');
+const gameSettings = $('game-settings');
+
+function restoreSettingsPanel() {
+  if (settingsPanel.parentElement === gameSettings) menuContent.append(settingsPanel);
+}
+
 function show(name) {
-  const multiplayer = name === 'multiplayer';
-  screen = multiplayer ? 'menu' : name;
-  const menu = $('menu');
-  menu.hidden = screen !== 'menu';
-  menu.classList.toggle('multiplayer-open', multiplayer);
-  $('main-menu-buttons').hidden = multiplayer;
-  $('btn-mp').setAttribute('aria-expanded', String(multiplayer));
-  $('multiplayer').hidden = !multiplayer;
-  if (multiplayer) syncMultiplayerName();
-  $('solo').hidden = name !== 'solo';
+  if (name !== 'game') {
+    if (gameSettings.open) gameSettings.close();
+    restoreSettingsPanel();
+  }
+  const changed = screen !== name;
+  screen = name;
+  const inTitleMenu = titleViews.has(name);
+  $('menu').hidden = !inTitleMenu;
+  const panelId = name === 'menu' ? 'main-menu-buttons' : name;
+  for (const panel of menuPanels) panel.hidden = panel.id !== panelId;
+  if (changed && inTitleMenu) menuContent.scrollTop = 0;
+  if (name === 'multiplayer') syncMultiplayerName();
   $('game').hidden = name !== 'game';
-  $('leaderboard').hidden = name !== 'leaderboard';
-  $('skins').hidden = name !== 'skins';
   $('admin').hidden = name !== 'admin';
   $('profile').hidden = name !== 'profile';
-  if (screen === 'menu') { $('results').hidden = true; $('sidebar').hidden = true; $('readyup').hidden = true; $('matchmaking').hidden = true; refreshChat(); }
+  if (inTitleMenu) {
+    $('results').hidden = true;
+    $('sidebar').hidden = true;
+    $('readyup').hidden = true;
+    $('matchmaking').hidden = true;
+    refreshChat();
+  }
+}
+
+function backToMainMenu() {
+  const opener = $('main-menu-buttons').querySelector(`[aria-controls="${screen}"]`);
+  show('menu');
+  opener?.focus({ preventScroll: true });
+}
+
+function restoreTitleView(view) {
+  if (view === 'multiplayer') openMultiplayer();
+  else if (view === 'leaderboard') showLeaderboard();
+  else show(view);
 }
 
 // ---------- bird skins (customization page) ----------
@@ -324,15 +349,15 @@ function loadSkinCatalog() {
     .catch(error => { skinCatalog = undefined; throw error; });
 }
 
-async function showSkins() {
-  show('skins');
+async function renderSkins() {
   const list = $('skin-list');
-  list.textContent = '';
+  const skins = await loadSkinCatalog().catch(() => []);
+  if (screen !== 'skins') return;
   const signedIn = !!account;
   $('skins-hint').textContent = signedIn
     ? `Level ${account.level} — earn XP by flying, longer runs earn more`
     : 'Log in to unlock and equip bird skins';
-  const skins = await loadSkinCatalog().catch(() => []);
+  list.replaceChildren();
   if (!skins.length) {
     const p = document.createElement('p');
     p.className = 'skin-state';
@@ -369,7 +394,7 @@ async function showSkins() {
 
     if (unlocked && !equipped) {
       const btn = document.createElement('button');
-      btn.className = 'skin-equip';
+      btn.className = 'glossy menu-button';
       btn.textContent = 'Equip';
       btn.addEventListener('click', async () => {
         btn.disabled = true;
@@ -382,7 +407,7 @@ async function showSkins() {
           if (res.ok) {
             if (account) account.skin = s.id;
             showToast(`${s.name} equipped!`);
-            showSkins();                          // repaint card states
+            if (screen === 'skins') renderSkins();
           } else {
             const d = await res.json().catch(() => ({}));
             showToast(d.error || 'Could not equip that skin.');
@@ -396,9 +421,17 @@ async function showSkins() {
   }
 }
 
+let adminOrigin = 'menu';
 const openAdmin = initAdmin({
-  showAdmin: () => show('admin'),
-  back: () => { show('menu'); if (audio.ctx) audio.setTrack('title'); },
+  showAdmin: () => {
+    adminOrigin = screen;
+    show('admin');
+    $('btn-admin-back').focus();
+  },
+  back: () => {
+    restoreTitleView(adminOrigin);
+    $('btn-admin').focus({ preventScroll: true });
+  },
   accountEdited: name => { if (accountName === name) refreshAccount(); },
 });
 $('btn-admin').addEventListener('click', openAdmin);
@@ -412,6 +445,7 @@ let leaderboardRequest;
 function showLeaderboard() {
   show('leaderboard');
   loadLeaderboard(leaderboardCategory);
+  leaderboardButtons.find(button => button.dataset.category === leaderboardCategory)?.focus({ preventScroll: true });
 }
 
 async function loadLeaderboard(category) {
@@ -499,12 +533,15 @@ const profileStatRows = [
   ['🏁', 'Best race', 'pipes in one run'],
 ];
 
-let profileFromMultiplayer = false;
+let profileOrigin = 'menu';
+let profileOpener;
 async function openProfile(name) {
   name = (name || '').trim();
   if (!name) return;
-  profileFromMultiplayer = !$('multiplayer').hidden;
+  profileOrigin = titleViews.has(screen) ? screen : 'menu';
+  profileOpener = document.activeElement;
   show('profile');
+  $('btn-profile-back').focus();
   const status = $('profile-status');
   $('profile-stats').replaceChildren();
   $('profile-level').hidden = true;
@@ -577,8 +614,8 @@ function renderProfile(d) {
   }
 }
 $('btn-profile-back').addEventListener('click', () => {
-  if (profileFromMultiplayer) openMultiplayer();
-  else show('menu');
+  restoreTitleView(profileOrigin);
+  if (profileOpener?.isConnected && !$('menu').hidden) profileOpener.focus({ preventScroll: true });
 });
 
 // ---------- global chat (main menu, server-stored) ----------
@@ -811,9 +848,7 @@ function startMP(ranked = false, lobby = null) {
   }
   sim = new Sim(0);
   sim.state = PHASE.Ready;
-  // The MP roster sidebar is always on (the Live scores setting toggles the
-  // big on-field score number, not this panel).
-  $('sidebar').hidden = false;
+  $('sidebar').hidden = true;
   $('results').hidden = true;
   $('readyup').hidden = true;          // appears once the first lobby lands
   soloResults.hidden = true;
@@ -889,6 +924,10 @@ function handleMessage(m, requestedId) {
       mySpectating = !!mine?.spectator;
       myReady = !!mine?.ready;
       renderPlayerList($('roster'), mergeLiveScores(m.players.filter(p => !p.spectator)));
+      if ($('sidebar').hidden && screen === 'game') {
+        $('sidebar').hidden = false;
+        fit();
+      }
       refreshReadyup();
       stampResultsReady();
       refreshModeControls();
@@ -1040,9 +1079,7 @@ function renderPlayerList(ul, players) {
 }
 
 // ---------- ready-up screen (waiting room between rounds) ----------
-// Player cards (bird sprite, name, level, ready stamp) plus the live score
-// board on the right. Re-rendered whenever the lobby snapshot or a ghost
-// score changes; tapping anywhere on it toggles ready.
+// Refresh the waiting-room cards from the current lobby snapshot.
 function renderReadyupPlayers(players) {
   const wrap = $('readyup-players');
   wrap.textContent = '';
@@ -1246,10 +1283,8 @@ function renderResults(standings) {
     li._playerId = s.playerId;
     if (round?.endurance) li.append(cvs, name, lvl, wins, flaps, st);
     else li.append(cvs, rank, name, lvl, wins, score, flaps, ratingRow, st);
-    // Beat your all-time best this round? A pulsing green "Personal Best!"
-    // floats above the card to call it out (server-flagged, race rounds).
+    // The server marks personal bests in Race standings.
     if (s.newBest) {
-      li.classList.add('pb');
       const pb = document.createElement('div');
       pb.className = 'ru-pb';
       pb.textContent = 'Personal Best!';
@@ -1375,6 +1410,7 @@ function submitSpScore() {
 
 function closeGame() {
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
+  searchingMatch = false;
   mp = false; sim = null; round = null;
 }
 
@@ -1432,6 +1468,7 @@ window.addEventListener('keydown', e => {
   // Don't hijack Space/Escape while the user is typing in a field —
   // preventDefault on Space made it impossible to type spaces in chat.
   const t = e.target;
+  if (gameSettings.open) return;
   const editing = t instanceof HTMLElement && (t.matches('input, textarea, select') || t.isContentEditable);
   if (e.code === 'KeyP' && !editing && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey
     && screen === 'game' && passControl()) {
@@ -1442,8 +1479,15 @@ window.addEventListener('keydown', e => {
     (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(t.tagName) || t.isContentEditable);
   if (e.code === 'Space' && !typing) { e.preventDefault(); if (screen === 'game') flapInput(); }
   if (e.code === 'Escape' && !typing && screen === 'game') leaveToMenu();
+  if (e.code === 'Escape' && screen !== 'menu' && t instanceof HTMLElement && menuContent.contains(t) && !editing && $('auth').hidden) {
+    e.preventDefault();
+    backToMainMenu();
+  }
 });
 cv.addEventListener('pointerdown', e => { e.preventDefault(); flapInput(); });
+soloResults.addEventListener('click', e => {
+  if (!e.target.closest('button')) flapInput();
+});
 $('btn-solo-retry').addEventListener('click', flapInput);
 $('btn-solo-menu').addEventListener('click', leaveToMenu);
 // Ready-up is a deliberate act: the Ready button (or SPACE) is the ONLY way
@@ -1502,7 +1546,7 @@ const STILL_IMPACT_MS = 220;
 function loop(now) {
   requestAnimationFrame(loop);
   animateMenu(now);
-  if (screen === 'menu') {
+  if (titleViews.has(screen)) {
     drawMenuWorld(now);
     if ($('menu').hidden) $('menu').hidden = false;
   }
@@ -1591,7 +1635,7 @@ function loop(now) {
     const wantReadyup = readyupShouldShow();
     if (wantReadyup && $('readyup').hidden) { $('readyup').hidden = false; updateReadyButtons(); }
     else $('readyup').hidden = !wantReadyup;
-    if (!wantReadyup && !lastLobbyPlayers.length) overlay = 'Connecting to lobby…';
+    if (!searchingMatch && !wantReadyup && !lastLobbyPlayers.length) overlay = 'Connecting to lobby…';
   }
   else if (mp && watching && $('results').hidden) {
     const who = leader ? `Spectating ${leader.name}… ` : '';
@@ -1601,7 +1645,7 @@ function loop(now) {
   }
   else if (round?.endurance && sim.state === PHASE.Dead) overlay = 'Team run ended';
 
-  $('btn-menu').hidden = !soloResults.hidden || !$('readyup').hidden || !$('results').hidden;
+  $('btn-menu').hidden = searchingMatch || !soloResults.hidden || !$('readyup').hidden || !$('results').hidden;
   // The spectator's live-round control: the centered float. It stands in for
   // the ready-up / results overlays' own copies, so it hides whenever either
   // overlay is up (that copy is the visible one). Players never see it.
@@ -1671,7 +1715,7 @@ function drawMenuWorld(now) {
 requestAnimationFrame(loop);
 
 // ---------- menu wiring ----------
-$('btn-sp').addEventListener('click', () => { show('solo'); $('btn-sp-easy').focus(); });
+$('btn-sp').addEventListener('click', () => { show('solo'); $('btn-sp-easy').focus({ preventScroll: true }); });
 for (const difficulty of ['easy', 'hard']) {
   $('btn-sp-' + difficulty).addEventListener('click', async () => {
     await Promise.all([audio.init(), refreshGameplay(), accountName ? refreshAccount() : null]);
@@ -1680,14 +1724,8 @@ for (const difficulty of ['easy', 'hard']) {
     startSP(difficulty);
   });
 }
-$('btn-sp-back').addEventListener('click', () => {
-  show('menu');
-  $('btn-sp').focus();
-  if (audio.ctx) audio.setTrack('title');
-});
 const openMultiplayer = initMultiplayer({
   enter: () => { show('multiplayer'); if (audio.ctx) audio.setTrack('title'); },
-  back: () => { leaveToMenu(); $('btn-mp').focus(); },
   play: (ranked, lobby) => {
     if (ranked && !accountName) { showToast('Log in to play Competitive.'); openAuth(); return; }
     audio.init().then(() => { audio.resume(); applyVolumes(); });
@@ -1699,10 +1737,16 @@ $('btn-mp').addEventListener('click', () => openMultiplayer());
 $('btn-menu').addEventListener('click', leaveToMenu);
 // Skins are account-only: guests get pointed at the login overlay instead of
 // the (read-only) catalog, so the menu never shows a page they can't use.
-$('btn-skins').addEventListener('click', () => { if (account) showSkins(); else openAuth(); });
-$('btn-skins-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
+$('btn-skins').addEventListener('click', () => {
+  if (account) {
+    show('skins');
+    renderSkins();
+    $('btn-skins-back').focus({ preventScroll: true });
+  } else openAuth();
+});
 $('btn-lb').addEventListener('click', showLeaderboard);
-$('btn-lb-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
+for (const id of ['btn-sp-back', 'btn-mp-back', 'btn-skins-back', 'btn-lb-back'])
+  $(id).addEventListener('click', backToMainMenu);
 
 // ---------- menu: beat pulse and title loop colors ----------
 // The title.wav is a four-on-the-floor anthem at TITLE_BPM; while the main
@@ -1789,10 +1833,29 @@ function applyVolumes() {
   $('vol-music-val').textContent = vols.music;
   $('vol-sfx-val').textContent = vols.sfx;
 }
-$('btn-settings').addEventListener('click', () => { applyVolumes(); $('settings').hidden = false; });
-$('btn-settings-ru').addEventListener('click', () => { applyVolumes(); $('settings').hidden = false; });
-$('btn-settings-rs').addEventListener('click', () => { applyVolumes(); $('settings').hidden = false; });
-$('btn-settings-back').addEventListener('click', () => { $('settings').hidden = true; });
+$('btn-settings').addEventListener('click', () => {
+  applyVolumes();
+  show('settings');
+  $('btn-settings-back').focus({ preventScroll: true });
+});
+function openGameSettings() {
+  if (gameSettings.open) return;
+  applyVolumes();
+  gameSettings.append(settingsPanel);
+  settingsPanel.hidden = false;
+  gameSettings.showModal();
+}
+for (const id of ['btn-settings-ru', 'btn-settings-rs'])
+  $(id).addEventListener('click', openGameSettings);
+gameSettings.addEventListener('close', () => {
+  if (gameSettings.open || settingsPanel.parentElement !== gameSettings) return;
+  settingsPanel.hidden = true;
+  restoreSettingsPanel();
+});
+$('btn-settings-back').addEventListener('click', () => {
+  if (gameSettings.open) gameSettings.close();
+  else backToMainMenu();
+});
 $('vol-music').addEventListener('input', e => { vols.music = +e.target.value; saveVolumes(); applyVolumes(); pushSettings(); });
 $('vol-sfx').addEventListener('input', e => { vols.sfx = +e.target.value; saveVolumes(); applyVolumes(); pushSettings(); });
 applyVolumes();   // no-op before audio init; buses pick values up on init
@@ -1803,6 +1866,7 @@ let fpsEnabled = true;
 try { fpsEnabled = localStorage.getItem(FPS_KEY) !== '0'; } catch { }
 function applyFpsSetting() {
   $('fps-toggle').textContent = fpsEnabled ? 'On' : 'Off';
+  $('fps-toggle').setAttribute('aria-pressed', String(fpsEnabled));
 }
 $('fps-toggle').addEventListener('click', () => {
   fpsEnabled = !fpsEnabled;
@@ -1822,6 +1886,7 @@ let liveScoreEnabled = true;
 try { liveScoreEnabled = localStorage.getItem(LIVE_KEY) !== '0'; } catch { }
 function applyLiveSetting() {
   $('live-toggle').textContent = liveScoreEnabled ? 'On' : 'Off';
+  $('live-toggle').setAttribute('aria-pressed', String(liveScoreEnabled));
 }
 $('live-toggle').addEventListener('click', () => {
   liveScoreEnabled = !liveScoreEnabled;
@@ -1839,6 +1904,7 @@ let flapSoundsEnabled = true;
 try { flapSoundsEnabled = localStorage.getItem(FLAP_KEY) !== '0'; } catch { }
 function applyFlapSetting() {
   $('flap-toggle').textContent = flapSoundsEnabled ? 'On' : 'Off';
+  $('flap-toggle').setAttribute('aria-pressed', String(flapSoundsEnabled));
   audio.setFlapMuted(!flapSoundsEnabled);
 }
 $('flap-toggle').addEventListener('click', () => {
@@ -1965,7 +2031,7 @@ function kickIn() {
   return audio.init().then(() => {
     audio.resume();
     applyVolumes();
-    if (screen === 'menu') audio.setTrack('title');
+    if (titleViews.has(screen)) audio.setTrack('title');
   });
 }
 let gestureKicked = false;
@@ -1979,7 +2045,7 @@ function firstGesture() {
 window.addEventListener('pointerdown', firstGesture);
 window.addEventListener('keydown', firstGesture);
 audio.init().then(() => {
-  if (audio.ctx && audio.ctx.state === 'running' && screen === 'menu') audio.setTrack('title');
+  if (audio.ctx && audio.ctx.state === 'running' && titleViews.has(screen)) audio.setTrack('title');
 }).catch(() => { });
 
 // ---------- testing hooks ----------
