@@ -1,6 +1,6 @@
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
 import { Sim, PHASE, TICK, W, H, MAX_VIEW_WIDTH } from './sim.js';
-import { rankBadge } from './rank-badges.js';
+import { rankBadge, renderRankGuide } from './rank-badges.js';
 import { createRankedHistory } from './ranked-history.js';
 import { setPlayerName, playerName } from './player-name.js';
 import { initAdmin } from './admin.js';
@@ -8,7 +8,7 @@ import { initChangelog } from './changelog.js';
 import { initMultiplayer } from './multiplayer.js';
 import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGhosts, ghostPosition, ghostFlapFrame } from './netcode.js';
 import { drawOverlay, ScoreFeedback } from './render.js';
-import { drawBirdSprite, wingBeat } from './birds.js';
+import { drawBirdSprite, drawModeCardBird, wingBeat } from './birds.js';
 import { WorldRenderer } from './world3d.js';
 import { AudioEngine, MUSIC_MAX_LEVEL, TITLE_BPM } from './audio.js';
 
@@ -101,8 +101,7 @@ function syncMultiplayerName() {
   const rating = $('mp-ranked-rating');
   if (account?.rank && account.rating != null) {
     const badge = rankBadge(account.rank, true);
-    badge.title = `${leaderboardNumber.format(account.rating)} Elo`;
-    rating.replaceChildren(badge);
+    rating.replaceChildren(badge, leaderboardNumber.format(account.rating) + ' Elo');
   } else {
     rating.textContent = accountName ? 'Loading rank…' : 'Sign in to play';
   }
@@ -513,22 +512,7 @@ async function loadLeaderboard(category) {
     const { entries, ranks } = await res.json();
     if (request.signal.aborted || screen !== 'leaderboard') return;
     if (category === 'competitive') {
-      const rankList = $('lb-rank-list');
-      rankList.replaceChildren();
-      for (let i = ranks.length - 1; i >= 0; i--) {
-        const tier = ranks[i];
-        const next = ranks[i + 1];
-        const min = leaderboardNumber.format(tier.minRating);
-        const range = document.createElement('span');
-        if (!next) range.textContent = min + '+';
-        else {
-          const max = leaderboardNumber.format(next.minRating - 1);
-          range.textContent = i === 0 ? '≤ ' + max : min + '–' + max;
-        }
-        const row = document.createElement('li');
-        row.append(rankBadge(tier.name, true), range);
-        rankList.append(row);
-      }
+      renderRankGuide($('lb-rank-list'), ranks);
       rankGuide.hidden = false;
     }
     if (!entries.length) {
@@ -1732,6 +1716,7 @@ window.addEventListener('keydown', e => {
   // preventDefault on Space made it impossible to type spaces in chat.
   const t = e.target;
   if (gameSettings.open || $('changelog-dialog').open) return;
+  if (e.code === 'Escape' && $('mp-rank-guide').matches(':popover-open')) return;
   // Escape backs out of the account overlay (the exit from login AND sign
   // up — the visible Back button does the same).
   if (e.code === 'Escape' && !$('auth').hidden) {
@@ -2007,6 +1992,11 @@ function drawMenuWorld(now) {
 requestAnimationFrame(loop);
 
 // ---------- menu wiring ----------
+$('btn-sp').addEventListener('click', () => {
+  for (const canvas of $('solo').querySelectorAll('canvas[data-skin]')) {
+    drawModeCardBird(canvas, canvas.dataset.skin, canvas.width / 2, canvas.height / 2, 4);
+  }
+}, { once: true });
 $('btn-sp').addEventListener('click', () => { show('solo'); $('btn-sp-easy').focus({ preventScroll: true }); });
 for (const difficulty of ['easy', 'hard']) {
   $('btn-sp-' + difficulty).addEventListener('click', async () => {
