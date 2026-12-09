@@ -21,6 +21,10 @@ const soloResults = $('solo-results');
 let screen = 'menu';          // menu | game
 let mp = false;
 let rankedTrack = false;      // this lobby is the Competitive track (Glicko-2 ratings)
+// Competitive matchmaking: true from connect until the matchmaker places me
+// in a lobby (the FINDING MATCH overlay is up). Taps/SPACE do nothing while
+// searching — there is no lobby to ready up in yet.
+let searchingMatch = false;
 let sim = null;
 let ws = null;
 let myName = '';
@@ -289,7 +293,7 @@ function show(name) {
   $('skins').hidden = name !== 'skins';
   $('admin').hidden = name !== 'admin';
   $('profile').hidden = name !== 'profile';
-  if (name === 'menu') { $('results').hidden = true; $('sidebar').hidden = true; $('readyup').hidden = true; refreshChat(); }
+  if (name === 'menu') { $('results').hidden = true; $('sidebar').hidden = true; $('readyup').hidden = true; $('matchmaking').hidden = true; refreshChat(); }
 }
 
 // ---------- bird skins (customization page) ----------
@@ -780,6 +784,12 @@ function startMP(ranked = false) {
   lobbyHost = null;
   lobbyMinPlayers = 2;
   rosterDirty = false;
+  searchingMatch = rankedTrack;   // competitive: the matchmaker places me; overlay rides until then
+  $('matchmaking').hidden = !rankedTrack;
+  if (rankedTrack) {
+    $('matchmaking-hint').textContent = 'Searching for opponents near your rating…';
+    $('matchmaking-detail').textContent = '';
+  }
   sim = new Sim(0);
   sim.state = PHASE.Ready;
   // The MP roster sidebar is always on (the Live scores setting toggles the
@@ -829,7 +839,25 @@ function handleMessage(m) {
       }
       myPlayerId = m.playerId;
       $('join').hidden = true;
+      searchingMatch = false;
+      $('matchmaking').hidden = true;   // matched: the ready-up screen takes over
       break;
+    case 'matchmaking': {
+      // Competitive track: the matchmaker is still looking for a lobby of
+      // nearby ratings. Stale frames after a match landed are ignored.
+      if (!mp || myPlayerId != null) break;
+      searchingMatch = true;
+      $('readyup').hidden = true;
+      $('matchmaking').hidden = false;
+      $('matchmaking-hint').textContent = m.widened
+        ? 'Widening the search — any rating can match now.'
+        : 'Searching for opponents near your rating…';
+      const secs = Math.max(1, Math.round((m.waitingMs ?? 0) / 1000));
+      $('matchmaking-detail').textContent = m.queued > 1
+        ? `${m.queued} players in the queue · waiting ${secs}s`
+        : `Waiting ${secs}s for a player to join you`;
+      break;
+    }
     case 'lobby': {
       lastLobbyPlayers = m.players;
       lobbyMode = m.mode;
@@ -1347,6 +1375,7 @@ function flapInput() {
 
   if (mp) {
     if (mySpectating) return;
+    if (searchingMatch) return;   // matchmaker is still placing me: nothing to ready up in
     if (!round || round.finished) {
       myReady = !myReady;
       send({ type: 'ready', ready: myReady, spectate: false });
@@ -1404,6 +1433,7 @@ $('btn-ready').addEventListener('click', () => flapInput());
 $('btn-results-menu').addEventListener('click', () => leaveToMenu());
 $('btn-readyup').addEventListener('click', () => flapInput());
 $('btn-readyup-menu').addEventListener('click', () => leaveToMenu());
+$('btn-matchmaking-menu').addEventListener('click', () => leaveToMenu());
 // Spectator slot: "Spectate" takes it (no ready-up, watches the round live);
 // "Join next game" leaves it and readies up for the round about to start.
 // Three copies exist — the centered float over a live round and one inside

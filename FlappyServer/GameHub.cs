@@ -127,41 +127,56 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
 
     public int PlayerCount() { lock (_gate) return _clients.Count; }
 
-    public async Task HandleAsync(WebSocket socket, string? accountName = null)
+    /// <summary>
+    /// The join gate, shared by the lobby and the Competitive matchmaker:
+    /// protocol version, served release build, and the accounts-only ranked
+    /// rule. Returns the error reason to send the client, or null when the
+    /// join is valid. The matchmaker validates with this BEFORE queueing, so
+    /// garbage never enters the matchmaking queue.
+    /// </summary>
+    internal static string? ValidateJoin(Protocol.JoinMsg? join, string? accountName, string? serverVersion, bool ranked)
+    {
+        if (join is null || string.IsNullOrWhiteSpace(join.Name)) return "Invalid join.";
+        if (join.Version != Protocol.MultiplayerVersion)
+            return "Multiplayer updated. Reload the page to join.";
+        // Release-version gate: the client reports the build it was served
+        // (stamped onto its script URL by the server). A stale or missing
+        // build means outdated client code, so refuse the join and make the
+        // player reload before they can play. serverVersion null = check off
+        // (used by the test harness when it wants to exercise joins freely).
+        if (serverVersion is not null && join.Build != serverVersion)
+            return "New version available. Reload the page to play.";
+        // The Competitive track is accounts-only: a guest has no rating to
+        // attach, and a rating farm needs one identity per player.
+        if (ranked && accountName is null)
+            return "Competitive play is for signed-in accounts. Log in, then reload to fly.";
+        return null;
+    }
+
+    /// <summary>Runs one player's lobby session. `preReadJoin` lets a caller
+    /// that already consumed the socket's first message (the Competitive
+    /// matchmaker, which validates before queueing) hand the join in instead
+    /// of the hub reading it a second time.</summary>
+    public async Task HandleAsync(WebSocket socket, string? accountName = null, Protocol.JoinMsg? preReadJoin = null)
     {
         using var outbox = new GameOutbox(socket);
         Client? client = null;
         Task writer = Task.CompletedTask;
         try
         {
-            var first = Protocol.Deserialize(await ReceiveTextAsync(socket, outbox.Token) ?? "");
-            if (first is not Protocol.JoinMsg join || string.IsNullOrWhiteSpace(join.Name))
+            var first = (preReadJoin ?? Protocol.Deserialize(await ReceiveTextAsync(socket, outbox.Token) ?? ""))
+                as Protocol.JoinMsg;
+            if (first is null)
             {
                 await SendErrorAsync(socket, "Invalid join.");
                 return;
             }
-            if (join.Version != Protocol.MultiplayerVersion)
+            if (ValidateJoin(first, accountName, serverVersion, _ranked) is { } joinError)
             {
-                await SendErrorAsync(socket, "Multiplayer updated. Reload the page to join.");
+                await SendErrorAsync(socket, joinError);
                 return;
             }
-            // Release-version gate: the client reports the build it was served
-            // (stamped onto its script URL by the server). A stale or missing
-            // build means outdated client code, so refuse the join and make the
-            // player reload before they can play. serverVersion null = check off
-            // (used by the test harness when it wants to exercise joins freely).
-            if (serverVersion is not null && join.Build != serverVersion)
-            {
-                await SendErrorAsync(socket, "New version available. Reload the page to play.");
-                return;
-            }
-            // The Competitive track is accounts-only: a guest has no rating to
-            // attach, and a rating farm needs one identity per player.
-            if (_ranked && accountName is null)
-            {
-                await SendErrorAsync(socket, "Competitive play is for signed-in accounts. Log in, then reload to fly.");
-                return;
-            }
+            var join = first;
 
             var name = (accountName ?? join.Name).Trim();
             if (name.Length > 16) name = name[..16];
@@ -671,14 +686,14 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private static void Send(Client client, Protocol.Message message, bool roundBoundary = false) =>
         client.Outbox.Control(Protocol.Serialize(message), roundBoundary);
 
-    private static async Task SendErrorAsync(WebSocket socket, string reason)
+    internal static async Task SendErrorAsync(WebSocket socket, string reason)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var bytes = Encoding.UTF8.GetBytes(Protocol.Serialize(new Protocol.ErrorMsg { Reason = reason }));
         await socket.SendAsync(bytes, WebSocketMessageType.Text, true, timeout.Token);
     }
 
-    private static async Task<string?> ReceiveTextAsync(WebSocket socket, CancellationToken token)
+    internal static async Task<string?> ReceiveTextAsync(WebSocket socket, CancellationToken token)
     {
         // A complete input or join fits comfortably in this buffer. Decode
         // once, after all fragments arrive, to preserve split UTF-8 characters.

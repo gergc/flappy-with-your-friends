@@ -140,6 +140,20 @@
           title="Admin: start the round now, regardless of ready state">Force Start</button>
       </div>
 
+      <!-- Competitive matchmaking: shown while the matchmaker looks for a
+           lobby of nearby ratings. Replaced by the ready-up screen the moment
+           a lobby is found. -->
+      <div id="matchmaking" class="screen round-screen" hidden>
+        <div class="round-panel">
+          <h1 class="title small">FINDING MATCH</h1>
+          <p class="round-hint mm-pulse" id="matchmaking-hint" aria-live="polite">Searching for opponents near your rating…</p>
+          <p class="round-hint" id="matchmaking-detail"></p>
+          <div class="game-actions">
+            <button id="btn-matchmaking-menu" class="glossy alt">Main Menu</button>
+          </div>
+        </div>
+      </div>
+
       <section id="solo-results" class="screen" aria-labelledby="solo-results-title" hidden>
         <div class="solo-summary">
           <h1 id="solo-results-title">Game Over</h1>

@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Json;
 using System.Net.WebSockets;
 using System.Reflection;
@@ -1140,6 +1140,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 await MultiplayerTimingTests.CheckSlowPeer(Check);
 await MultiplayerTimingTests.CheckEndurance(Check);
 await MultiplayerTimingTests.CheckRanked(Check);
+await MatchmakingTests.Check(Check);
 
 {
     var fixedCourse = new GameSim(19) { FixedDifficulty = true, Spectate = true };
@@ -1646,6 +1647,70 @@ await MultiplayerTimingTests.CheckRanked(Check);
         var board = JsonDocument.Parse(await http.GetStringAsync("/api/leaderboard?category=competitive")).RootElement;
         Check(board.GetProperty("entries").GetArrayLength() == 0, "the competitive board starts empty");
 
+        await app.StopAsync();
+    }
+    finally { dir.Delete(recursive: true); }
+}
+
+// ============ 9c. competitive matchmaking end-to-end over /ws?track=ranked ============
+// The real pipeline: two signed-in browsers connect to the ranked track, the
+// matchmaker queues them, reports the search, places them in one lobby, and
+// the rated round plays out over real WebSockets.
+{
+    var dir = Directory.CreateTempSubdirectory("flappy-matchmaking-e2e-");
+    try
+    {
+        var app = Bootstrap.Create(url: "http://127.0.0.1:0",
+            leaderboard: new Leaderboard(Path.Combine(dir.FullName, "scores.json")),
+            chat: new Chat(Path.Combine(dir.FullName, "chat.json")),
+            accounts: new Accounts(Path.Combine(dir.FullName, "accounts.json")),
+            stats: new Stats(Path.Combine(dir.FullName, "flaps.json")),
+            ratings: new Ratings(Path.Combine(dir.FullName, "ratings.json")));
+        await app.StartAsync();
+        var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
+
+        async Task<string> SignUpCookie(string name)
+        {
+            var cookies = new CookieContainer();
+            using var client = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
+            var up = await client.PostAsync("/api/auth/signup",
+                new StringContent($$"""{"name":"{{name}}","password":"pw12345"}""", Encoding.UTF8, "application/json"));
+            if (!up.IsSuccessStatusCode)
+                throw new InvalidOperationException($"signup failed: {name}");
+            return cookies.GetCookies(new Uri(url)).Single(c => c.Name == Accounts.CookieName).ToString();
+        }
+        var annCookie = await SignUpCookie("Ann");
+        var bobCookie = await SignUpCookie("Bob");
+
+        var wsUrl = new Uri(url.Replace("http", "ws") + "/ws?track=ranked");
+        var a = new WsClient(); var b = new WsClient();
+        await a.Connect(wsUrl, annCookie);
+        await b.Connect(wsUrl, bobCookie);
+        await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Ann" });
+        // Alone in the queue, the matchmaker reports the search before placing her.
+        await a.RecvType("matchmaking");
+        await b.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Bob" });
+        await a.RecvType("joined", 15000);
+        await b.RecvType("joined", 15000);
+        var lobbyA = await a.RecvType("lobby", 15000, m => m.GetProperty("players").GetArrayLength() == 2);
+        Check(lobbyA.GetProperty("players").EnumerateArray().Select(p => p.GetProperty("name").GetString())
+                .OrderBy(n => n).SequenceEqual(new[] { "Ann", "Bob" }),
+            "the matchmaker places both ranked players in one lobby over /ws?track=ranked");
+        var ratedRow = lobbyA.GetProperty("players").EnumerateArray()
+            .Single(p => p.GetProperty("name").GetString() == "Ann");
+        Check(ratedRow.GetProperty("rating").GetDouble() == Glicko2State.DefaultRating
+            && ratedRow.GetProperty("rank").GetString() == "Toucan",
+            "the matched lobby carries the competitive rating fields");
+
+        await a.Send(new Protocol.ReadyMsg { Ready = true });
+        await b.Send(new Protocol.ReadyMsg { Ready = true });
+        var ra = await a.RecvType("roundStart", 15000);
+        await b.RecvType("roundStart", 15000);
+        Check(ra.GetProperty("mode").GetString() == Protocol.Race, "the matched lobby flies Race mode");
+        await a.RecvType("roundResult", 40000);   // nobody flies: both birds drop, the round still closes
+        await b.RecvType("roundResult", 40000);
+
+        a.Dispose(); b.Dispose();
         await app.StopAsync();
     }
     finally { dir.Delete(recursive: true); }

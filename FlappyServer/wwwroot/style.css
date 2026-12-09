@@ -581,6 +581,10 @@ body { background: #123; }
   align-content: flex-start; overflow-y: auto; padding: 5px;
 }
 .round-hint { max-width: 38ch; color: #ffd27d; font-size: 15px; font-weight: 600; text-align: center; }
+/* Matchmaking overlay: the searching line breathes so a queued player can
+   see the matchmaker is alive even before the first detail lands. */
+.mm-pulse { animation: mm-pulse 1.6s ease-in-out infinite; }
+@keyframes mm-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
 .round-mode { display: flex; align-items: center; gap: 8px; color: #fff1ce; font-size: 15px; font-weight: 600; }
 .game-actions {
   gap: 10px; padding-bottom: 5px;

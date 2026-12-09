@@ -40,6 +40,14 @@ deviation, so early rounds settle your rank quickly; the results screen
 shows the round's movement and the Competitive leaderboard ranks the best
 ratings. Ratings persist server-side (`ratings.json`).
 
+Competitive is matched, not a single shared lobby: a matchmaking service
+queues players and runs as many lobbies as the queue needs. Each lobby is
+grouped around its longest-waiting player with the closest ratings available
+(within 150 points, about a rank and a half); after 30 seconds the search
+widens and deals that player into the nearest lobby regardless of the gap,
+so nobody waits forever for a perfect match. Lobbies left short-handed by a
+departure are topped up from the queue, and emptied lobbies are retired.
+
 One Docker container is the whole game: an ASP.NET Core app serving the web
 client (WebGL + WebAudio) and the WebSocket lobby server on a single port.
 The soundtrack is procedurally synthesized by the same C# synth the original

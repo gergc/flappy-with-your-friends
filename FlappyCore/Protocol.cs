@@ -45,6 +45,7 @@ public static class Protocol
                 "roundCanceled" => JsonSerializer.Deserialize<RoundCanceledMsg>(line, Json),
                 "lobby" => JsonSerializer.Deserialize<LobbyMsg>(line, Json),
                 "roundResult" => JsonSerializer.Deserialize<RoundResultMsg>(line, Json),
+                "matchmaking" => JsonSerializer.Deserialize<MatchmakingMsg>(line, Json),
                 "error" => JsonSerializer.Deserialize<ErrorMsg>(line, Json),
                 _ => null,
             };
@@ -208,6 +209,25 @@ public static class Protocol
     {
         public override string Type => "error";
         public string Reason { get; set; } = "";
+    }
+
+    /// <summary>
+    /// Server -&gt; client: the Competitive track is matched, not a single
+    /// shared lobby — the matchmaker queues the player and spins up as many
+    /// lobbies as needed. Sent while the player waits for a group of nearby
+    /// ratings so the client can show a searching state; the first `joined`
+    /// replaces it. Additive: older clients simply ignore it.
+    /// </summary>
+    public class MatchmakingMsg : Message
+    {
+        public override string Type => "matchmaking";
+        /// <summary>Players in the queue right now, this one included.</summary>
+        public int Queued { get; set; }
+        /// <summary>How long this player has been searching, in ms.</summary>
+        public long WaitingMs { get; set; }
+        /// <summary>True once this player's wait has passed the close-match
+        /// window: the search widened, so any rating can be matched now.</summary>
+        public bool Widened { get; set; }
     }
 
     /// <summary>Client clock probe. The server stamps receipt in its monotonic clock.</summary>

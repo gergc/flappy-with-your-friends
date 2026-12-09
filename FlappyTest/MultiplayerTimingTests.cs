@@ -418,13 +418,15 @@ internal static class MultiplayerTimingTests
     private static JsonElement Bird(JsonElement state, int id) =>
         state.GetProperty("players").EnumerateArray().Single(p => p.GetProperty("playerId").GetInt32() == id);
 
-    private sealed class SendBlock
+    internal sealed class SendBlock
     {
         public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    private sealed class TestSocket : WebSocket
+    /// <summary>In-memory WebSocket double shared with the matchmaking tests:
+    /// scripted inputs in, server messages out, optional send blocking.</summary>
+    internal sealed class TestSocket : WebSocket
     {
         private readonly Channel<string> _incoming = Channel.CreateUnbounded<string>();
         private readonly Channel<string> _outgoing = Channel.CreateUnbounded<string>();
