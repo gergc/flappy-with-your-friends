@@ -207,6 +207,7 @@ internal sealed class PostgresStorage : IDisposable
         ["Leaderboard"] = List("flappy_scores", """ "Mode", "Name" """),
         ["Ratings"] = List("flappy_ratings", """ "Name" """),
         ["Chat"] = List("flappy_chat", """ "Id" """),
+        ["Changelog"] = List("flappy_changelog", """ "Id" DESC """),
         ["Settings"] = Map("flappy_settings", "player"),
         ["CrewRecords"] = Map("flappy_crews", "crew"),
         ["Gameplay"] = Map("flappy_gameplay", "mode"),
@@ -257,6 +258,9 @@ internal sealed class PostgresStorage : IDisposable
             "Id" integer PRIMARY KEY, "Name" text NOT NULL, "Text" text NOT NULL,
             "WhenUtc" timestamptz NOT NULL, "Level" integer
         );
+        CREATE TABLE IF NOT EXISTS flappy_changelog (
+            "Id" bigint PRIMARY KEY, "Title" text NOT NULL, "Body" text NOT NULL, "PublishedUtc" timestamptz NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS flappy_scores (
             "Mode" integer, "Name" text, "Score" integer NOT NULL, "WhenUtc" timestamptz NOT NULL,
             PRIMARY KEY ("Mode", "Name")
@@ -287,6 +291,7 @@ internal sealed class PostgresStorage : IDisposable
         UPDATE flappy_settings SET "OtherFlapSounds" = "FlapSounds" WHERE "OtherFlapSounds" IS NULL;
         ALTER TABLE flappy_settings ALTER COLUMN "OtherFlapSounds" SET NOT NULL;
         ALTER TABLE flappy_settings ADD COLUMN IF NOT EXISTS "HideRankedHistory" boolean NOT NULL DEFAULT false;
+        ALTER TABLE flappy_settings ADD COLUMN IF NOT EXISTS "ChangelogReadId" bigint NOT NULL DEFAULT 0;
         CREATE TABLE IF NOT EXISTS flappy_gameplay (
             mode text PRIMARY KEY, "startSpeed" double precision NOT NULL, "maxSpeed" double precision NOT NULL,
             "speedGain" double precision NOT NULL, "pipesPerLevel" integer NOT NULL,

@@ -941,6 +941,8 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var settings = new GameplaySettings(new TestSnapshot(TestFile("gameplay.json")));
     var preferencesStore = new TestSnapshot(TestFile("settings.json"));
     var preferences = new Settings(preferencesStore);
+    var changelogStore = new TestSnapshot(TestFile("changelog.json"));
+    var changelog = new Changelog(changelogStore);
     var ranked = new Ratings();
     await File.WriteAllTextAsync(TestFile("chat.json"), """[{"Name":"Matt","Text":"legacy message"}]""");
     var chat = new Chat(new TestSnapshot(TestFile("chat.json")));
@@ -949,7 +951,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         "legacy chat history receives stable message IDs");
     await using var app = Bootstrap.Create(url: "http://127.0.0.1:0", leaderboard: new Leaderboard(new TestSnapshot(TestFile("scores.json"))),
         accounts: accounts, chat: chat, records: new CrewRecords(new TestSnapshot(TestFile("crews.json"))), stats: new Stats(new TestSnapshot(TestFile("flaps.json"))),
-        gameplay: settings, settings: preferences, ratings: ranked);
+        gameplay: settings, settings: preferences, ratings: ranked, changelog: changelog);
     await app.StartAsync();
     var uri = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
     var adminCookies = new CookieContainer();
@@ -957,6 +959,25 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     using var member = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri };
     await admin.PostAsJsonAsync("/api/auth/signup", new { name = "Matt", password = "fixture-password" });
     await member.PostAsJsonAsync("/api/auth/signup", new { name = "Example/User", password = "fixture-password" });
+    using var changelogGuest = new HttpClient { BaseAddress = uri };
+    var draft = new Changelog.Draft("Lobby improvements", "**Ready up** with your friends.");
+    Check((await changelogGuest.PostAsJsonAsync("/api/admin/changelog", draft)).StatusCode == HttpStatusCode.Unauthorized &&
+        (await member.PostAsJsonAsync("/api/admin/changelog", draft)).StatusCode == HttpStatusCode.Forbidden,
+        "only admins can publish release notes");
+    Check((await admin.PostAsJsonAsync("/api/admin/changelog", draft with { Body = " " })).StatusCode == HttpStatusCode.BadRequest &&
+        (await admin.PostAsJsonAsync("/api/admin/changelog", draft)).StatusCode == HttpStatusCode.Created,
+        "changelog publishing validates drafts and accepts formatted notes");
+    Check((await member.PostAsync("/api/changelog/2/read", null)).StatusCode == HttpStatusCode.NotFound &&
+        (await member.PostAsync("/api/changelog/1/read", null)).StatusCode == HttpStatusCode.NoContent,
+        "players can mark published entries as read");
+    preferences.Set("Example/User", new Settings.Profile { Music = 25 });
+    Check(new Settings(preferencesStore).Get("Example/User").ChangelogReadId == 1 &&
+        preferences.Get("Matt").ChangelogReadId == 0 &&
+        new Changelog(changelogStore).Entries.Single().Body == draft.Body,
+        "read receipts survive settings updates and release notes survive a reload");
+    var history = await changelogGuest.GetFromJsonAsync<JsonElement>("/api/changelog?history=true");
+    Check(history.GetProperty("entries")[0].GetProperty("title").GetString() == draft.Title,
+        "guests can read published release notes");
     for (int i = 0; i < 10; i++) accounts.Signup($"Player{i:00}", "fixture-password");
     var firstPage = await admin.GetFromJsonAsync<Accounts.UserPage>("/api/admin/users");
     var secondPage = await admin.GetFromJsonAsync<Accounts.UserPage>("/api/admin/users?page=2");

@@ -20,7 +20,8 @@ public static class Bootstrap
 
     public static WebApplication Create(Action<string>? log = null, string? url = null,
         Leaderboard? leaderboard = null, Chat? chat = null, Accounts? accounts = null, CrewRecords? records = null,
-        Stats? stats = null, Settings? settings = null, GameplaySettings? gameplay = null, Ratings? ratings = null)
+        Stats? stats = null, Settings? settings = null, GameplaySettings? gameplay = null, Ratings? ratings = null,
+        Changelog? changelog = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -36,6 +37,7 @@ public static class Bootstrap
         settings ??= new Settings();
         gameplay ??= new GameplaySettings();
         ratings ??= new Ratings();
+        changelog ??= new Changelog();
         app.Lifetime.ApplicationStopped.Register(stats.Dispose);
         var logLine = log ?? (msg => ServerLog.Info($"[flappy] {msg}"));
         var unranked = new UnrankedLobbies((mode, allowModeChanges) => new GameHub(logLine, leaderboard, accounts, records, stats,
@@ -457,6 +459,42 @@ public static class Bootstrap
             if (RequireAdmin(ctx, accounts) is { } denied) return denied;
             var profile = accounts.GetProfile(name?.Trim());
             return profile is null ? Results.NotFound() : Results.Json(RankedHistoryView(ratings.History(profile.Name, page ?? 1), accounts));
+        });
+
+        app.MapGet("/api/changelog", (HttpContext ctx, bool? history) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            var name = ResolveAccountName(ctx, accounts);
+            var entries = changelog.Entries;
+            return Results.Json(new
+            {
+                latestId = entries.FirstOrDefault()?.Id ?? 0,
+                readId = name is null ? (long?)null : settings.Get(name).ChangelogReadId,
+                entries = history == true ? entries : null,
+            });
+        });
+
+        app.MapPost("/api/changelog/{id:long}/read", (HttpContext ctx, long id) =>
+        {
+            var name = ResolveAccountName(ctx, accounts);
+            if (name is null) return Results.Unauthorized();
+            if (id < 1 || id > changelog.LatestId) return Results.NotFound();
+            settings.MarkChangelogRead(name, id);
+            return Results.NoContent();
+        });
+
+        app.MapPost("/api/admin/changelog", async (HttpContext ctx) =>
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            Changelog.Draft? draft;
+            try { draft = await ctx.Request.ReadFromJsonAsync<Changelog.Draft>(); }
+            catch (JsonException) { draft = null; }
+            catch (InvalidOperationException) { draft = null; }
+            var title = draft?.Title?.Trim();
+            var body = draft?.Body?.Trim();
+            if (title is not { Length: > 0 and <= 100 } || body is not { Length: > 0 and <= 20000 })
+                return Results.BadRequest(new { error = "Enter a title (up to 100 characters) and notes (up to 20,000 characters)." });
+            return Results.Json(changelog.Publish(title, body), statusCode: 201);
         });
 
         // ---- admin menu: who is admin, promote more ----

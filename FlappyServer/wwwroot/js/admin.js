@@ -55,12 +55,14 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me }) {
 
   function openPanel(panel) {
     ++searchId;
-    for (const name of ['gameplay', 'users', 'online-users', 'games']) {
+    for (const name of ['gameplay', 'users', 'online-users', 'games', 'changelog']) {
       $(`admin-${name}`).hidden = panel !== name;
       $(`btn-admin-${name}`).setAttribute('aria-pressed', String(panel === name));
     }
     status('');
   }
+
+  $('btn-admin-changelog').addEventListener('click', () => openPanel('changelog'));
 
   function renderSettings(values) {
     gameplayFields.replaceChildren();
