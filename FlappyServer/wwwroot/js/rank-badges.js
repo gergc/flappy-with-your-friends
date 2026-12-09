@@ -1,3 +1,21 @@
+export function renderRankGuide(list, ranks) {
+  const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });
+  list.replaceChildren();
+  for (let i = ranks.length - 1; i >= 0; i--) {
+    const tier = ranks[i], next = ranks[i + 1];
+    const min = number.format(tier.minRating);
+    const range = document.createElement('span');
+    if (!next) range.textContent = min + '+';
+    else {
+      const max = number.format(next.minRating - 1);
+      range.textContent = i === 0 ? '≤ ' + max : min + '–' + max;
+    }
+    const row = document.createElement('li');
+    row.append(rankBadge(tier.name, true), range);
+    list.append(row);
+  }
+}
+
 // Each tier has its own plumage, bill and markings at chat-icon size.
 const birds = {
   Sparrow:   ['#954e34', '#b87a50', '#fff1cf', '#d4a26c', [[35, 24], [46, 29], [35, 33]]],

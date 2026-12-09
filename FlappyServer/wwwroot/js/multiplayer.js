@@ -1,7 +1,84 @@
 import { playerName } from './player-name.js';
+import { drawBirdSprite } from './birds.js';
+import { renderRankGuide } from './rank-badges.js';
 const $ = id => document.getElementById(id);
 const modeName = mode => mode === 'endurance' ? 'Endurance Co-op' : 'Race';
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+
+function paintModeCards() {
+  function bird(card, skin, x, y, scale, facing = 1) {
+    const ctx = $(card).querySelector('canvas').getContext('2d');
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale * facing, scale);
+    drawBirdSprite(ctx, skin);
+    ctx.restore();
+  }
+  bird('btn-quick-play', 'default', 180, 102, 4);
+  bird('btn-ranked', 'cardinal', 104, 110, 3);
+  bird('btn-ranked', 'pigeon', 252, 86, 3, -1);
+  bird('btn-private-lobbies', 'pigeon', 76, 111, 2.2);
+  bird('btn-private-lobbies', 'default', 181, 76, 2.5);
+  bird('btn-private-lobbies', 'goose', 272, 120, 2.4);
+}
+
+function initRankHelp() {
+  const help = $('mp-rank-help');
+  const guide = $('mp-rank-guide');
+  const list = $('mp-rank-list');
+  const status = $('mp-rank-status');
+  let pending = false;
+  let closeTimer;
+
+  function position() {
+    if (!guide.matches(':popover-open')) return;
+    const anchor = help.getBoundingClientRect();
+    const gap = 6, margin = 8;
+    const above = Math.max(0, anchor.top - gap - margin);
+    const below = Math.max(0, innerHeight - anchor.bottom - gap - margin);
+    guide.style.maxHeight = Math.max(above, below) + 'px';
+    const left = Math.min(anchor.right - guide.offsetWidth, innerWidth - guide.offsetWidth - margin);
+    guide.style.left = Math.max(margin, left) + 'px';
+    guide.style.top = (below >= guide.offsetHeight || below >= above
+      ? anchor.bottom + gap : anchor.top - guide.offsetHeight - gap) + 'px';
+  }
+  async function load() {
+    if (list.childElementCount || pending) return;
+    pending = true;
+    status.textContent = 'Loading ranks…';
+    try {
+      const res = await fetch('/api/ranks');
+      if (!res.ok) throw new Error();
+      renderRankGuide(list, (await res.json()).ranks);
+      status.hidden = true;
+    } catch {
+      status.textContent = 'Could not load ranks. Reopen to retry.';
+    } finally {
+      pending = false;
+      position();
+    }
+  }
+  guide.addEventListener('toggle', () => {
+    if (guide.matches(':popover-open')) {
+      position();
+      load();
+      window.addEventListener('resize', position);
+      document.addEventListener('scroll', position, true);
+    } else {
+      window.removeEventListener('resize', position);
+      document.removeEventListener('scroll', position, true);
+    }
+  });
+  for (const element of [help, guide]) {
+    element.addEventListener('pointerenter', event => {
+      clearTimeout(closeTimer);
+      if (event.pointerType === 'mouse') guide.showPopover();
+    });
+    element.addEventListener('pointerleave', event => {
+      if (event.pointerType === 'mouse') closeTimer = setTimeout(() => guide.hidePopover(), 180);
+    });
+  }
+}
 
 export function initMultiplayer({ enter, back, play }) {
   const panel = $('multiplayer');
@@ -15,6 +92,8 @@ export function initMultiplayer({ enter, back, play }) {
   let selectedLobby;
   let listing = '';
   let requestPending = false;
+  let cardsPainted = false;
+  initRankHelp();
 
   function showStatus(text) {
     $('mp-message').textContent = text;
@@ -152,6 +231,10 @@ export function initMultiplayer({ enter, back, play }) {
 
   return (message = '', retryLobby = null) => {
     enter();
+    if (!cardsPainted) {
+      paintModeCards();
+      cardsPainted = true;
+    }
     showStatus(retryLobby ? '' : message);
     const browse = !!retryLobby || (!!message && !directory.hidden);
     showDirectory(browse);

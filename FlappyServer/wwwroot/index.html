@@ -72,23 +72,31 @@
         <p id="mp-player"></p>
         <p id="mp-message" class="mp-message" role="status" hidden></p>
         <div id="mp-modes" class="mp-modes">
-          <article class="menu-card mp-mode" aria-labelledby="mp-quick-title">
-            <h3 id="mp-quick-title">Unranked Quick Play</h3>
-            <p>Jump into a Race with up to eight players.</p>
-            <button id="btn-quick-play" class="glossy menu-button">Quick Play</button>
-            <p id="mp-quick-count" class="mp-mode-detail">Loading player count…</p>
-          </article>
-          <article class="menu-card mp-mode" aria-labelledby="mp-ranked-title">
-            <h3 id="mp-ranked-title">Ranked 1v1</h3>
-            <p>Race one opponent and climb the ranks.</p>
-            <button id="btn-ranked" class="glossy ranked menu-button">Find Match</button>
-            <p id="mp-ranked-rating" class="mp-mode-detail">Sign in to play</p>
-          </article>
-          <article class="menu-card mp-mode" aria-labelledby="mp-private-title">
-            <h3 id="mp-private-title">Private Lobbies</h3>
-            <p>Play Race or Endurance Co-op with friends in a password-protected room.</p>
-            <button id="btn-private-lobbies" class="glossy alt menu-button">Browse Lobbies</button>
-          </article>
+          <button id="btn-quick-play" class="glossy mp-mode" type="button" aria-labelledby="mp-quick-title" aria-describedby="mp-quick-description mp-quick-count">
+            <canvas class="mp-mode-art" width="360" height="200" aria-hidden="true"></canvas>
+            <span class="mp-mode-title" id="mp-quick-title">Quick Play</span>
+            <span id="mp-quick-description" class="mp-mode-copy">Unranked races with up to eight players.</span>
+            <span id="mp-quick-count" class="mp-mode-detail">Loading player count…</span>
+          </button>
+          <div class="mp-ranked-card">
+            <button id="btn-ranked" class="glossy ranked mp-mode" type="button" aria-labelledby="mp-ranked-title" aria-describedby="mp-ranked-rating">
+              <canvas class="mp-mode-art" width="360" height="200" aria-hidden="true"></canvas>
+              <span class="mp-mode-title" id="mp-ranked-title">Ranked 1v1</span>
+              <span class="mp-mode-copy">Race one opponent and climb the ranks.</span>
+              <span id="mp-ranked-rating" class="mp-mode-detail">Sign in to play</span>
+            </button>
+            <button id="mp-rank-help" type="button" aria-label="Show ranks by Elo" popovertarget="mp-rank-guide">?</button>
+            <aside id="mp-rank-guide" class="menu-card" popover aria-labelledby="mp-rank-guide-title">
+              <h3 id="mp-rank-guide-title">Ranks by Elo</h3>
+              <p id="mp-rank-status" role="status">Loading ranks…</p>
+              <ol id="mp-rank-list" class="rank-guide-list"></ol>
+            </aside>
+          </div>
+          <button id="btn-private-lobbies" class="glossy alt mp-mode" type="button" aria-labelledby="mp-private-title" aria-describedby="mp-private-description">
+            <canvas class="mp-mode-art" width="360" height="200" aria-hidden="true"></canvas>
+            <span class="mp-mode-title" id="mp-private-title">Private Lobbies</span>
+            <span id="mp-private-description" class="mp-mode-copy">Host or join a password-protected Race or Endurance Co-op.</span>
+          </button>
         </div>
         <section id="mp-directory" class="menu-card" aria-labelledby="mp-directory-title" hidden>
           <div class="menu-heading">
@@ -130,7 +138,7 @@
             </div>
             <aside id="lb-ranks" aria-labelledby="lb-ranks-title" hidden>
               <h3 id="lb-ranks-title">Ranks by Elo</h3>
-              <ol id="lb-rank-list"></ol>
+              <ol id="lb-rank-list" class="rank-guide-list"></ol>
             </aside>
           </div>
         </div>

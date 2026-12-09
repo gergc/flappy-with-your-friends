@@ -149,23 +149,62 @@ body { background: #123; }
 
 /* ---------- multiplayer lobby browser ---------- */
 #multiplayer { container-type: inline-size; }
+#menu-content:has(#multiplayer:not([hidden]) #mp-modes:not([hidden])) { width: min(100%, 970px); }
+@media (min-width: 900px) {
+  #menu-content:has(#multiplayer:not([hidden]) #mp-modes:not([hidden])) {
+    width: min(calc(100% - var(--menu-chat-width) - 36px), 970px);
+    margin-inline-end: var(--menu-chat-width);
+  }
+}
 .mp-modes {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px; margin-block: 12px;
+  gap: 14px; margin-block: 16px;
 }
-.mp-mode {
-  display: grid; grid-template-rows: auto 1fr auto minmax(36px, auto); gap: 9px;
-  min-height: 232px; padding: 16px 9px; text-align: center; overflow-wrap: anywhere;
+.glossy.mp-mode {
+  display: grid; grid-template-rows: auto auto 1fr auto; align-content: start;
+  width: 100%; height: 100%; min-height: 295px; min-width: 0;
+  text-align: start; padding: 0 0 16px; overflow: hidden; color: #332309; text-shadow: none;
+  background: #fff0cf; transition: transform .14s ease, box-shadow .14s ease;
 }
-.mp-mode h3 { font-size: 17px; line-height: 1.15; }
-.mp-mode p { font-size: 13px; line-height: 1.35; }
-.mp-mode > button { grid-row: 3; }
-.mp-mode-detail { grid-row: 4; font-weight: 700; }
-.mp-mode-detail .rank-badge { vertical-align: middle; }
+.mp-mode-art {
+  width: 100%; height: clamp(92px, 12vw, 150px); object-fit: contain; display: block;
+  background: linear-gradient(125deg, #ffd481, #ff963c); border-bottom: 2px solid #a85a10;
+}
+.ranked .mp-mode-art { background: linear-gradient(125deg, #fff2a5, #f7c538); border-color: #9a6b00; }
+.alt .mp-mode-art { background: linear-gradient(125deg, #d3eaf2, #94b6c5); border-color: #546b76; }
+.mp-mode-title, .mp-mode-copy, .mp-mode-detail { margin-inline: 16px; }
+.mp-mode-title { margin-top: 14px; font-size: clamp(23px, 3vw, 32px); line-height: 1.05; font-weight: 900; }
+.mp-mode-copy { margin-top: 8px; font-size: 17px; font-weight: 600; line-height: 1.35; }
+.mp-mode-detail { margin-top: 12px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: 16px; }
+.mp-ranked-card { position: relative; min-width: 0; }
+#mp-ranked-rating { margin-inline-end: 52px; min-height: 30px; }
+#mp-rank-help {
+  position: absolute; inset: auto 10px 16px auto; width: 34px; height: 34px; cursor: pointer;
+  border: 2px solid #986b1c; border-radius: 50%; background: #fff9e5; color: #654417;
+  font: 800 19px "Segoe UI", sans-serif;
+}
+.mp-mode:focus-visible, #mp-rank-help:focus-visible { outline: 3px solid #174957; outline-offset: 2px; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .mp-mode:hover { transform: translateY(-3px); }
+}
+#mp-rank-guide {
+  position: fixed; inset: auto; margin: 0; width: min(250px, calc(100vw - 16px));
+  padding: 12px 16px; overflow-y: auto; font-size: 16px;
+}
+#mp-rank-guide h3 { margin-bottom: 6px; }
 #mp-directory { margin-block: 12px; }
-@container (max-width: 440px) {
+@container (max-width: 660px) {
   .mp-modes { grid-template-columns: minmax(0, 1fr); }
-  .mp-mode { min-height: 168px; padding: 14px 12px; }
+  .glossy.mp-mode {
+    grid-template: auto auto auto / clamp(62px, 19%, 112px) minmax(0, 1fr);
+    align-content: stretch; min-height: 122px; padding: 0;
+  }
+  .mp-mode-art { grid-area: 1 / 1 / 4 / 2; height: 100%; min-height: 0; object-fit: cover; border: 0; border-inline-end: 2px solid; }
+  .ranked .mp-mode-art { object-position: 22% center; }
+  .alt .mp-mode-art { object-position: 84% center; }
+  .mp-mode-title, .mp-mode-copy, .mp-mode-detail { grid-column: 2; margin-inline-start: 12px; }
+  .mp-mode-copy { margin-block: 6px 10px; }
+  .mp-mode-detail { margin-block: 0 12px; }
 }
 #mp-player, #mp-list-status { font-size: 13px; font-weight: 600; }
 #mp-player { margin-top: 4px; }
@@ -247,6 +286,7 @@ body:has(#menu:not([hidden]) #btn-admin:not([hidden])) #btn-changelog { bottom: 
    mute button clear of it instead of covering the first player chip. */
 @media (max-width: 719px) {
   #btn-mute { bottom: 145px; }
+  body:has(#menu:not([hidden]) #multiplayer:not([hidden])) #btn-mute { bottom: 40px; }
   #btn-changelog, body:has(#menu:not([hidden]) #btn-admin:not([hidden])) #btn-changelog { bottom: 145px; }
 }
 
@@ -873,8 +913,8 @@ button.stat-plate:disabled { cursor: default; }
   font-size: 14px;
 }
 #lb-ranks-title { margin: 0 0 6px; font-size: 16px; }
-#lb-rank-list { list-style: none; margin: 0; padding: 0; }
-#lb-rank-list li {
+.rank-guide-list { list-style: none; margin: 0; padding: 0; }
+.rank-guide-list li {
   display: flex;
   justify-content: space-between;
   align-items: center;
