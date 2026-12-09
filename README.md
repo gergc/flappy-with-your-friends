@@ -2,8 +2,7 @@
 
 [![build & publish image](https://github.com/matthewaasi/flappy-with-your-friends/workflows/build%20&%20publish%20image/badge.svg)](https://github.com/matthewaasi/flappy-with-your-friends/actions/workflows/docker.yml)
 
-Browser Flappy Bird with single player and a shared multiplayer lobby —
-everyone who opens the site plays together: ready up, fly a synchronized
+Browser Flappy Bird with single player and multiplayer lobbies. Ready up, fly a synchronized
 round on the same course, watch ghosts of the others, spectate the leader
 after you crash, and see the round standings. A global chat on the main menu
 lets everyone on the server talk (history is stored server-side). Player
@@ -26,14 +25,18 @@ and one score. The pilot can select a teammate and pass control
 with **P** or the **Pass** button. The course stays at its starting speed,
 gap and spacing for the entire run. Each starting crew has a saved best
 score on the Endurance leaderboard. Older crew bests appear there once the
-same crew finishes another run. Use **Run it back** in the
+same crew finishes another run. Use **Ready** in the
 results to ready up for a rematch.
 
-Multiplayer has two tracks. **Unranked** is the classic lobby above — any
-guest or signed-in player can fly, and nothing is at stake. **Competitive**
-is the rated track: signed-in accounts only, Race mode only, and every
-finished round moves each player's Glicko-2 rating (pairwise against the
-round's other participants). Ratings climb a ten-bird ladder — Sparrow,
+The **Multiplayer** menu has **Unranked Quick Play**, **Competitive**, and the
+**Lobby Browser**. Quick Play picks a random public lobby with room, or opens
+a new Race lobby. Create a lobby to choose Race or Endurance Co-op, with an
+optional password. The browser shows the player count and current game settings
+for public and password-protected lobbies. Guests and signed-in players can
+join Unranked lobbies. Custom lobbies use the usual Race and Endurance boards.
+
+**Competitive** matches two signed-in players for a 1v1 Race. Each
+finished round moves both players' Glicko-2 ratings. Ratings climb a ten-bird ladder — Sparrow,
 Wren, Finch, Starling, Puffin, Toucan, Macaw, Cockatoo, Peacock, Albatross —
 starting everyone at Toucan (1500). New players carry a wide rating
 deviation, so early rounds settle your rank quickly; the results screen
@@ -41,10 +44,10 @@ shows the round's movement and the Competitive leaderboard ranks the best
 ratings. Ratings persist server-side (`ratings.json`).
 
 Competitive is matched, not a single shared lobby: a matchmaking service
-queues players and runs as many lobbies as the queue needs. Each lobby is
-grouped around its longest-waiting player with the closest ratings available
+queues players and runs as many duels as the queue needs. It pairs the
+longest-waiting player with the closest rating available
 (within 150 points, about a rank and a half); after 30 seconds the search
-widens and deals that player into the nearest lobby regardless of the gap,
+widens to match the nearest opponent regardless of the rating gap,
 so nobody waits forever for a perfect match. Lobbies left short-handed by a
 departure are topped up from the queue, and emptied lobbies are retired.
 

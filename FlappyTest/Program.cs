@@ -1141,6 +1141,7 @@ await MultiplayerTimingTests.CheckSlowPeer(Check);
 await MultiplayerTimingTests.CheckEndurance(Check);
 await MultiplayerTimingTests.CheckRanked(Check);
 await MatchmakingTests.Check(Check);
+await UnrankedLobbyTests.Check(Check);
 
 {
     var fixedCourse = new GameSim(19) { FixedDifficulty = true, Spectate = true };

@@ -1,0 +1,92 @@
+using System.Text.Json;
+using FlappyCore;
+using FlappyServer;
+using Socket = MultiplayerTimingTests.TestSocket;
+
+internal static class UnrankedLobbyTests
+{
+    public static async Task Check(Action<bool, string> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var store = Directory.CreateTempSubdirectory("flappy-unranked-");
+        string PathFor(string name) => Path.Combine(store.FullName, name);
+        var settings = new GameplaySettings(PathFor("gameplay.json"));
+        var coop = GameplayTuning.Endurance with { FirstPipeLead = 75 };
+        settings.Save(Protocol.Endurance, coop);
+        var accounts = new Accounts(PathFor("accounts.json"));
+        var leaderboard = new Leaderboard(PathFor("scores.json"));
+        var records = new CrewRecords(PathFor("crew.json"));
+        var pool = new UnrankedLobbies(mode => new GameHub(_ => { }, leaderboard,
+            accounts, records, gameplay: settings, initialMode: mode));
+        var connections = new List<(Socket Socket, Task Session)>();
+        Socket Connect(string name, Protocol.LobbySelection? lobby = null)
+        {
+            var socket = new Socket();
+            var session = pool.AcceptAsync(socket, accountName: null, timeout.Token);
+            socket.Input(new Protocol.JoinMsg { Name = name, Version = Protocol.MultiplayerVersion, Lobby = lobby });
+            connections.Add((socket, session));
+            return socket;
+        }
+        Task<JsonElement> Roster(Socket socket, int players) =>
+            socket.Receive("lobby", timeout.Token, m => m.GetProperty("players").GetArrayLength() == players);
+
+        try
+        {
+            var locked = Connect("Host", new(Mode: Protocol.Endurance, Private: true, Password: "crew-pass"));
+            await Roster(locked, 1);
+            var listing = pool.Browse().Single();
+            check(listing.Private && listing.Mode == Protocol.Endurance && listing.Players == 1 &&
+                listing.Settings == coop && !JsonSerializer.Serialize(listing).Contains("crew-pass"),
+                "lobby browsing shows mode, population, and real settings for private rooms without exposing the password");
+
+            var quick = Connect("Quick");
+            var race = await Roster(quick, 1);
+            var publicRoom = pool.Browse().Single(lobby => !lobby.Private);
+            check(race.GetProperty("mode").GetString() == Protocol.Race && publicRoom.Host == "Quick",
+                "Quick Play creates a public Race lobby when the only existing room is private");
+
+            var quickFriend = Connect("Friend");
+            await Roster(quickFriend, 2);
+            check(pool.Browse().Single(lobby => lobby.Id == publicRoom.Id).Players == 2,
+                "Quick Play joins an existing public lobby with room");
+
+            var denied = Connect("Wrong", new(Id: listing.Id, Password: "incorrect"));
+            var failure = await denied.Receive("error", timeout.Token);
+            check(failure.GetProperty("reason").GetString() == "Incorrect lobby password." &&
+                pool.Browse().Single(lobby => lobby.Id == listing.Id).Players == 1,
+                "a bad password cannot enter a private lobby or consume a seat");
+
+            var crew = Connect("Crew", new(Id: listing.Id, Password: "crew-pass"));
+            await Roster(crew, 2);
+            locked.Input(new Protocol.ReadyMsg { Ready = true });
+            crew.Input(new Protocol.ReadyMsg { Ready = true });
+            var round = await crew.Receive("roundStart", timeout.Token);
+            check(round.GetProperty("mode").GetString() == Protocol.Endurance &&
+                pool.Browse().Single(lobby => lobby.Id == listing.Id).InProgress &&
+                !pool.Browse().Single(lobby => lobby.Id == publicRoom.Id).InProgress,
+                "a locked lobby opens its own Endurance round after both players ready up");
+
+            var direct = Enumerable.Range(0, 7).Select(i => Connect($"Extra{i}", new(Id: publicRoom.Id))).ToArray();
+            int joined = 0;
+            foreach (var socket in direct)
+            {
+                var first = await socket.ReceiveAny(timeout.Token);
+                if (first.GetProperty("type").GetString() == "joined") joined++;
+            }
+            check(joined == 6 && pool.Browse().Single(lobby => lobby.Id == publicRoom.Id).Players == Protocol.MaxPlayers,
+                "concurrent explicit joins respect Unranked lobby capacity");
+
+            var overflow = Connect("Overflow");
+            await Roster(overflow, 1);
+            check(pool.Browse().Count(lobby => !lobby.Private) == 2,
+                "Quick Play opens another public lobby when the existing one is full");
+        }
+        finally
+        {
+            foreach (var connection in connections) connection.Socket.Dispose();
+            await Task.WhenAll(connections.Select(connection => connection.Session)).WaitAsync(timeout.Token);
+            check(pool.Browse().Length == 0 && pool.PlayerCount() == 0, "empty Unranked lobbies retire");
+            store.Delete(recursive: true);
+        }
+    }
+}

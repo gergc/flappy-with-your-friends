@@ -9,7 +9,8 @@ namespace FlappyServer;
 /// into the COMPETITIVE track: signed-in accounts only, Race mode only, and
 /// every finished round moves each player's Glicko-2 rating.</summary>
 public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Accounts accounts, CrewRecords? records = null,
-    Stats? stats = null, string? serverVersion = null, GameplaySettings? gameplay = null, Ratings? ratings = null)
+    Stats? stats = null, string? serverVersion = null, GameplaySettings? gameplay = null, Ratings? ratings = null,
+    string initialMode = Protocol.Race)
 {
     private const int CountdownLeadMs = 600;
     private const int ReadyGraceMs = 250;
@@ -30,7 +31,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private int _nextRoundId;
     private Round? _round;
     private bool _startScheduled;
-    private string _mode = Protocol.Race;
+    private string _mode = initialMode;
 
     private sealed class Client(int id, string name, string? accountName, GameOutbox outbox)
     {
@@ -127,6 +128,16 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
 
     public int PlayerCount() { lock (_gate) return _clients.Count; }
 
+    public sealed record LobbyStatus(string? Host, string Mode, int Players, bool InProgress, GameplayTuning Settings);
+
+    public LobbyStatus GetLobbyStatus()
+    {
+        lock (_gate) return new(Host()?.Name, _mode, _clients.Count, _round is not null, _round?.Tuning ?? CurrentTuning());
+    }
+
+    private GameplayTuning CurrentTuning() => gameplay?.ForMode(_mode)
+        ?? (_mode == Protocol.Endurance ? GameplayTuning.Endurance : GameplayTuning.Race);
+
     /// <summary>
     /// The join gate, shared by the lobby and the Competitive matchmaker:
     /// protocol version, served release build, and the accounts-only ranked
@@ -157,7 +168,8 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     /// that already consumed the socket's first message (the Competitive
     /// matchmaker, which validates before queueing) hand the join in instead
     /// of the hub reading it a second time.</summary>
-    public async Task HandleAsync(WebSocket socket, string? accountName = null, Protocol.JoinMsg? preReadJoin = null)
+    public async Task HandleAsync(WebSocket socket, string? accountName = null, Protocol.JoinMsg? preReadJoin = null,
+        Task<string?>? firstInput = null)
     {
         using var outbox = new GameOutbox(socket);
         Client? client = null;
@@ -182,7 +194,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             if (name.Length > 16) name = name[..16];
             lock (_gate)
             {
-                if (_clients.Count < Protocol.MaxPlayers)
+                if (_clients.Count < (_ranked ? Protocol.CompetitivePlayers : Protocol.MaxPlayers))
                 {
                     var profile = accounts.GetProfile(accountName);
                     client = new Client(++_nextPlayerId, name, accountName, outbox)
@@ -215,8 +227,9 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             writer = outbox.WriteAsync();
             log($"'{client.Name}' joined. ({PlayerCount()} online)");
 
-            while (await ReceiveTextAsync(socket, outbox.Token) is { } line)
+            while (await (firstInput ?? ReceiveTextAsync(socket, outbox.Token)) is { } line)
             {
+                firstInput = null;
                 var message = Protocol.Deserialize(line);
                 lock (_gate)
                 {
@@ -301,6 +314,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private void ForceStartRound(Client client)
     {
         if (!client.IsAdmin || _round is not null) return;
+        if (_ranked && _clients.Count(peer => peer == client || !peer.Spectator) != Protocol.CompetitivePlayers) return;
         client.Spectator = false;   // an admin pressing start is always a player
         client.Ready = true;
         _startScheduled = false;    // skip the ready grace window: admins mean it now
@@ -330,8 +344,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         if (!force && (players.Length < Protocol.MinPlayers || players.Any(c => !c.Ready))) return;
         if (players.Length == 0) return;   // nobody to fly — even an admin can't start nothing
 
-        var tuning = gameplay?.ForMode(_mode)
-            ?? (_mode == Protocol.Endurance ? GameplayTuning.Endurance : GameplayTuning.Race);
+        var tuning = CurrentTuning();
         var round = new Round(++_nextRoundId, (uint)Random.Shared.NextInt64(),
             Environment.TickCount64 + CountdownLeadMs, _mode, tuning);
         _round = round;

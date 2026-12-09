@@ -6,8 +6,63 @@ body { background: #123; }
 [hidden] { display: none !important; }
 
 /* ---------- menu ---------- */
-#menu, #join, #solo {
+#menu, #solo {
   background: linear-gradient(#8ed6df, #c9eef2 70%, #dfe8c8 100%);
+}
+
+/* ---------- multiplayer browser ---------- */
+#multiplayer {
+  justify-content: flex-start; overflow-y: auto; padding: clamp(18px, 5vw, 42px) 14px;
+  background: linear-gradient(#8ed6df, #cee9eb 56%, #e0ebcb); color: #173746;
+}
+.mp-shell { width: min(100%, 920px); }
+.mp-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.mp-header .title { font-size: clamp(26px, 6vmin, 48px); -webkit-text-stroke-width: 2px; text-align: left; }
+#mp-player, #mp-list-status { color: #3e606a; font-size: 14px; font-weight: 600; }
+#mp-player { margin: 8px 0 16px; }
+.mp-tracks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.mp-card {
+  min-width: 0; display: grid; align-content: start; justify-items: start; gap: 7px; padding: clamp(12px, 2vw, 19px);
+  border: 1px solid #7fa3a8; border-radius: 12px; background: #f6fcfb;
+}
+.mp-card p { color: #355867; font-size: 14px; }
+.mp-button {
+  min-height: 42px; padding: 7px 13px; border: 1px solid #426a77; border-radius: 8px;
+  color: #143745; background: #f2fbfb; font: 750 14px "Segoe UI", sans-serif; cursor: pointer;
+}
+.mp-button:hover:not(:disabled) { filter: brightness(.94); }
+.mp-button:disabled { opacity: .6; cursor: default; }
+.mp-primary { background: #184451; color: #fff; }
+.mp-ranked { background: #e8e1fb; color: #422871; border-color: #7b64ac; }
+.mp-directory { margin-top: 20px; padding-top: 14px; border-top: 1px solid #83a9ac; }
+#mp-list-status { margin: 8px 0; }
+#mp-lobbies { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); align-items: start; gap: 10px; list-style: none; }
+.mp-lobby-state { font-weight: 700; }
+.mp-lobby details { width: 100%; }
+.mp-lobby summary { width: fit-content; color: #1d5667; font-weight: 700; cursor: pointer; }
+.mp-lobby dl {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; margin-top: 7px;
+  gap: 4px 12px; font-size: 13px; color: #355867;
+}
+.mp-lobby dd { font-variant-numeric: tabular-nums; text-align: right; }
+.mp-message { margin-block: 7px; color: #83392c; font-weight: 650; }
+.lobby-dialog {
+  inset: 0; margin: auto; width: min(calc(100% - 28px), 420px); max-height: calc(100% - 28px);
+  padding: 20px; border: 1px solid #719299; border-radius: 13px; color: #173746; background: #f6fcfb;
+}
+.lobby-dialog::backdrop { background: rgba(6,26,34,.65); }
+.lobby-dialog form, .mp-field { display: grid; gap: 7px; }
+.lobby-dialog form { gap: 14px; }
+.mp-field, .mp-private { font-size: 14px; font-weight: 650; }
+.mp-field input, .mp-field select {
+  min-height: 40px; min-width: 0; padding: 7px 9px; border: 1px solid #668b91;
+  border-radius: 7px; background: #fff; color: #143745; font: inherit;
+}
+.mp-private { display: flex; gap: 7px; align-items: center; }
+.mp-private input { accent-color: #184451; }
+.mp-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+@media (max-width: 495px) {
+  .mp-tracks { grid-template-columns: minmax(0, 1fr); }
 }
 #menu-world, #menu-birds { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 

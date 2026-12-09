@@ -38,7 +38,8 @@ public static class Bootstrap
         ratings ??= new Ratings();
         app.Lifetime.ApplicationStopped.Register(stats.Dispose);
         var logLine = log ?? (msg => ServerLog.Info($"[flappy] {msg}"));
-        var hub = new GameHub(logLine, leaderboard, accounts, records, stats, ResolveVersion(), gameplay);
+        var unranked = new UnrankedLobbies(mode => new GameHub(logLine, leaderboard, accounts, records, stats,
+            ResolveVersion(), gameplay, initialMode: mode), ResolveVersion());
         // The Competitive track is a matchmaker over the same hub code: Race
         // mode only, signed-in accounts only, Glicko-2 ratings at stake. It
         // queues players and spins up as many lobbies as the queue needs —
@@ -50,7 +51,8 @@ public static class Bootstrap
         // live WebSocket roster and the menu's /api/stats poll as fallbacks
         // for networks where the stream never opened. The max avoids
         // double-counting the same tab across signals.
-        int OnlinePlayers() => Math.Max(stats.Viewers, Math.Max(Math.Max(hub.PlayerCount(), matchmaker.PlayerCount()), stats.Pollers()));
+        int MultiplayerPlayers() => unranked.PlayerCount() + matchmaker.PlayerCount();
+        int OnlinePlayers() => Math.Max(stats.Viewers, Math.Max(MultiplayerPlayers(), stats.Pollers()));
 
         app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
 
@@ -104,12 +106,17 @@ public static class Bootstrap
             // handshake, so the lobby can trust the account name over whatever
             // the client claims in the join message. ?track=ranked routes to
             // the Competitive matchmaker (which places the player in one of
-            // many lobbies); anything else flies the single Unranked lobby.
+            // many lobbies); otherwise route to the selected Unranked lobby.
             var accountName = ResolveAccountName(ctx, accounts);
             var ranked = string.Equals(ctx.Request.Query["track"], "ranked", StringComparison.OrdinalIgnoreCase);
             using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
             if (ranked) await matchmaker.AcceptAsync(ws, accountName);
-            else await hub.HandleAsync(ws, accountName);
+            else await unranked.AcceptAsync(ws, accountName, ctx.RequestAborted);
+        });
+        app.MapGet("/api/lobbies", (HttpContext ctx) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            return Results.Json(new { lobbies = unranked.Browse(), fields = GameplaySettings.Fields });
         });
 
         // ---- accounts: sign up / log in / log out / who am I ----
@@ -148,7 +155,7 @@ public static class Bootstrap
             catch { return Results.BadRequest(); }
             if (!accounts.SetSkin(name, post?.Skin))
                 return Results.BadRequest(new { error = "That skin is not available at your level." });
-            hub.RefreshAppearance(name);
+            unranked.RefreshAppearance(name);
             matchmaker.RefreshAppearance(name);
             var p = accounts.GetProfile(name)!;
             return Results.Json(new { skin = p.Skin });
@@ -397,7 +404,7 @@ public static class Bootstrap
             try { post = await ctx.Request.ReadFromJsonAsync<AdminPost>(); }
             catch { return Results.BadRequest(); }
             var (ok, promoted, error) = accounts.AddAdmin(post?.Name);
-            if (ok) { hub.RefreshAppearance(promoted); matchmaker.RefreshAppearance(promoted); }
+            if (ok) { unranked.RefreshAppearance(promoted); matchmaker.RefreshAppearance(promoted); }
             return ok
                 ? Results.Json(new { name = promoted })
                 : Results.BadRequest(new { error = error ?? "Could not add that admin." });
@@ -421,7 +428,7 @@ public static class Bootstrap
             {
                 var updated = accounts.UpdateUser(edit.Name, edit.GrantAdmin, accessories);
                 if (updated is null) return Results.NotFound();
-                hub.RefreshAppearance(updated.Name);
+                unranked.RefreshAppearance(updated.Name);
                 matchmaker.RefreshAppearance(updated.Name);
                 return Results.Json(updated);
             }
@@ -460,7 +467,7 @@ public static class Bootstrap
             return Results.Json(tuning);
         });
 
-        app.MapGet("/health", () => Results.Json(new { ok = true, players = Math.Max(hub.PlayerCount(), matchmaker.PlayerCount()) }));
+        app.MapGet("/health", () => Results.Json(new { ok = true, players = MultiplayerPlayers() }));
 
         // Gameplay music phase manifest: derived by scanning wwwroot/audio for
         // recorded Phase_N_Entry/Loop pairs (any count), with the configurable

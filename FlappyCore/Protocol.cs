@@ -8,7 +8,8 @@ public static class Protocol
 {
     public const int MaxPlayers = 8;
     public const int MinPlayers = 2;
-    public const int MultiplayerVersion = 6;
+    public const int CompetitivePlayers = 2;
+    public const int MultiplayerVersion = 7;
     public const string Race = "race";
     public const string Endurance = "endurance";
 
@@ -76,7 +77,9 @@ public static class Protocol
         /// from stale or missing builds so an outdated bundle can't play against
         /// new server code.</summary>
         public string Build { get; set; } = "";
+        public LobbySelection? Lobby { get; set; }
     }
+    public sealed record LobbySelection(string? Id = null, string? Mode = null, bool Private = false, string? Password = null);
     public class FlapMsg : Message
     {
         public override string Type => "flap";

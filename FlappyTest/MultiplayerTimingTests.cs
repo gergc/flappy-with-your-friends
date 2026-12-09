@@ -447,11 +447,16 @@ internal static class MultiplayerTimingTests
         {
             while (true)
             {
-                using var json = JsonDocument.Parse(await _outgoing.Reader.ReadAsync(token));
-                var message = json.RootElement;
+                var message = await ReceiveAny(token);
                 if (message.GetProperty("type").GetString() == type && (predicate?.Invoke(message) ?? true))
-                    return message.Clone();
+                    return message;
             }
+        }
+
+        public async Task<JsonElement> ReceiveAny(CancellationToken token)
+        {
+            using var json = JsonDocument.Parse(await _outgoing.Reader.ReadAsync(token));
+            return json.RootElement.Clone();
         }
 
         public override async Task<WebSocketReceiveResult> ReceiveAsync(ArraySegment<byte> buffer, CancellationToken token)

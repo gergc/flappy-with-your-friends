@@ -1,6 +1,7 @@
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
 import { Sim, PHASE, W, H, TICK, MAX_VIEW_WIDTH } from './sim.js';
 import { initAdmin } from './admin.js';
+import { initMultiplayer } from './multiplayer.js';
 import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGhosts, ghostPosition, ghostFlapFrame } from './netcode.js';
 import { drawOverlay, ScoreFeedback } from './render.js';
 import { drawBirdSprite, wingBeat } from './birds.js';
@@ -288,7 +289,7 @@ function show(name) {
   $('menu').hidden = name !== 'menu';
   $('solo').hidden = name !== 'solo';
   $('game').hidden = name !== 'game';
-  $('join').hidden = name !== 'join';
+  $('multiplayer').hidden = name !== 'multiplayer';
   $('leaderboard').hidden = name !== 'leaderboard';
   $('skins').hidden = name !== 'skins';
   $('admin').hidden = name !== 'admin';
@@ -767,7 +768,7 @@ function startSP(difficulty = 'easy') {
   audio.setGameplay(level);
 }
 
-function startMP(ranked = false) {
+function startMP(ranked = false, lobby = null) {
   mp = true;
   rankedTrack = ranked;
   round = null;
@@ -801,44 +802,43 @@ function startMP(ranked = false) {
   refreshModeLabel();
   show('game');
   fit();
-  connect();
+  connect(lobby);
 }
 
 // ---------- multiplayer ----------
-function connect() {
+function connect(lobby) {
   ws?.close();
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
   const track = rankedTrack ? '?track=ranked' : '';
   const socket = ws = new WebSocket(proto + location.host + '/ws' + track);
+  const requestedId = lobby?.id;
   socket.onopen = () => {
     if (ws !== socket) return;
-    send({ type: 'join', name: myName, version: MULTIPLAYER_VERSION, build: MY_BUILD });
+    send({ type: 'join', name: myName, version: MULTIPLAYER_VERSION, build: MY_BUILD, lobby });
+    lobby = null;
     pingTick(performance.now());
   };
   socket.onmessage = e => {
-    if (ws === socket) handleMessage(JSON.parse(e.data));
+    if (ws === socket) handleMessage(JSON.parse(e.data), requestedId);
   };
   socket.onclose = () => {
     if (ws === socket && screen === 'game' && mp) {
-      leaveToMenu();
-      flashJoin('Connection lost. Rejoin the lobby to play again.');
+      returnToMultiplayer('Connection lost. Rejoin the lobby to play again.');
     }
   };
 }
 
 function send(obj) { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
 
-function handleMessage(m) {
+function handleMessage(m, requestedId) {
   const now = performance.now();
   switch (m.type) {
     case 'joined':
       if (m.version !== MULTIPLAYER_VERSION) {
-        leaveToMenu();
-        flashJoin('Multiplayer updated. Reload the page to join.');
+        returnToMultiplayer('Multiplayer updated. Reload the page to join.');
         break;
       }
       myPlayerId = m.playerId;
-      $('join').hidden = true;
       searchingMatch = false;
       $('matchmaking').hidden = true;   // matched: the ready-up screen takes over
       break;
@@ -948,8 +948,8 @@ function handleMessage(m) {
       creditRoundXp();
       break;
     case 'error':
-      leaveToMenu();
-      flashJoin(m.reason || 'Server error.');
+      returnToMultiplayer(m.reason || 'Server error.',
+        m.reason === 'Incorrect lobby password.' ? requestedId : null);
       break;
   }
 }
@@ -1355,17 +1355,20 @@ function submitSpScore() {
     .catch(() => { });
 }
 
-function leaveToMenu() {
+function closeGame() {
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
   mp = false; sim = null; round = null;
+}
+
+function leaveToMenu() {
+  closeGame();
   show('menu');
   if (audio.ctx) audio.setTrack('title');
 }
 
-function flashJoin(msg) {
-  $('join-err').textContent = msg;
-  $('join').hidden = false;
-  $('results').hidden = true;
+function returnToMultiplayer(message = '', retryLobby = null) {
+  closeGame();
+  openMultiplayer(message, retryLobby);
 }
 
 // ---------- input ----------
@@ -1433,7 +1436,7 @@ $('btn-ready').addEventListener('click', () => flapInput());
 $('btn-results-menu').addEventListener('click', () => leaveToMenu());
 $('btn-readyup').addEventListener('click', () => flapInput());
 $('btn-readyup-menu').addEventListener('click', () => leaveToMenu());
-$('btn-matchmaking-menu').addEventListener('click', () => leaveToMenu());
+$('btn-matchmaking-menu').addEventListener('click', () => returnToMultiplayer());
 // Spectator slot: "Spectate" takes it (no ready-up, watches the round live);
 // "Join next game" leaves it and readies up for the round about to start.
 // Three copies exist — the centered float over a live round and one inside
@@ -1664,28 +1667,18 @@ $('btn-sp-back').addEventListener('click', () => {
   $('btn-sp').focus();
   if (audio.ctx) audio.setTrack('title');
 });
-$('btn-mp').addEventListener('click', () => {
-  audio.init().then(() => { audio.resume(); applyVolumes(); });
-  if (accountName) {                 // signed in: the account IS the name, no prompt
-    myName = accountName;
-    startMP();
-    return;
-  }
-  $('join-err').textContent = '';
-  // Guests fly under their auto-assigned default name — shown, not editable.
-  $('join-name').textContent = `You fly as ${guestName()}`;
-  show('join');
+const openMultiplayer = initMultiplayer({
+  enter: () => { show('multiplayer'); if (audio.ctx) audio.setTrack('title'); },
+  player: () => ({ name: accountName || guestName(), signedIn: !!accountName }),
+  back: leaveToMenu,
+  play: (ranked, lobby) => {
+    if (ranked && !accountName) { showToast('Log in to play Competitive.'); openAuth(); return; }
+    audio.init().then(() => { audio.resume(); applyVolumes(); });
+    myName = accountName || guestName();
+    startMP(ranked, lobby);
+  },
 });
-// The Competitive track is accounts-only: a Glicko-2 rating needs an
-// identity, and the server refuses guest joins on this track anyway.
-$('btn-ranked').addEventListener('click', () => {
-  if (!accountName) { showToast('Log in to play Competitive.'); openAuth(); return; }
-  audio.init().then(() => { audio.resume(); applyVolumes(); });
-  myName = accountName;
-  startMP(true);
-});
-$('btn-join').addEventListener('click', doJoin);
-$('btn-join-back').addEventListener('click', () => { show('menu'); if (audio.ctx) audio.setTrack('title'); });
+$('btn-mp').addEventListener('click', () => openMultiplayer());
 $('btn-menu').addEventListener('click', leaveToMenu);
 // Skins are account-only: guests get pointed at the login overlay instead of
 // the (read-only) catalog, so the menu never shows a page they can't use.
@@ -2055,11 +2048,4 @@ if (queryParams.get('musicdbg') === '1') {
     const s = audio.debugState();
     panel.textContent = `mode=${s.mode} clip=${s.clip ? s.clip.kind + ':' + s.clip.name : '-'} pending=${s.pending}`;
   }, 500);
-}
-
-function doJoin() {
-  // Guests never typed a name anymore: the default (cookie-persisted) one.
-  myName = accountName || guestName();
-  $('join-err').textContent = '';
-  startMP();
 }

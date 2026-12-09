@@ -35,6 +35,7 @@ public sealed class Matchmaker : IDisposable
     private readonly object _gate = new();
     private readonly List<Ticket> _queue = new();
     private readonly List<Lobby> _lobbies = new();
+    private readonly HashSet<string> _activeAccounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly Action<string> _log;
     private readonly Leaderboard _leaderboard;
     private readonly Accounts _accounts;
@@ -62,7 +63,7 @@ public sealed class Matchmaker : IDisposable
         /// <summary>The player's Glicko-2 rating, snapshotted at queue time —
         /// the match is judged on the rating they brought with them.</summary>
         public double Rating { get; set; }
-        public GameHub? Hub { get; set; }
+        public Lobby? Lobby { get; set; }
         public TaskCompletionSource<bool> Dispatched { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
@@ -73,6 +74,7 @@ public sealed class Matchmaker : IDisposable
     {
         public GameHub Hub { get; } = hub;
         public double CenterRating { get; } = centerRating;
+        public int Seats;
     }
 
     public Matchmaker(Action<string> log, Leaderboard leaderboard, Accounts accounts,
@@ -97,7 +99,7 @@ public sealed class Matchmaker : IDisposable
     /// the live lobbies (for the online counter and /health).</summary>
     public int PlayerCount()
     {
-        lock (_gate) return _queue.Count + _lobbies.Sum(l => l.Hub.PlayerCount());
+        lock (_gate) return _queue.Count + _lobbies.Sum(l => l.Seats);
     }
 
     /// <summary>Live lobbies right now — the "as many as we need" count.</summary>
@@ -144,24 +146,56 @@ public sealed class Matchmaker : IDisposable
             Join = join!,
             Rating = _ratings.Get(accountName).Rating,
         };
-        lock (_gate) _queue.Add(ticket);
-        _log($"'{accountName}' entered the competitive queue. ({_queue.Count} waiting)");
+        bool admitted;
+        int queued;
+        lock (_gate)
+        {
+            admitted = _activeAccounts.Add(accountName!);
+            if (admitted) _queue.Add(ticket);
+            queued = _queue.Count;
+        }
+        if (!admitted)
+        {
+            await GameHub.SendErrorAsync(socket, "This account is already in Competitive.");
+            return;
+        }
+        _log($"'{accountName}' entered the competitive queue. ({queued} waiting)");
 
-        // Nothing reads the socket while queued — deliberately. Cancelling a
-        // blocked ClientWebSocket receive aborts the connection, so the drain
-        // idea is out: messages the player sends while waiting (the pings,
-        // mostly) simply buffer until the lobby takes over and answers them.
-        // A player who goes away is noticed by the formation pass (socket
-        // state) or the moment the lobby's first read hits the closed socket.
         try
         {
+            // Observe disconnects as soon as they happen. Hand the pending
+            // read to the hub when matched so neither reader aborts the socket.
+            var incoming = ReceiveQueuedAsync(socket);
+            while (await Task.WhenAny(ticket.Dispatched.Task, incoming) == incoming)
+            {
+                if (await incoming is null) return;
+                incoming = ReceiveQueuedAsync(socket);
+            }
             await ticket.Dispatched.Task;
+            await ticket.Lobby!.Hub.HandleAsync(socket, accountName, ticket.Join, incoming);
         }
         catch (TaskCanceledException)
         {
             return;   // shut down, or the formation pass dropped a dead socket
         }
-        await ticket.Hub!.HandleAsync(socket, accountName, ticket.Join);
+        finally
+        {
+            lock (_gate)
+            {
+                _queue.Remove(ticket);
+                _activeAccounts.Remove(accountName!);
+                if (ticket.Lobby is { } lobby) lobby.Seats--;
+            }
+        }
+    }
+
+    private static async Task<string?> ReceiveQueuedAsync(WebSocket socket)
+    {
+        try { return await GameHub.ReceiveTextAsync(socket, CancellationToken.None); }
+        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            return null;
+        }
     }
 
     private async Task LoopAsync()
@@ -186,7 +220,7 @@ public sealed class Matchmaker : IDisposable
         List<Lobby> empty;
         lock (_gate)
         {
-            empty = _lobbies.Where(l => l.Hub.PlayerCount() == 0).ToList();
+            empty = _lobbies.Where(l => l.Seats == 0).ToList();
             foreach (var lobby in empty) _lobbies.Remove(lobby);
         }
         if (empty.Count > 0) _log("Retired an emptied competitive lobby.");
@@ -247,13 +281,13 @@ public sealed class Matchmaker : IDisposable
                 //    purer match).
                 foreach (var lobby in _lobbies.ToArray())
                 {
-                    if (lobby.Hub.PlayerCount() != 1) continue;
+                    if (lobby.Seats != 1) continue;
                     var pick = _queue.OrderBy(t => Math.Abs(t.Rating - lobby.CenterRating))
                         .ThenBy(t => t.EnqueuedAtMs)
                         .FirstOrDefault();
                     if (pick is null) continue;
                     _queue.Remove(pick);
-                    Dispatch(pick, lobby.Hub);
+                    Dispatch(pick, lobby);
                     _log($"'{pick.AccountName}' topped up a short-handed competitive lobby.");
                     formed = true;
                     break;
@@ -273,15 +307,15 @@ public sealed class Matchmaker : IDisposable
                         .Where(t => !ReferenceEquals(t, seed) && Math.Abs(t.Rating - seed.Rating) <= window)
                         .OrderBy(t => Math.Abs(t.Rating - seed.Rating))
                         .ThenBy(t => t.EnqueuedAtMs)
-                        .Take(Protocol.MaxPlayers - 1)
+                        .Take(Protocol.CompetitivePlayers - 1)
                         .ToArray();
                     if (mates.Length < Protocol.MinPlayers - 1) continue;   // seed waits on; try the next waiter
 
                     var group = new[] { seed }.Concat(mates).ToArray();
                     foreach (var ticket in group) _queue.Remove(ticket);
-                    var hub = CreateHub();
-                    _lobbies.Add(new Lobby(hub, group.Average(t => t.Rating)));
-                    foreach (var ticket in group) Dispatch(ticket, hub);
+                    var lobby = new Lobby(CreateHub(), group.Average(t => t.Rating));
+                    _lobbies.Add(lobby);
+                    foreach (var ticket in group) Dispatch(ticket, lobby);
                     _log($"Matched {group.Length} players ({string.Join(", ", group.Select(t => t.AccountName))}) " +
                          $"into a new competitive lobby{(widened ? " — search widened." : ".")}");
                     formed = true;
@@ -294,9 +328,10 @@ public sealed class Matchmaker : IDisposable
     /// <summary>Hands a ticket to its lobby: the parked <see cref="AcceptAsync"/>
     /// wakes and starts the lobby session on the socket. Called under _gate;
     /// the continuation runs on the thread pool.</summary>
-    private void Dispatch(Ticket ticket, GameHub hub)
+    private static void Dispatch(Ticket ticket, Lobby lobby)
     {
-        ticket.Hub = hub;
+        ticket.Lobby = lobby;
+        lobby.Seats++;
         ticket.Dispatched.TrySetResult(true);
     }
 

@@ -1,0 +1,147 @@
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text;
+using FlappyCore;
+
+namespace FlappyServer;
+
+public sealed class UnrankedLobbies(Func<string, GameHub> createHub, string? serverVersion = null)
+{
+    private readonly object _gate = new();
+    private readonly Dictionary<string, Lobby> _lobbies = new(StringComparer.OrdinalIgnoreCase);
+    private const int MaxPasswordLength = 64;
+
+    private sealed class Lobby(string id, GameHub hub, LobbyPassword? password)
+    {
+        public string Id { get; } = id;
+        public GameHub Hub { get; } = hub;
+        public LobbyPassword? Password { get; } = password;
+        // Includes callers that reserved a seat but have not entered the hub yet.
+        public int Seats;
+    }
+
+    private sealed class LobbyPassword
+    {
+        private readonly byte[] _salt = RandomNumberGenerator.GetBytes(16);
+        private readonly byte[] _hash;
+
+        public LobbyPassword(string password) => _hash = Hash(password);
+
+        public bool Matches(string? password) => password is { Length: > 0 and <= MaxPasswordLength }
+            && CryptographicOperations.FixedTimeEquals(_hash, Hash(password));
+
+        private byte[] Hash(string password) =>
+            Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(password), _salt, 100_000, HashAlgorithmName.SHA256, 32);
+    }
+
+    public sealed record LobbyListing(string Id, string? Host, string Mode, int Players, int Capacity,
+        bool Private, bool InProgress, GameplayTuning Settings);
+
+    public int PlayerCount()
+    {
+        lock (_gate) return _lobbies.Values.Sum(lobby => lobby.Seats);
+    }
+
+    public LobbyListing[] Browse()
+    {
+        Lobby[] lobbies;
+        lock (_gate) lobbies = _lobbies.Values.ToArray();
+        return lobbies.Select(lobby =>
+        {
+            var state = lobby.Hub.GetLobbyStatus();
+            return new LobbyListing(lobby.Id, state.Host, state.Mode, state.Players, Protocol.MaxPlayers,
+                lobby.Password is not null, state.InProgress, state.Settings);
+        }).Where(lobby => lobby.Players > 0).ToArray();
+    }
+
+    public void RefreshAppearance(string accountName)
+    {
+        Lobby[] lobbies;
+        lock (_gate) lobbies = _lobbies.Values.ToArray();
+        foreach (var lobby in lobbies) lobby.Hub.RefreshAppearance(accountName);
+    }
+
+    public async Task AcceptAsync(WebSocket socket, string? accountName, CancellationToken requestAborted = default)
+    {
+        Lobby? lobby = null;
+        try
+        {
+            using var joinTimeout = CancellationTokenSource.CreateLinkedTokenSource(requestAborted);
+            joinTimeout.CancelAfter(TimeSpan.FromSeconds(10));
+            var join = Protocol.Deserialize(await GameHub.ReceiveTextAsync(socket, joinTimeout.Token) ?? "") as Protocol.JoinMsg;
+            if (GameHub.ValidateJoin(join, accountName, serverVersion, ranked: false) is { } joinError)
+            {
+                await GameHub.SendErrorAsync(socket, joinError);
+                return;
+            }
+
+            (lobby, var error) = Reserve(join!.Lobby);
+            if (lobby is null)
+            {
+                await GameHub.SendErrorAsync(socket, error!);
+                return;
+            }
+            await lobby.Hub.HandleAsync(socket, accountName, join);
+        }
+        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException)
+        {
+            // The player left during admission or closed their lobby socket.
+        }
+        finally
+        {
+            if (lobby is not null)
+            {
+                lock (_gate)
+                    if (--lobby.Seats == 0) _lobbies.Remove(lobby.Id);
+            }
+        }
+    }
+
+    private (Lobby?, string?) Reserve(Protocol.LobbySelection? request)
+    {
+        if (request?.Mode is { } mode)
+        {
+            if (request.Id is not null || mode is not (Protocol.Race or Protocol.Endurance))
+                return (null, "Choose an available lobby mode.");
+            if (request.Private && (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length > MaxPasswordLength))
+                return (null, "Enter a password of 1 to 64 characters for a private lobby.");
+            var password = request.Private ? new LobbyPassword(request.Password!) : null;
+            lock (_gate) return (ReserveSeat(CreateLobby(mode, password)), null);
+        }
+        if (request?.Id is { } id)
+        {
+            Lobby? target;
+            lock (_gate) _lobbies.TryGetValue(id, out target);
+            if (target is null) return (null, "That lobby has closed.");
+            if (target.Password is { } required && !required.Matches(request.Password))
+                return (null, "Incorrect lobby password.");
+            lock (_gate)
+            {
+                if (!_lobbies.TryGetValue(id, out var current) || current != target) return (null, "That lobby has closed.");
+                if (target.Seats >= Protocol.MaxPlayers) return (null, "That lobby is full.");
+                return (ReserveSeat(target), null);
+            }
+        }
+
+        lock (_gate)
+        {
+            var open = _lobbies.Values.Where(lobby => lobby.Password is null && lobby.Seats < Protocol.MaxPlayers).ToArray();
+            var target = open.Length > 0 ? open[Random.Shared.Next(open.Length)] : CreateLobby(Protocol.Race, null);
+            return (ReserveSeat(target), null);
+        }
+    }
+
+    private Lobby CreateLobby(string mode, LobbyPassword? password)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        var lobby = new Lobby(id, createHub(mode), password);
+        _lobbies.Add(id, lobby);
+        return lobby;
+    }
+
+    private static Lobby ReserveSeat(Lobby lobby)
+    {
+        lobby.Seats++;
+        return lobby;
+    }
+}

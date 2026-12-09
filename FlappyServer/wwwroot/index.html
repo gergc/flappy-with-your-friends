@@ -38,8 +38,7 @@
     </div>
     <div class="menu-buttons">
       <button id="btn-sp" class="glossy">Single Player</button>
-      <button id="btn-mp" class="glossy">Unranked</button>
-      <button id="btn-ranked" class="glossy ranked" title="Competitive races with Glicko-2 bird ranks">Competitive</button>
+      <button id="btn-mp" class="glossy">Multiplayer</button>
       <button id="btn-skins" class="glossy alt">Skins</button>
       <button id="btn-lb" class="glossy alt">Leaderboard</button>
       <button id="btn-settings" class="glossy alt">Settings</button>
@@ -149,7 +148,7 @@
           <p class="round-hint mm-pulse" id="matchmaking-hint" aria-live="polite">Searching for opponents near your rating…</p>
           <p class="round-hint" id="matchmaking-detail"></p>
           <div class="game-actions">
-            <button id="btn-matchmaking-menu" class="glossy alt">Main Menu</button>
+            <button id="btn-matchmaking-menu" class="glossy alt">Cancel Search</button>
           </div>
         </div>
       </div>
@@ -176,17 +175,69 @@
     </div>
   </div>
 
-  <!-- ============ join lobby ============ -->
-  <div id="join" class="screen" hidden>
-    <h1 class="title small">JOIN LOBBY</h1>
-    <!-- guests no longer pick a name: this shows the auto-assigned default -->
-    <p id="join-name" class="foot"></p>
-    <div class="menu-buttons">
-      <button id="btn-join" class="glossy">Fly</button>
-      <button id="btn-join-back" class="glossy alt">Back</button>
+  <!-- ============ multiplayer browser ============ -->
+  <div id="multiplayer" class="screen" hidden>
+    <div class="mp-shell">
+      <header class="mp-header">
+        <h1 class="title small">MULTIPLAYER</h1>
+        <button id="btn-mp-back" class="mp-button">Back to Menu</button>
+      </header>
+      <p id="mp-player"></p>
+      <div class="mp-tracks">
+        <section class="mp-card">
+          <h2>Unranked</h2>
+          <p>Join a random public lobby or start a fresh Race.</p>
+          <button id="btn-quick-play" class="mp-button mp-primary">Quick Play</button>
+        </section>
+        <section class="mp-card">
+          <h2>Competitive</h2>
+          <p>Race one opponent matched by your rating.</p>
+          <button id="btn-ranked" class="mp-button mp-ranked">Find 1v1 Match</button>
+        </section>
+      </div>
+      <section class="mp-directory" aria-labelledby="mp-directory-title">
+        <div class="mp-header">
+          <h2 id="mp-directory-title">Lobby Browser</h2>
+          <button id="btn-create-lobby" class="mp-button mp-primary">Create Lobby</button>
+        </div>
+        <p id="mp-message" class="mp-message" role="status" hidden></p>
+        <p id="mp-list-status">Loading lobbies…</p>
+        <ul id="mp-lobbies" aria-label="Unranked lobbies"></ul>
+      </section>
     </div>
-    <p id="join-err" class="err"></p>
   </div>
+  <dialog id="create-lobby" class="lobby-dialog" aria-labelledby="create-lobby-title">
+    <form id="create-lobby-form">
+      <h2 id="create-lobby-title">Create Lobby</h2>
+      <label class="mp-field">Game mode
+        <select id="create-lobby-mode">
+          <option value="race">Race</option>
+          <option value="endurance">Endurance Co-op</option>
+        </select>
+      </label>
+      <label class="mp-private"><input id="create-lobby-private" type="checkbox"> Private lobby</label>
+      <label id="create-lobby-password-wrap" class="mp-field" hidden>Lobby password
+        <input id="create-lobby-password" type="password" maxlength="64" autocomplete="off">
+      </label>
+      <div class="mp-dialog-actions">
+        <button class="mp-button" type="button" data-lobby-cancel>Cancel</button>
+        <button class="mp-button mp-primary">Create Lobby</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="join-private" class="lobby-dialog" aria-labelledby="join-private-title">
+    <form id="join-private-form">
+      <h2 id="join-private-title">Join Private Lobby</h2>
+      <p id="join-private-error" class="mp-message" role="alert" hidden></p>
+      <label class="mp-field">Lobby password
+        <input id="join-private-password" type="password" maxlength="64" autocomplete="off" required>
+      </label>
+      <div class="mp-dialog-actions">
+        <button class="mp-button" type="button" data-lobby-cancel>Cancel</button>
+        <button class="mp-button mp-primary">Join Lobby</button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- ============ leaderboard ============ -->
   <div id="leaderboard" class="screen" hidden>

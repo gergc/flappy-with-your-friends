@@ -18,7 +18,8 @@ internal static class MatchmakingTests
         await FarRatingsWaitThenWiden(check);
         await GuestIsRefused(check);
         await AsManyLobbiesAsNeeded(check);
-        await CloseTrioSharesOneLobby(check);
+        await ThirdPlayerWaitsForOpponent(check);
+        await QueueCancellationReleasesAccount(check);
         await ShortHandedLobbyIsToppedUp(check);
         await EmptyLobbiesAreRetired(check);
     }
@@ -154,35 +155,66 @@ internal static class MatchmakingTests
         finally { await CleanUpAsync(mm, store, timeout.Token, [alice, bob, cara, dan], sessions); }
     }
 
-    // ---- 5. a close group of three shares one lobby ----
-    private static async Task CloseTrioSharesOneLobby(Action<bool, string> check)
+    private static async Task ThirdPlayerWaitsForOpponent(Action<bool, string> check)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var store = Store(("Alice", 1500), ("Bob", 1505), ("Cara", 1510));
+        var store = Store(("Alice", 1500), ("Bob", 1505), ("Cara", 1510), ("Dan", 1515));
         using var mm = NewMatchmaker(store, widenAfter: TimeSpan.FromSeconds(30));
         using var alice = new MultiplayerTimingTests.TestSocket();
         using var bob = new MultiplayerTimingTests.TestSocket();
         using var cara = new MultiplayerTimingTests.TestSocket();
+        using var dan = new MultiplayerTimingTests.TestSocket();
         var sessions = new[]
         {
-            mm.AcceptAsync(alice, "Alice"), mm.AcceptAsync(bob, "Bob"), mm.AcceptAsync(cara, "Cara"),
+            mm.AcceptAsync(alice, "Alice"), mm.AcceptAsync(bob, "Bob"), mm.AcceptAsync(cara, "Cara"), mm.AcceptAsync(dan, "Dan"),
         };
         try
         {
-            // All three queue before the first formation tick: the lobby takes
-            // the whole close group instead of splitting a pair off.
             alice.Input(Join("Alice"));
             bob.Input(Join("Bob"));
-            cara.Input(Join("Cara"));
             await alice.Receive("joined", timeout.Token);
             await bob.Receive("joined", timeout.Token);
+            var pair = await alice.Receive("lobby", timeout.Token, m => m.GetProperty("players").GetArrayLength() == 2);
+            cara.Input(Join("Cara"));
+            await cara.Receive("matchmaking", timeout.Token, m => m.GetProperty("queued").GetInt32() == 1);
+            check(Names(pair).SetEquals(new[] { "Alice", "Bob" }) && mm.LobbyCount() == 1 && mm.PlayerCount() == 3,
+                "a third player waits instead of turning a Competitive pair into a larger lobby");
+            dan.Input(Join("Dan"));
             await cara.Receive("joined", timeout.Token);
+            await dan.Receive("joined", timeout.Token);
             var roster = await cara.Receive("lobby", timeout.Token,
-                m => m.GetProperty("players").GetArrayLength() == 3);
-            check(Names(roster).SetEquals(new[] { "Alice", "Bob", "Cara" }) && mm.LobbyCount() == 1,
-                "three close ratings share one lobby");
+                m => m.GetProperty("players").GetArrayLength() == 2);
+            check(Names(roster).SetEquals(new[] { "Cara", "Dan" }) && mm.LobbyCount() == 2,
+                "the next pair gets a separate Competitive 1v1 lobby");
         }
-        finally { await CleanUpAsync(mm, store, timeout.Token, [alice, bob, cara], sessions); }
+        finally { await CleanUpAsync(mm, store, timeout.Token, [alice, bob, cara, dan], sessions); }
+    }
+
+    private static async Task QueueCancellationReleasesAccount(Action<bool, string> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var store = Store(("Alice", 1500));
+        using var mm = NewMatchmaker(store, widenAfter: TimeSpan.FromSeconds(30));
+        using var waiting = new MultiplayerTimingTests.TestSocket();
+        using var duplicate = new MultiplayerTimingTests.TestSocket();
+        using var retry = new MultiplayerTimingTests.TestSocket();
+        var sessions = new[] { mm.AcceptAsync(waiting, "Alice"), mm.AcceptAsync(duplicate, "ALICE"), mm.AcceptAsync(retry, "Alice") };
+        try
+        {
+            waiting.Input(Join("Alice"));
+            await waiting.Receive("matchmaking", timeout.Token);
+            duplicate.Input(Join("ALICE"));
+            var error = await duplicate.Receive("error", timeout.Token);
+            check(error.GetProperty("reason").GetString()!.Contains("already in Competitive"),
+                "the same account cannot take both seats in Competitive");
+            waiting.Dispose();
+            await sessions[0].WaitAsync(timeout.Token);
+            retry.Input(Join("Alice"));
+            await retry.Receive("matchmaking", timeout.Token);
+            check(mm.PlayerCount() == 1 && mm.LobbyCount() == 0,
+                "canceling a Competitive search releases the queue spot and allows rejoining");
+        }
+        finally { await CleanUpAsync(mm, store, timeout.Token, [waiting, duplicate, retry], sessions); }
     }
 
     // ---- 6. a lobby left with one player is topped up, not stranded ----
