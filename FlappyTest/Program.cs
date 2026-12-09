@@ -1027,6 +1027,8 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     Check(firstPage?.Users.Count == 10 && firstPage.Total == 12 && secondPage?.Users.Count == 2 &&
         search?.Users.Single().Name == "Example/User", "admin user list is paginated and searchable without case sensitivity");
     Check((await member.GetAsync("/api/admin/users")).StatusCode == HttpStatusCode.Forbidden &&
+        (await member.GetAsync("/api/admin/games")).StatusCode == HttpStatusCode.Forbidden &&
+        (await member.GetAsync("/ws/admin/spectate")).StatusCode == HttpStatusCode.Forbidden &&
         (await member.GetAsync("/api/admin/gameplay")).StatusCode == HttpStatusCode.Forbidden &&
         (await member.PutAsJsonAsync("/api/admin/users", new { name = "Example/User", grantAdmin = true, accessories = BirdAccessory.Liopleurodon }))
             .StatusCode == HttpStatusCode.Forbidden, "non-admins cannot list or edit accounts");
@@ -1036,6 +1038,24 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     Check((await admin.PutAsJsonAsync("/api/admin/users", changes)).IsSuccessStatusCode &&
         new Accounts(TestFile("accounts.json")).GetProfile("Example/User") is { Admin: true, Accessories: Accounts.AvailableAccessories },
         "admin grants and all accessories persist");
+
+    const string editedUser = "Example/User";
+    var newTotal = Accounts.XpForLevel(10);
+    var xpEdit = await admin.PutAsJsonAsync("/api/admin/users", new
+    {
+        name = editedUser, xp = newTotal, accessories = Accounts.AvailableAccessories,
+    });
+    Check(xpEdit.IsSuccessStatusCode && await xpEdit.Content.ReadFromJsonAsync<Accounts.Profile>() is
+        { Level: 10, Xp: var total } && total == newTotal &&
+        new Accounts(TestFile("accounts.json")).GetProfile(editedUser)?.Xp == newTotal,
+        "admin XP edits recalculate the level and persist");
+    Check(accounts.SetSkin(editedUser, "pigeon") && (await admin.PutAsJsonAsync("/api/admin/users", new
+    {
+        name = editedUser, xp = 0, accessories = Accounts.AvailableAccessories,
+    })).IsSuccessStatusCode && accounts.GetProfile(editedUser) is { Level: 0, Xp: 0, Skin: Skins.DefaultId },
+        "reducing XP below a skin unlock equips the default bird");
+    Check((await admin.PutAsJsonAsync("/api/admin/users", new { name = editedUser, xp = -1, accessories = 0 }))
+        .StatusCode == HttpStatusCode.BadRequest, "negative admin XP edits are rejected");
 
     Check((await member.PutAsJsonAsync("/api/admin/gameplay/race", GameplayTuning.Race)).IsSuccessStatusCode,
         "granted admin can edit gameplay settings");
@@ -1585,7 +1605,8 @@ await UnrankedLobbyTests.Check(Check);
     var fresh = JsonDocument.Parse(await http.GetStringAsync("/api/settings/me")).RootElement;
     Check(fresh.GetProperty("music").GetInt32() == 100 && fresh.GetProperty("sfx").GetInt32() == 100
         && fresh.GetProperty("fps").GetBoolean() && fresh.GetProperty("liveScores").GetBoolean()
-        && fresh.GetProperty("flapSounds").GetBoolean() && !fresh.GetProperty("muted").GetBoolean(),
+        && fresh.GetProperty("flapSounds").GetBoolean() && fresh.GetProperty("otherFlapSounds").GetBoolean()
+        && !fresh.GetProperty("muted").GetBoolean(),
         "an account that never saved reads back the defaults");
 
     // A saved bundle is stored per account and echoed back; volumes clamp to
@@ -1596,7 +1617,8 @@ await UnrankedLobbyTests.Check(Check);
     var saved = JsonDocument.Parse(await savedRes.Content.ReadAsStringAsync()).RootElement;
     Check(saved.GetProperty("music").GetInt32() == 40 && saved.GetProperty("sfx").GetInt32() == 100
         && !saved.GetProperty("fps").GetBoolean() && !saved.GetProperty("liveScores").GetBoolean()
-        && !saved.GetProperty("flapSounds").GetBoolean() && saved.GetProperty("muted").GetBoolean(),
+        && !saved.GetProperty("flapSounds").GetBoolean() && !saved.GetProperty("otherFlapSounds").GetBoolean()
+        && saved.GetProperty("muted").GetBoolean(),
         "saved settings are stored per-account with volumes clamped");
     Check(JsonDocument.Parse(await http.GetStringAsync("/api/settings/me")).RootElement
         .GetProperty("music").GetInt32() == 40, "the server serves back the saved settings");
@@ -1621,6 +1643,12 @@ await UnrankedLobbyTests.Check(Check);
     // "Server restart": a fresh Settings over the same file serves the bundle back.
     Check(new Settings(settingsPath).Get("Flyer") is { Music: 40, Sfx: 100, Fps: false, Muted: true },
         "settings survive a server restart");
+    var flapSettings = await http.PostAsJsonAsync("/api/settings/me", new { flapSounds = true, otherFlapSounds = false });
+    Check(flapSettings.IsSuccessStatusCode && new Settings(settingsPath).Get("Flyer") is
+        { FlapSounds: true, OtherFlapSounds: false }, "local and other-player flap settings persist independently");
+    var legacySettings = await http.PostAsJsonAsync("/api/settings/me", new { flapSounds = true });
+    Check(legacySettings.IsSuccessStatusCode && !new Settings(settingsPath).Get("Flyer").OtherFlapSounds,
+        "a settings save from an older client preserves the other-player flap preference");
 
     await app.StopAsync();
     File.Delete(settingsPath);

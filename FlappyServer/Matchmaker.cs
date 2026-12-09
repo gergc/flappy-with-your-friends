@@ -72,6 +72,7 @@ public sealed class Matchmaker : IDisposable
     /// departures — it only steers top-up picks).</summary>
     private sealed class Lobby(GameHub hub, double centerRating)
     {
+        public string Id { get; } = Guid.NewGuid().ToString("N");
         public GameHub Hub { get; } = hub;
         public double CenterRating { get; } = centerRating;
         public int Seats;
@@ -104,6 +105,18 @@ public sealed class Matchmaker : IDisposable
 
     /// <summary>Live lobbies right now — the "as many as we need" count.</summary>
     public int LobbyCount() { lock (_gate) return _lobbies.Count; }
+
+    public GameHub.AdminGame[] ActiveGames()
+    {
+        Lobby[] lobbies;
+        lock (_gate) lobbies = _lobbies.ToArray();
+        return lobbies.Select(lobby => lobby.Hub.DescribeForAdmin(lobby.Id)).OfType<GameHub.AdminGame>().ToArray();
+    }
+
+    public GameHub? FindGame(string id)
+    {
+        lock (_gate) return _lobbies.Find(lobby => lobby.Id == id)?.Hub;
+    }
 
     /// <summary>Skin/accessory/admin changes must reach players already
     /// matched into lobbies, the same way they reach the Unranked lobby.</summary>

@@ -58,7 +58,8 @@ export class AudioEngine {
     this.musicGain = null;    // user-adjustable music volume bus
     this.sfxGain = null;      // user-adjustable sound effects bus
     this.muted = false;       // master mute (menu button); scales both buses
-    this._flapMuted = false;  // settings: bird flap quacks muted on their own
+    this._flapMuted = false;
+    this._otherFlapMuted = false;
     this._musicPct = 100;     // remembered user settings, re-applied on mute toggle
     this._sfxPct = 100;
     this._titleStartAt = null;   // audio-clock second the title track started
@@ -397,10 +398,8 @@ export class AudioEngine {
     this.playSfxTone('sine', 440, 180, 0.08, 0.08);
   }
 
-  quack() {
-    // The flap quack is the one sfx players ask to silence without touching
-    // the rest of the mix — the settings "Flap sounds" toggle gates it here.
-    if (!this.ctx || this._flapMuted) return;
+  quack(remote = false) {
+    if (!this.ctx || (remote ? this._otherFlapMuted : this._flapMuted)) return;
     const now = performance.now();
     if (now - this.lastQuack < 70) return;   // no mashed-flap noise walls
     if (this.activeQuacks >= 3) return;
@@ -419,6 +418,7 @@ export class AudioEngine {
   setMusicVolume(pct) { this._musicPct = pct; this._applyVolumes(); }
   setSfxVolume(pct) { this._sfxPct = pct; this._applyVolumes(); }
   setFlapMuted(m) { this._flapMuted = !!m; }
+  setOtherFlapMuted(m) { this._otherFlapMuted = !!m; }
 
   // ---- debug/testing hook (console: flappyAudio.debugState()) ----
   debugState() {

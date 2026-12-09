@@ -22,7 +22,7 @@ function paintBird(canvas, skin, admin, accessories) {
   drawBirdSprite(ctx, skin, admin, accessories);
 }
 
-export function initAdmin({ showAdmin, back, accountEdited }) {
+export function initAdmin({ showAdmin, back, accountEdited, spectate }) {
   const modePicker = $('admin-game-mode');
   const gameplayForm = $('admin-gameplay-form');
   const gameplayFields = $('admin-gameplay-fields');
@@ -32,15 +32,21 @@ export function initAdmin({ showAdmin, back, accountEdited }) {
   const userList = $('admin-user-list');
   const choices = $('admin-accessory-choices');
   const grantAdmin = $('admin-grant');
+  const xpInput = $('admin-user-xp');
+  const gamesPanel = $('admin-games');
+  const gamesList = $('admin-games-list');
   let profiles, defaults, fields;
   let page = 1, query = '';
   let users = [];
   let selectedUser = null;
   let searchId = 0;
+  let loadingGames = false;
+  let displayedGames = '';
   const status = message => { $('admin-err').textContent = message; };
 
   function openPanel(panel) {
-    for (const name of ['gameplay', 'users']) {
+    ++searchId;
+    for (const name of ['gameplay', 'users', 'games']) {
       $(`admin-${name}`).hidden = panel !== name;
       $(`btn-admin-${name}`).setAttribute('aria-pressed', String(panel === name));
     }
@@ -141,6 +147,7 @@ export function initAdmin({ showAdmin, back, accountEdited }) {
     if (!user) return;
     $('admin-edit-name').textContent = user.name;
     $('admin-edit-summary').textContent = `Level ${user.level} · ${user.xp.toLocaleString()} XP`;
+    xpInput.defaultValue = xpInput.value = String(user.xp);
     grantAdmin.disabled = grantAdmin.checked = user.admin;
     $('admin-grant-label').textContent = user.admin ? 'Admin access granted' : 'Grant admin access';
     for (const input of choices.querySelectorAll('input')) input.checked = Boolean(user.accessories & Number(input.value));
@@ -205,12 +212,21 @@ export function initAdmin({ showAdmin, back, accountEdited }) {
     event.preventDefault();
     if (!selectedUser) return;
     const name = selectedUser.name;
+    const edit = { name, grantAdmin: grantAdmin.checked, accessories: selectedAccessories() };
+    if (xpInput.value !== xpInput.defaultValue) {
+      const xp = xpInput.valueAsNumber;
+      if (!Number.isSafeInteger(xp) || xp < 0) {
+        status('Enter a non-negative whole XP total up to 9,007,199,254,740,991.');
+        return;
+      }
+      edit.xp = xp;
+    }
     const save = $('btn-admin-save-user');
     save.disabled = true;
     try {
       const updated = await adminRequest('/api/admin/users', {
         method: 'PUT', headers: jsonHeaders,
-        body: JSON.stringify({ name, grantAdmin: grantAdmin.checked, accessories: selectedAccessories() }),
+        body: JSON.stringify(edit),
       });
       users = users.map(user => user.name === name ? updated : user);
       const button = [...userList.querySelectorAll('button')].find(b => b.dataset.name === name);
@@ -230,7 +246,6 @@ export function initAdmin({ showAdmin, back, accountEdited }) {
   $('btn-admin-prev').addEventListener('click', () => loadUsers(page - 1));
   $('btn-admin-next').addEventListener('click', () => loadUsers(page + 1));
   $('btn-admin-gameplay').addEventListener('click', () => {
-    ++searchId;
     openPanel('gameplay');
     if (!profiles) loadSettings();
   });
@@ -238,6 +253,65 @@ export function initAdmin({ showAdmin, back, accountEdited }) {
     openPanel('users');
     loadUsers(page);
   });
+  function renderGames(games) {
+    const signature = JSON.stringify(games);
+    if (signature === displayedGames) return;
+    displayedGames = signature;
+    const focused = document.activeElement?.dataset?.gameId;
+    gamesList.replaceChildren(...games.map(game => {
+      const item = document.createElement('li');
+      const toolbar = document.createElement('div');
+      toolbar.className = 'admin-toolbar';
+      const title = document.createElement('h3');
+      title.textContent = game.ranked ? 'Ranked 1v1' : game.mode === 'endurance' ? 'Endurance Co-op' : 'Unranked Race';
+      const button = document.createElement('button');
+      button.className = 'admin-button admin-primary';
+      button.type = 'button';
+      button.textContent = 'Spectate';
+      button.dataset.gameId = game.id;
+      button.setAttribute('aria-label', `Spectate ${title.textContent} with ${game.players.map(p => p.name).join(', ')}`);
+      button.addEventListener('click', () => spectate(game));
+      toolbar.append(title, button);
+
+      const details = document.createElement('p');
+      details.textContent = [game.inProgress ? 'In progress' : 'Waiting for a round', game.private ? 'Private lobby' : '',
+        `${game.players.length} in lobby`].filter(Boolean).join(' · ');
+      const names = document.createElement('ul');
+      names.className = 'admin-game-players';
+      for (const player of game.players) {
+        const entry = document.createElement('li');
+        entry.textContent = player.name + (player.spectator ? ' · Spectator' : '');
+        names.append(entry);
+      }
+      item.append(toolbar, details, names);
+      return item;
+    }));
+    if (focused) [...gamesList.querySelectorAll('button')]
+      .find(button => button.dataset.gameId === focused)?.focus({ preventScroll: true });
+  }
+
+  async function loadGames() {
+    if ($('admin').hidden || gamesPanel.hidden || loadingGames) return;
+    loadingGames = true;
+    const note = $('admin-games-status');
+    if (!displayedGames) note.textContent = 'Loading games…';
+    try {
+      const { games } = await adminRequest('/api/admin/games', { cache: 'no-store' });
+      if ($('admin').hidden || gamesPanel.hidden) return;
+      renderGames(games);
+      note.textContent = games.length ? '' : 'No multiplayer games or lobbies are active.';
+    } catch (error) {
+      displayedGames = '';
+      gamesList.replaceChildren();
+      note.textContent = error.message;
+    } finally { loadingGames = false; }
+  }
+
+  $('btn-admin-games').addEventListener('click', () => {
+    openPanel('games');
+    loadGames();
+  });
+  setInterval(loadGames, 3000);
   $('btn-admin-back').addEventListener('click', back);
   $('btn-admin-clear-chat').addEventListener('click', async () => {
     if (!confirm('Clear the entire chat history?')) return;
@@ -250,9 +324,11 @@ export function initAdmin({ showAdmin, back, accountEdited }) {
     finally { button.disabled = false; }
   });
 
-  return () => {
+  return (panel = 'gameplay', message = '') => {
     showAdmin();
-    openPanel('gameplay');
-    loadSettings();
+    openPanel(panel);
+    if (panel === 'games') loadGames();
+    else loadSettings();
+    if (message) status(message);
   };
 }

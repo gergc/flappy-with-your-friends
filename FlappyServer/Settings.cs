@@ -4,7 +4,7 @@ namespace FlappyServer;
 
 /// <summary>
 /// Per-account client settings (music/sfx volume, FPS counter, live scores,
-/// flap sounds, master mute). The client also keeps a localStorage copy for
+/// local and remote flap sounds, master mute). The client also keeps a localStorage copy for
 /// guests and offline play, but the server copy is the source of truth for
 /// signed-in accounts so settings follow the account to any browser — the
 /// localStorage copy only ever survived on one machine. Persisted as a small
@@ -26,7 +26,15 @@ public class Settings
         public bool Fps { get; set; } = true;
         public bool LiveScores { get; set; } = true;
         public bool FlapSounds { get; set; } = true;
+        private bool? _otherFlapSounds;
+        public bool OtherFlapSounds
+        {
+            get => _otherFlapSounds ?? FlapSounds;
+            set => _otherFlapSounds = value;
+        }
         public bool Muted { get; set; }
+
+        internal void PreserveOtherFlapSounds(Profile previous) => _otherFlapSounds ??= previous._otherFlapSounds;
 
         /// <summary>Keep stored volumes inside the 0-100 the sliders allow.</summary>
         public Profile Clamped()
@@ -64,6 +72,8 @@ public class Settings
         var saved = (profile ?? new Profile()).Clamped();
         lock (_lock)
         {
+            if (profile is not null && _byName.TryGetValue(name, out var previous))
+                saved.PreserveOtherFlapSounds(previous);
             _byName[name] = saved;
             Save();
         }
@@ -77,6 +87,7 @@ public class Settings
         Fps = p.Fps,
         LiveScores = p.LiveScores,
         FlapSounds = p.FlapSounds,
+        OtherFlapSounds = p.OtherFlapSounds,
         Muted = p.Muted,
     };
 

@@ -14,6 +14,7 @@ internal static class UnrankedLobbyTests
         var coop = GameplayTuning.Endurance with { FirstPipeLead = 75 };
         settings.Save(Protocol.Endurance, coop);
         var accounts = new Accounts(PathFor("accounts.json"));
+        accounts.Signup("Matt", "fixture-password");
         var leaderboard = new Leaderboard(PathFor("scores.json"));
         var records = new CrewRecords(PathFor("crew.json"));
         var pool = new UnrankedLobbies(mode => new GameHub(_ => { }, leaderboard,
@@ -39,6 +40,28 @@ internal static class UnrankedLobbyTests
                 listing.Settings == coop && !JsonSerializer.Serialize(listing).Contains("crew-pass"),
                 "lobby browsing shows mode, population, and real settings for private rooms without exposing the password");
 
+            var hub = pool.FindGame(listing.Id)!;
+            var rejectedObserver = new Socket();
+            connections.Add((rejectedObserver, hub.ObserveAsync(rejectedObserver, null, timeout.Token)));
+            rejectedObserver.Input(new Protocol.JoinMsg { Name = "Matt", Version = Protocol.MultiplayerVersion });
+            check((await rejectedObserver.Receive("error", timeout.Token)).GetProperty("reason").GetString()
+                == "Sign in as an admin.", "a claimed admin name cannot grant private spectating");
+
+            var observer = new Socket();
+            connections.Add((observer, hub.ObserveAsync(observer, "Matt", timeout.Token)));
+            observer.Input(new Protocol.JoinMsg { Name = "Matt", Version = Protocol.MultiplayerVersion });
+            var observerJoined = await observer.Receive("joined", timeout.Token);
+            await Roster(observer, 1);
+            observer.Input(new Protocol.AdminStartMsg());
+            observer.Input(new Protocol.ReadyMsg { Ready = true });
+            observer.Input(new Protocol.PingMsg { T = 123 });
+            await observer.Receive("pong", timeout.Token);
+            var observedLobby = pool.ActiveGames().Single();
+            check(observerJoined.GetProperty("playerId").GetInt32() == 0 && observedLobby.Private
+                && observedLobby.Players.Select(p => p.Name).SequenceEqual(new[] { "Host" })
+                && pool.PlayerCount() == 1 && !observedLobby.InProgress,
+                "a private observer has no seat or player controls and stays out of the admin and player rosters");
+
             var quick = Connect("Quick");
             var race = await Roster(quick, 1);
             var publicRoom = pool.Browse().Single(lobby => !lobby.Private);
@@ -61,10 +84,16 @@ internal static class UnrankedLobbyTests
             locked.Input(new Protocol.ReadyMsg { Ready = true });
             crew.Input(new Protocol.ReadyMsg { Ready = true });
             var round = await crew.Receive("roundStart", timeout.Token);
+            var observedRound = await observer.Receive("roundStart", timeout.Token);
+            var checkpoint = await observer.Receive("roundState", timeout.Token);
             check(round.GetProperty("mode").GetString() == Protocol.Endurance &&
                 pool.Browse().Single(lobby => lobby.Id == listing.Id).InProgress &&
                 !pool.Browse().Single(lobby => lobby.Id == publicRoom.Id).InProgress,
                 "a locked lobby opens its own Endurance round after both players ready up");
+            check(observedRound.GetProperty("spectating").GetBoolean() &&
+                observedRound.GetProperty("roundId").GetInt32() == round.GetProperty("roundId").GetInt32() &&
+                checkpoint.GetProperty("team").GetProperty("playerIds").GetArrayLength() == 2,
+                "admin spectating sees the authoritative round and its original crew");
 
             var direct = Enumerable.Range(0, 7).Select(i => Connect($"Extra{i}", new(Id: publicRoom.Id))).ToArray();
             int joined = 0;
@@ -80,6 +109,10 @@ internal static class UnrankedLobbyTests
             await Roster(overflow, 1);
             check(pool.Browse().Count(lobby => !lobby.Private) == 2,
                 "Quick Play opens another public lobby when the existing one is full");
+            locked.Dispose();
+            crew.Dispose();
+            check((await observer.Receive("error", timeout.Token)).GetProperty("reason").GetString()
+                == "That lobby has closed.", "an observer cannot keep an empty lobby alive");
         }
         finally
         {

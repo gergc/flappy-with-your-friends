@@ -54,6 +54,19 @@ public sealed class UnrankedLobbies(Func<string, GameHub> createHub, string? ser
         }).Where(lobby => lobby.Players > 0).ToArray();
     }
 
+    public GameHub.AdminGame[] ActiveGames()
+    {
+        Lobby[] lobbies;
+        lock (_gate) lobbies = _lobbies.Values.ToArray();
+        return lobbies.Select(lobby => lobby.Hub.DescribeForAdmin(lobby.Id, lobby.Password is not null))
+            .OfType<GameHub.AdminGame>().ToArray();
+    }
+
+    public GameHub? FindGame(string id)
+    {
+        lock (_gate) return _lobbies.GetValueOrDefault(id)?.Hub;
+    }
+
     public void RefreshAppearance(string accountName)
     {
         Lobby[] lobbies;

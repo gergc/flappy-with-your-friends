@@ -416,6 +416,38 @@ public static class Bootstrap
             return Results.Json(accounts.FindUsers(q, page ?? 1));
         });
 
+        app.MapGet("/api/admin/games", (HttpContext ctx) =>
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            ctx.Response.Headers.CacheControl = "no-store";
+            var games = unranked.ActiveGames().Concat(matchmaker.ActiveGames())
+                .OrderByDescending(game => game.InProgress).ThenBy(game => game.Id).ToArray();
+            return Results.Json(new { games });
+        });
+
+        app.Map("/ws/admin/spectate", async ctx =>
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied)
+            {
+                await denied.ExecuteAsync(ctx);
+                return;
+            }
+            if (!ctx.WebSockets.IsWebSocketRequest)
+            {
+                ctx.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return;
+            }
+            var id = ctx.Request.Query["id"].ToString();
+            var hub = unranked.FindGame(id) ?? matchmaker.FindGame(id);
+            if (hub is null)
+            {
+                ctx.Response.StatusCode = StatusCodes.Status404NotFound;
+                return;
+            }
+            using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
+            await hub.ObserveAsync(socket, ResolveAccountName(ctx, accounts), ctx.RequestAborted);
+        });
+
         app.MapPut("/api/admin/users", async (HttpContext ctx) =>
         {
             if (RequireAdmin(ctx, accounts) is { } denied) return denied;
@@ -424,9 +456,11 @@ public static class Bootstrap
             catch { return Results.BadRequest(); }
             if (edit?.Accessories is not { } accessories || (accessories & ~Accounts.AvailableAccessories) != 0)
                 return Results.BadRequest(new { error = "Choose accessories from the available options." });
+            if (edit.Xp is < 0 or > Accounts.MaxEditableXp)
+                return Results.BadRequest(new { error = "Enter a whole XP total between 0 and 9,007,199,254,740,991." });
             try
             {
-                var updated = accounts.UpdateUser(edit.Name, edit.GrantAdmin, accessories);
+                var updated = accounts.UpdateUser(edit.Name, edit.GrantAdmin, accessories, edit.Xp);
                 if (updated is null) return Results.NotFound();
                 unranked.RefreshAppearance(updated.Name);
                 matchmaker.RefreshAppearance(updated.Name);
@@ -631,5 +665,5 @@ public static class Bootstrap
     private sealed record AuthPost(string? Name, string? Password);
     private sealed record SkinPost(string? Skin);
     private sealed record AdminPost(string? Name);
-    private sealed record UserEdit(string? Name, bool GrantAdmin, BirdAccessory? Accessories);
+    private sealed record UserEdit(string? Name, bool GrantAdmin, BirdAccessory? Accessories, long? Xp = null);
 }

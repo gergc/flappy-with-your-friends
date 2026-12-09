@@ -46,7 +46,6 @@
           <button id="btn-mp" class="glossy" aria-controls="multiplayer">Multiplayer</button>
           <button id="btn-skins" class="glossy alt" aria-controls="skins">Skins</button>
           <button id="btn-lb" class="glossy alt" aria-controls="leaderboard">Leaderboard</button>
-          <button id="btn-rank-lb" class="glossy alt" aria-controls="leaderboard">Rank Leaderboard</button>
           <button id="btn-settings" class="glossy alt" aria-controls="settings">Settings</button>
         </nav>
       </div>
@@ -132,8 +131,11 @@
           <label for="live-toggle" id="live-label">Live scores</label>
           <button id="live-toggle" class="glossy alt menu-button" aria-labelledby="live-label" type="button">On</button>
 
-          <label for="flap-toggle" id="flap-label">Flap sounds</label>
+          <label for="flap-toggle" id="flap-label">Your flap sounds</label>
           <button id="flap-toggle" class="glossy alt menu-button" aria-labelledby="flap-label" type="button">On</button>
+
+          <label for="other-flap-toggle" id="other-flap-label">Other players’ flap sounds</label>
+          <button id="other-flap-toggle" class="glossy alt menu-button" aria-labelledby="other-flap-label" type="button">On</button>
         </div>
       </section>
     </main>
@@ -315,6 +317,7 @@
       <nav class="admin-nav" aria-label="Admin sections">
         <button id="btn-admin-gameplay" class="admin-button" aria-pressed="true">Game Settings</button>
         <button id="btn-admin-users" class="admin-button" aria-pressed="false">Users</button>
+        <button id="btn-admin-games" class="admin-button" aria-pressed="false">Active Games</button>
         <button id="btn-admin-clear-chat" class="admin-button admin-danger">Clear Chat</button>
       </nav>
       <p id="admin-err" class="admin-status" role="status"></p>
@@ -355,12 +358,15 @@
           </div>
         </div>
         <section class="admin-card admin-edit" aria-label="Edit user">
-          <p id="admin-select-hint">Select a user to edit their access and accessories.</p>
+          <p id="admin-select-hint">Select a user to edit their XP, access, and accessories.</p>
           <form id="admin-user-form" hidden>
             <div class="admin-user-preview">
               <canvas id="admin-bird-preview" width="176" height="144" aria-hidden="true"></canvas>
               <div><h2 id="admin-edit-name"></h2><p id="admin-edit-summary"></p></div>
             </div>
+            <label class="admin-control">Total XP
+              <input id="admin-user-xp" type="number" min="0" step="1" required>
+            </label>
             <label class="admin-grant"><input id="admin-grant" type="checkbox"> <span id="admin-grant-label">Grant admin access</span></label>
             <fieldset class="admin-accessories">
               <legend>Accessories</legend>
@@ -371,6 +377,11 @@
             </div>
           </form>
         </section>
+      </section>
+      <section id="admin-games" class="admin-card" aria-labelledby="admin-games-title" hidden>
+        <h2 id="admin-games-title">Active multiplayer games</h2>
+        <p id="admin-games-status" role="status"></p>
+        <ul id="admin-games-list"></ul>
       </section>
     </div>
   </div>
