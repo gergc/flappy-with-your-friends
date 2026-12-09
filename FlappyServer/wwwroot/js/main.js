@@ -461,6 +461,7 @@ const openAdmin = initAdmin({
     $('btn-admin').focus({ preventScroll: true });
   },
   accountEdited: name => { if (accountName === name) refreshAccount(); },
+  me: () => accountName,
   spectate: game => {
     if (!myAdmin || !accountName) return;
     audio.init().then(() => { audio.resume(); applyVolumes(); });

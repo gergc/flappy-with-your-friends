@@ -25,7 +25,7 @@ function paintBird(canvas, skin, admin, accessories) {
   drawBirdSprite(ctx, skin, admin, accessories);
 }
 
-export function initAdmin({ showAdmin, back, accountEdited, spectate }) {
+export function initAdmin({ showAdmin, back, accountEdited, spectate, me }) {
   const modePicker = $('admin-game-mode');
   const gameplayForm = $('admin-gameplay-form');
   const gameplayFields = $('admin-gameplay-fields');
@@ -38,15 +38,20 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate }) {
   const xpInput = $('admin-user-xp');
   const gamesPanel = $('admin-games');
   const gamesList = $('admin-games-list');
+  const scoreInputs = { easy: $('admin-score-easy'), hard: $('admin-score-hard'), race: $('admin-score-race') };
+  const saveScores = $('btn-admin-save-scores');
+  const banButton = $('btn-admin-ban');
   let profiles, defaults, fields;
   let page = 1, query = '';
   let users = [];
   let selectedUser = null;
   let searchId = 0;
+  let scoreId = 0;
   let loadingGames = false;
   let displayedGames = '';
   let loadingOnlineUsers = false;
   const status = message => { $('admin-err').textContent = message; };
+  const userDetail = user => `Lv ${user.level}${user.admin ? ' · Admin' : ''}${user.banned ? ' · Banned' : ''}`;
 
   function openPanel(panel) {
     ++searchId;
@@ -143,7 +148,20 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate }) {
 
   const rankedHistory = createRankedHistory($('admin-ranked-history'), '/api/admin/users/ranked-history');
 
+  async function loadScores(name) {
+    const id = ++scoreId;
+    for (const input of Object.values(scoreInputs)) { input.disabled = true; input.value = ''; }
+    saveScores.disabled = true;
+    try {
+      const scores = await adminRequest('/api/admin/users/scores?name=' + encodeURIComponent(name));
+      if (id !== scoreId || selectedUser?.name !== name) return;
+      for (const [key, input] of Object.entries(scoreInputs)) { input.disabled = false; input.value = scores[key] ?? ''; }
+      saveScores.disabled = false;
+    } catch (error) { if (id === scoreId) status(error.message); }
+  }
+
   function selectUser(user) {
+    ++scoreId;
     if (user?.name !== selectedUser?.name) {
       if (user) rankedHistory.open(user.name);
       else rankedHistory.reset();
@@ -154,14 +172,22 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate }) {
     }
     $('admin-select-hint').hidden = !!user;
     userForm.hidden = !user;
-    if (!user) return;
+    if (!user) {
+      for (const input of Object.values(scoreInputs)) { input.disabled = true; input.value = ''; }
+      saveScores.disabled = true;
+      return;
+    }
     setPlayerName($('admin-edit-name'), user.name, user.admin);
-    $('admin-edit-summary').textContent = `Level ${user.level} · ${user.xp.toLocaleString()} XP`;
+    $('admin-edit-summary').textContent = `Level ${user.level} · ${user.xp.toLocaleString()} XP${user.banned ? ' · Banned' : ''}`;
     xpInput.defaultValue = xpInput.value = String(user.xp);
     grantAdmin.disabled = grantAdmin.checked = user.admin;
     $('admin-grant-label').textContent = user.admin ? 'Admin access granted' : 'Grant admin access';
+    // Banning yourself is rejected server-side; don't even offer it.
+    banButton.hidden = me?.().toLowerCase() === user.name.toLowerCase();
+    banButton.textContent = user.banned ? 'Unban user' : 'Ban user';
     for (const input of choices.querySelectorAll('input')) input.checked = Boolean(user.accessories & Number(input.value));
     updatePreview();
+    loadScores(user.name);
   }
 
   async function loadUsers(targetPage) {
@@ -189,7 +215,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate }) {
         button.dataset.name = user.name;
         button.setAttribute('aria-pressed', 'false');
         setPlayerName(name, user.name, user.admin);
-        detail.textContent = `Lv ${user.level}${user.admin ? ' · Admin' : ''}`;
+        detail.textContent = userDetail(user);
         button.append(name, detail);
         button.addEventListener('click', () => {
           selectUser(users.find(item => item.name === user.name));
@@ -242,13 +268,61 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate }) {
       const button = [...userList.querySelectorAll('button')].find(b => b.dataset.name === name);
       if (button) {
         setPlayerName(button.firstElementChild, updated.name, updated.admin);
-        button.lastElementChild.textContent = `Lv ${updated.level}${updated.admin ? ' · Admin' : ''}`;
+        button.lastElementChild.textContent = userDetail(updated);
       }
       if (selectedUser?.name === name) selectUser(updated);
       accountEdited(name);
       status(`Saved changes for ${name}.`);
     } catch (error) { status(error.message); }
     finally { save.disabled = false; }
+  });
+
+  saveScores.addEventListener('click', async () => {
+    if (!selectedUser) return;
+    const name = selectedUser.name;
+    const edit = { name };
+    for (const [key, input] of Object.entries(scoreInputs)) {
+      if (input.disabled) return;             // scores still loading
+      if (input.value === '') { edit[key] = null; continue; }
+      const score = input.valueAsNumber;
+      if (!Number.isInteger(score) || score < 0 || score > 999999) {
+        status('Scores must be whole numbers between 0 and 999,999, or empty.');
+        return;
+      }
+      edit[key] = score;
+    }
+    saveScores.disabled = true;
+    try {
+      const scores = await adminRequest('/api/admin/users/scores', {
+        method: 'PUT', headers: jsonHeaders, body: JSON.stringify(edit),
+      });
+      for (const [key, input] of Object.entries(scoreInputs)) input.value = scores[key] ?? '';
+      status(`Saved leaderboard scores for ${name}.`);
+    } catch (error) { status(error.message); }
+    finally { if (selectedUser?.name === name && scoreInputs.easy.disabled === false) saveScores.disabled = false; }
+  });
+
+  banButton.addEventListener('click', async () => {
+    if (!selectedUser) return;
+    const user = selectedUser;
+    const banning = !user.banned;
+    if (!confirm(banning
+      ? `Ban ${user.name}? They will be signed out everywhere and cannot sign back in.`
+      : `Let ${user.name} sign in again?`)) return;
+    banButton.disabled = true;
+    try {
+      await adminRequest('/api/admin/users/ban', {
+        method: 'POST', headers: jsonHeaders,
+        body: JSON.stringify({ name: user.name, banned: banning }),
+      });
+      user.banned = banning;
+      const button = [...userList.querySelectorAll('button')].find(b => b.dataset.name === user.name);
+      if (button) button.lastElementChild.textContent = userDetail(user);
+      $('admin-edit-summary').textContent = `Level ${user.level} · ${user.xp.toLocaleString()} XP${user.banned ? ' · Banned' : ''}`;
+      banButton.textContent = banning ? 'Unban user' : 'Ban user';
+      status(banning ? `${user.name} is banned.` : `${user.name} can sign in again.`);
+    } catch (error) { status(error.message); }
+    finally { banButton.disabled = false; }
   });
 
   $('admin-search').addEventListener('submit', event => {

@@ -386,7 +386,7 @@
           </div>
         </div>
         <section class="admin-card admin-edit" aria-label="Edit user">
-          <p id="admin-select-hint">Select a user to edit their XP, access, and accessories.</p>
+          <p id="admin-select-hint">Select a user to edit their XP, access, accessories, and leaderboard scores.</p>
           <form id="admin-user-form" hidden>
             <div class="admin-user-preview">
               <canvas id="admin-bird-preview" width="176" height="144" aria-hidden="true"></canvas>
@@ -400,8 +400,25 @@
               <legend>Accessories</legend>
               <div id="admin-accessory-choices"></div>
             </fieldset>
+            <fieldset class="admin-scores">
+              <legend>Best scores</legend>
+              <div class="admin-score-fields">
+                <label class="admin-control">Solo Easy
+                  <input id="admin-score-easy" type="number" min="0" max="999999" step="1" placeholder="No entry" disabled>
+                </label>
+                <label class="admin-control">Solo Hard
+                  <input id="admin-score-hard" type="number" min="0" max="999999" step="1" placeholder="No entry" disabled>
+                </label>
+                <label class="admin-control">Race
+                  <input id="admin-score-race" type="number" min="0" max="999999" step="1" placeholder="No entry" disabled>
+                </label>
+              </div>
+              <p>Empty means no entry. Save Scores replaces the stored best; it does not only raise it.</p>
+            </fieldset>
             <div class="admin-actions">
               <button id="btn-admin-save-user" class="admin-button admin-primary">Save User</button>
+              <button id="btn-admin-save-scores" class="admin-button" type="button" disabled>Save Scores</button>
+              <button id="btn-admin-ban" class="admin-button admin-danger" type="button">Ban user</button>
             </div>
           </form>
           <section id="admin-ranked-history" class="ranked-history" hidden></section>

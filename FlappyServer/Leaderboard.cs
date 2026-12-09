@@ -48,6 +48,25 @@ public class Leaderboard
         }
     }
 
+    /// <summary>
+    /// Admin edit: overwrite one player's best in a mode — or remove the
+    /// entry when score is null — bypassing the keep-the-best rule. Invalid
+    /// names or out-of-range scores are ignored.
+    /// </summary>
+    public void SetScore(string name, int? score, ScoreMode mode)
+    {
+        name = Normalize(name);
+        if (name.Length == 0 || !_best.ContainsKey(mode)) return;
+        if (score is { } value && (value < 0 || value > MaxScore)) return;
+        lock (_lock)
+        {
+            var board = _best[mode];
+            if (score is { } best) board[name] = new Entry(name, best, DateTime.UtcNow);
+            else board.Remove(name);
+            Save();
+        }
+    }
+
     /// <summary>One player's best score in a mode, or null when they have
     /// none (the profile page reads this per player).</summary>
     public Entry? Best(string name, ScoreMode mode)

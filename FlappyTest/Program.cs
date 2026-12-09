@@ -1090,6 +1090,63 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     Check((await admin.PutAsJsonAsync("/api/admin/users", new { name = editedUser, xp = -1, accessories = 0 }))
         .StatusCode == HttpStatusCode.BadRequest, "negative admin XP edits are rejected");
 
+    // ---- admin leaderboard score editing ----
+    const string scoreRoute = "/api/admin/users/scores";
+    var rando = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri };
+    await rando.PostAsJsonAsync("/api/auth/signup", new { name = "Rando", password = "fixture-password" });
+    using (var anonymous = new HttpClient { BaseAddress = uri })
+        Check((await anonymous.GetAsync(scoreRoute + "?name=Example%2FUser")).StatusCode == HttpStatusCode.Unauthorized &&
+            (await rando.GetAsync(scoreRoute + "?name=Example%2FUser")).StatusCode == HttpStatusCode.Forbidden,
+            "score editing is admin-only");
+    Check((await admin.GetAsync(scoreRoute + "?name=Ghost+Player")).StatusCode == HttpStatusCode.NotFound,
+        "score editing only knows registered accounts");
+    var setScores = await admin.PutAsJsonAsync(scoreRoute, new { name = editedUser, easy = 120, hard = 340, race = 56 });
+    var scoreDoc = await setScores.Content.ReadFromJsonAsync<JsonElement>();
+    Check(setScores.IsSuccessStatusCode && scoreDoc.GetProperty("easy").GetInt32() == 120 &&
+        scoreDoc.GetProperty("hard").GetInt32() == 340 && scoreDoc.GetProperty("race").GetInt32() == 56,
+        "admin overwrites a player's best score on every board");
+    Check((await admin.PutAsJsonAsync(scoreRoute, new { name = editedUser, easy = -5, hard = (int?)null, race = (int?)null }))
+        .StatusCode == HttpStatusCode.BadRequest, "negative scores are rejected");
+    var clearedScores = await admin.PutAsJsonAsync(scoreRoute, new { name = editedUser, easy = (int?)null, hard = 340, race = (int?)null });
+    var clearedDoc = await clearedScores.Content.ReadFromJsonAsync<JsonElement>();
+    Check(clearedScores.IsSuccessStatusCode && clearedDoc.GetProperty("easy").ValueKind == JsonValueKind.Null &&
+        clearedDoc.GetProperty("race").ValueKind == JsonValueKind.Null && clearedDoc.GetProperty("hard").GetInt32() == 340,
+        "empty scores clear the stored best");
+    Check(new Leaderboard(new TestSnapshot(TestFile("scores.json")))
+        .Best(editedUser, Leaderboard.ScoreMode.SinglePlayerHard) is { Score: 340 },
+        "score edits persist across reloads");
+    var hardBoard = await admin.GetFromJsonAsync<JsonElement>("/api/leaderboard?category=single-player-hard");
+    Check(hardBoard.GetProperty("entries")[0].GetProperty("name").GetString() == editedUser &&
+        hardBoard.GetProperty("entries")[0].GetProperty("score").GetInt32() == 340,
+        "edited scores surface on the public leaderboard");
+
+    // ---- admin bans ----
+    const string banRoute = "/api/admin/users/ban";
+    Check((await rando.PostAsJsonAsync(banRoute, new { name = "Player00", banned = true })).StatusCode == HttpStatusCode.Forbidden,
+        "non-admins cannot ban");
+    Check((await admin.PostAsJsonAsync(banRoute, new { name = "Matt", banned = true })).StatusCode == HttpStatusCode.BadRequest,
+        "default admins cannot be banned");
+    Check((await member.PostAsJsonAsync(banRoute, new { name = "Example/User", banned = true })).StatusCode == HttpStatusCode.BadRequest,
+        "admins cannot ban their own account");
+    using (var target = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri })
+    {
+        Check((await target.PostAsJsonAsync("/api/auth/login", new { name = "Player00", password = "fixture-password" })).IsSuccessStatusCode,
+            "ban test signs in a target account");
+        Check((await admin.PostAsJsonAsync(banRoute, new { name = "Player00", banned = true })).IsSuccessStatusCode,
+            "admin bans a user");
+        Check((await target.GetAsync("/api/auth/me")).StatusCode == HttpStatusCode.Unauthorized,
+            "a ban signs the account out everywhere at once");
+        var bannedLogin = await target.PostAsJsonAsync("/api/auth/login", new { name = "Player00", password = "fixture-password" });
+        Check(bannedLogin.StatusCode == HttpStatusCode.Unauthorized &&
+            (await bannedLogin.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString()!.Contains("banned"),
+            "banned accounts cannot sign back in");
+        Check(new Accounts(new TestSnapshot(TestFile("accounts.json"))).GetProfile("Player00") is { Banned: true },
+            "bans persist");
+        Check((await admin.PostAsJsonAsync(banRoute, new { name = "Player00", banned = false })).IsSuccessStatusCode &&
+            (await target.PostAsJsonAsync("/api/auth/login", new { name = "Player00", password = "fixture-password" })).IsSuccessStatusCode,
+            "lifting a ban lets the account sign in again");
+    }
+
     Check((await member.PutAsJsonAsync("/api/admin/gameplay/race", GameplayTuning.Race)).IsSuccessStatusCode,
         "granted admin can edit gameplay settings");
     var easy = GameplayTuning.Easy with { StartSpeed = 198 };

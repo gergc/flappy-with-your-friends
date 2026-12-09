@@ -108,6 +108,14 @@ public static class Bootstrap
             // the Competitive matchmaker (which places the player in one of
             // many lobbies); otherwise route to the selected Unranked lobby.
             var accountName = ResolveAccountName(ctx, accounts);
+            // A banned account's session stops resolving (guest), but the
+            // game sockets refuse it outright instead of quietly letting the
+            // player keep playing under guest status.
+            if (accountName is null && accounts.IsBannedSession(ctx.Request.Cookies[Accounts.CookieName]))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
             var ranked = string.Equals(ctx.Request.Query["track"], "ranked", StringComparison.OrdinalIgnoreCase);
             using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
             var presence = stats.OpenPresence(accountName is null ? null : ctx.Request.Cookies[Accounts.CookieName]);
@@ -128,6 +136,11 @@ public static class Bootstrap
             }
 
             var accountName = ResolveAccountName(ctx, accounts);
+            if (accountName is null && accounts.IsBannedSession(ctx.Request.Cookies[Accounts.CookieName]))
+            {
+                ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
+                return;
+            }
             using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
             var presence = stats.OpenPresence(accountName is null ? null : ctx.Request.Cookies[Accounts.CookieName]);
             try { await solo.PlayAsync(socket, accountName, ctx.RequestAborted); }
@@ -543,6 +556,58 @@ public static class Bootstrap
             }
         });
 
+        // ---- admin menu: edit a player's leaderboard scores ----
+        // The Users panel's edit card shows one player's best per solo/race
+        // board; admins can overwrite or clear each one (empty = no entry).
+        // Only registered players are editable — the boards never surface
+        // unregistered names anyway.
+        app.MapGet("/api/admin/users/scores", (HttpContext ctx, string? name) =>
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            var profile = accounts.GetProfile(name);
+            if (profile is null) return Results.NotFound(new { error = "No account with that name." });
+            ctx.Response.Headers.CacheControl = "no-store";
+            return Results.Json(ScoreView(profile.Name, leaderboard));
+        });
+
+        app.MapPut("/api/admin/users/scores", async (HttpContext ctx) =>
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            ScoreEdit? edit;
+            try { edit = await ctx.Request.ReadFromJsonAsync<ScoreEdit>(); }
+            catch { return Results.BadRequest(); }
+            if (edit?.Name is null || accounts.GetProfile(edit.Name) is not { } profile)
+                return Results.NotFound(new { error = "No account with that name." });
+            if (new int?[] { edit.Easy, edit.Hard, edit.Race }.Any(score => score is < 0 or > Leaderboard.MaxScore))
+                return Results.BadRequest(new { error = $"Scores must be empty or whole numbers between 0 and {Leaderboard.MaxScore:N0}." });
+            leaderboard.SetScore(profile.Name, edit.Easy, Leaderboard.ScoreMode.SinglePlayerEasy);
+            leaderboard.SetScore(profile.Name, edit.Hard, Leaderboard.ScoreMode.SinglePlayerHard);
+            leaderboard.SetScore(profile.Name, edit.Race, Leaderboard.ScoreMode.Multiplayer);
+            return Results.Json(ScoreView(profile.Name, leaderboard));
+        });
+
+        // ---- admin menu: ban / unban ----
+        // Banning signs the account out everywhere at once (its sessions stop
+        // resolving) and blocks sign-in until an admin lifts the ban.
+        app.MapPost("/api/admin/users/ban", async (HttpContext ctx) =>
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            BanPost? post;
+            try { post = await ctx.Request.ReadFromJsonAsync<BanPost>(); }
+            catch { return Results.BadRequest(); }
+            var actor = ResolveAccountName(ctx, accounts)!;
+            try
+            {
+                var (ok, error) = accounts.SetBan(post?.Name, post?.Banned ?? false, actor);
+                if (!ok) return Results.BadRequest(new { error = error ?? "Could not change that ban." });
+                return Results.Json(new { name = post?.Name?.Trim(), banned = post?.Banned ?? false });
+            }
+            catch (IOException)
+            {
+                return Results.Problem("Could not save changes to the account.");
+            }
+        });
+
         app.MapGet("/api/gameplay", () => Results.Json(new { modes = gameplay.Snapshot() }));
         app.MapGet("/api/admin/gameplay", (HttpContext ctx) =>
         {
@@ -687,10 +752,22 @@ public static class Bootstrap
         }),
     };
 
+    /// <summary>One player's editable best scores: null per board when they
+    /// have no entry (the admin score editor reads and writes these).</summary>
+    private static object ScoreView(string name, Leaderboard leaderboard) => new
+    {
+        name,
+        easy = leaderboard.Best(name, Leaderboard.ScoreMode.SinglePlayerEasy)?.Score,
+        hard = leaderboard.Best(name, Leaderboard.ScoreMode.SinglePlayerHard)?.Score,
+        race = leaderboard.Best(name, Leaderboard.ScoreMode.Multiplayer)?.Score,
+    };
+
     private sealed record ChatPost(string? Name, string? Text);
     private sealed record ChatDeletePost(int? Id);
     private sealed record AuthPost(string? Name, string? Password);
     private sealed record SkinPost(string? Skin);
     private sealed record AdminPost(string? Name);
     private sealed record UserEdit(string? Name, bool GrantAdmin, BirdAccessory? Accessories, long? Xp = null);
+    private sealed record ScoreEdit(string? Name, int? Easy, int? Hard, int? Race);
+    private sealed record BanPost(string? Name, bool Banned);
 }

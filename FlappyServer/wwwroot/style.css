@@ -475,11 +475,11 @@ body { background: #123; }
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 12px;
   margin-bottom: 14px;
 }
-#admin-gameplay-fields fieldset, .admin-accessories {
+#admin-gameplay-fields fieldset, .admin-accessories, .admin-scores {
   min-width: 0; display: grid; align-content: start; gap: 9px; padding: 9px 10px 10px;
   border: 1px solid #a0bdbe; border-radius: 9px;
 }
-#admin-gameplay-fields legend, .admin-accessories legend { padding-inline: 4px; font-weight: 750; }
+#admin-gameplay-fields legend, .admin-accessories legend, .admin-scores legend { padding-inline: 4px; font-weight: 750; }
 #admin-gameplay-form > .admin-actions {
   position: sticky; bottom: 0; z-index: 1; padding-block: 8px;
   border-top: 1px solid #a0bdbe; background: #f8fcfb;
@@ -516,6 +516,10 @@ body { background: #123; }
 #admin-accessory-choices canvas { display: block; width: 82px; height: 64px; margin-inline: auto; }
 #admin-accessory-choices input { margin-inline-end: 4px; }
 #admin-user-form .admin-actions { margin-top: 12px; }
+.admin-scores { margin-top: 12px; }
+.admin-scores p { font-size: 13px; }
+.admin-score-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 9px; }
+#admin-user-form .admin-actions .admin-danger { margin-inline-start: auto; }
 @media (max-width: 680px) {
   .admin-users { grid-template-columns: minmax(0, 1fr); }
 }

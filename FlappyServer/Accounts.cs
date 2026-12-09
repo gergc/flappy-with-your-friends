@@ -40,6 +40,13 @@ public class Accounts
         /// more through the Admin menu; persisted with the account.
         /// </summary>
         public bool Admin { get; set; }
+        /// <summary>
+        /// Banned accounts cannot sign in and every open session stops
+        /// resolving the moment the flag lands. Set from the Admin menu;
+        /// default admins and the acting admin's own account can never be
+        /// banned (see <see cref="SetBan"/>).
+        /// </summary>
+        public bool Banned { get; set; }
     }
 
     /// <summary>
@@ -61,7 +68,7 @@ public class Accounts
 
     /// <summary>Level/skin snapshot for one account (what /api/auth/me serves).</summary>
     public sealed record Profile(string Name, int Level, long Xp, long XpIntoLevel, long XpForNextLevel,
-        string Skin, bool Admin, BirdAccessory Accessories);
+        string Skin, bool Admin, BirdAccessory Accessories, bool Banned = false);
     public sealed record UserPage(IReadOnlyList<Profile> Users, int Page, int Pages, int Total);
     public sealed record LevelEntry(string Name, int Level, long Xp, bool Admin = false);
 
@@ -153,6 +160,9 @@ public class Accounts
         {
             if (!_accounts.TryGetValue(name, out var acc) || !VerifyPassword(password, acc.PasswordHash))
                 return new AuthResult(null, "", "Wrong username or password.");
+            // Check the ban only after the password verifies, so the error
+            // cannot be used to probe which accounts exist or are banned.
+            if (acc.Banned) return new AuthResult(null, "", "This account has been banned.");
             var token = NewToken();
             acc.Sessions.Add(new Session { TokenHash = HashToken(token), CreatedUtc = DateTime.UtcNow });
             TrimSessions(acc);
@@ -161,7 +171,9 @@ public class Accounts
         }
     }
 
-    /// <summary>Map a session token (cookie) to its account name; null when unknown.</summary>
+    /// <summary>Map a session token (cookie) to its account name; null when
+    /// unknown or when the account has since been banned (a ban revokes every
+    /// open session at once).</summary>
     public string? ResolveSession(string? token)
     {
         if (string.IsNullOrEmpty(token)) return null;
@@ -169,9 +181,20 @@ public class Accounts
         lock (_lock)
         {
             foreach (var acc in _accounts.Values)
-                if (acc.Sessions.Any(s => s.TokenHash == hash)) return acc.Name;
+                if (acc.Sessions.Any(s => s.TokenHash == hash)) return acc.Banned ? null : acc.Name;
         }
         return null;
+    }
+
+    /// <summary>True when the token belongs to a banned account. The game
+    /// sockets use this to refuse a banned player with a clear 403 instead
+    /// of quietly dropping them to guest status.</summary>
+    public bool IsBannedSession(string? token)
+    {
+        if (string.IsNullOrEmpty(token)) return false;
+        var hash = HashToken(token);
+        lock (_lock)
+            return _accounts.Values.Any(acc => acc.Banned && acc.Sessions.Any(s => s.TokenHash == hash));
     }
 
     /// <summary>Close the session a token belongs to (log out).</summary>
@@ -323,6 +346,34 @@ public class Accounts
     }
 
     /// <summary>
+    /// Ban or unban an account (the Admin menu's ban button). Banning takes
+    /// effect immediately: every open session stops resolving, so the player
+    /// is signed out everywhere and cannot sign back in until the ban lifts.
+    /// Default admins and the acting admin's own account can never be banned.
+    /// </summary>
+    public (bool Ok, string? Error) SetBan(string? name, bool banned, string? actor)
+    {
+        name = CleanName(name);
+        if (name.Length == 0) return (false, "Pick a user to ban.");
+        if (IsDefaultAdmin(name)) return (false, "Default admins cannot be banned.");
+        if (string.Equals(name, CleanName(actor), StringComparison.OrdinalIgnoreCase))
+            return (false, "You cannot ban your own account.");
+        lock (_lock)
+        {
+            if (!_accounts.TryGetValue(name, out var acc))
+                return (false, $"No account named '{name}' yet — they need to sign up first.");
+            var wasBanned = acc.Banned;
+            acc.Banned = banned;
+            if (!Save())
+            {
+                acc.Banned = wasBanned;
+                throw new IOException("Could not save changes to the account.");
+            }
+            return (true, null);
+        }
+    }
+
+    /// <summary>
     /// Credit a completed run to the account (server-authoritative: only ever
     /// called with the session-resolved name). Returns null for guests.
     /// </summary>
@@ -369,7 +420,7 @@ public class Accounts
             acc.Xp - XpForLevel(level),
             level >= MaxLevel ? 0 : XpToNext(level),
             Skins.Find(acc.Skin) is null ? Skins.DefaultId : acc.Skin,
-            acc.Admin, acc.Accessories);
+            acc.Admin, acc.Accessories, acc.Banned);
     }
 
     private void TrimSessions(Account acc)
@@ -439,6 +490,7 @@ public class Accounts
                     Skin = Skins.Find(acc.Skin)?.Id ?? Skins.DefaultId,
                     Accessories = acc.Accessories & AvailableAccessories,
                     Admin = admin,
+                    Banned = acc.Banned,
                 };
                 TrimSessions(_accounts[name]);
             }
