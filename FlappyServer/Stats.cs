@@ -34,7 +34,9 @@ public sealed class Stats : IDisposable
     // recent poll as "still online" so the counter never sits at 0 while
     // someone is plainly looking at it.
     private const long PollWindowMs = 15_000;
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, long> _pollers = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (long Time, string? Session)> _pollers = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long, string> _sessions = new();
+    private long _nextConnection;
 
     public Stats() : this(new MemorySnapshot()) { }
 
@@ -59,6 +61,26 @@ public sealed class Stats : IDisposable
 
     /// <summary>Track an open (or closed) chat stream for the online counter.</summary>
     public void AddViewers(int count) => Interlocked.Add(ref _viewers, count);
+
+    public long OpenPresence(string? session)
+    {
+        if (string.IsNullOrEmpty(session)) return 0;
+        var id = Interlocked.Increment(ref _nextConnection);
+        _sessions[id] = session;
+        return id;
+    }
+
+    public void ClosePresence(long id)
+    {
+        if (id != 0) _sessions.TryRemove(id, out _);
+    }
+
+    public string[] OnlineAccounts(Accounts accounts) =>
+        _sessions.Values.Concat(RecentPolls().Select(poll => poll.Session))
+            .OfType<string>().Distinct(StringComparer.Ordinal)
+            .Select(accounts.ResolveSession).OfType<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Order(StringComparer.OrdinalIgnoreCase).ToArray();
 
     /// <summary>Immutable snapshot of one player's counters.</summary>
     public sealed record UserStats(long Flaps, int Rounds, int Wins, long Pipes);
@@ -111,26 +133,23 @@ public sealed class Stats : IDisposable
     /// <summary>Stamp a client that just polled /api/stats (the presence
     /// signal of a tab whose SSE died). Key: account name when signed in,
     /// else the remote IP.</summary>
-    public void NotePoll(string key)
+    public void NotePoll(string key, string? session)
     {
         if (string.IsNullOrWhiteSpace(key)) return;
-        var now = Environment.TickCount64;
-        _pollers[key] = now;
-        foreach (var (k, t) in _pollers)   // one entry per active tab: sweep is cheap
-            if (now - t > PollWindowMs) _pollers.TryRemove(k, out _);
+        _pollers[key] = (Environment.TickCount64, session);
     }
 
     /// <summary>Clients that polled /api/stats within the presence window.</summary>
-    public int Pollers()
+    public int Pollers() => RecentPolls().Count();
+
+    private IEnumerable<(long Time, string? Session)> RecentPolls()
     {
         var now = Environment.TickCount64;
-        int n = 0;
-        foreach (var (k, t) in _pollers)
+        foreach (var poll in _pollers)
         {
-            if (now - t > PollWindowMs) _pollers.TryRemove(k, out _);
-            else n++;
+            if (now - poll.Value.Time > PollWindowMs) _pollers.TryRemove(poll);
+            else yield return poll.Value;
         }
-        return n;
     }
 
     /// <summary>Write any pending increments to PostgreSQL now (the debounced

@@ -44,11 +44,12 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate }) {
   let searchId = 0;
   let loadingGames = false;
   let displayedGames = '';
+  let loadingOnlineUsers = false;
   const status = message => { $('admin-err').textContent = message; };
 
   function openPanel(panel) {
     ++searchId;
-    for (const name of ['gameplay', 'users', 'games']) {
+    for (const name of ['gameplay', 'users', 'online-users', 'games']) {
       $(`admin-${name}`).hidden = panel !== name;
       $(`btn-admin-${name}`).setAttribute('aria-pressed', String(panel === name));
     }
@@ -319,7 +320,39 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate }) {
     openPanel('games');
     loadGames();
   });
-  setInterval(loadGames, 3000);
+  const onlinePanel = $('admin-online-users');
+  const onlineList = $('admin-online-users-list');
+  const onlineStatus = $('admin-online-users-status');
+  const onlineVisible = () => !$('admin').hidden && !onlinePanel.hidden;
+
+  async function loadOnlineUsers() {
+    if (!onlineVisible() || loadingOnlineUsers) return;
+    loadingOnlineUsers = true;
+    try {
+      const { users } = await adminRequest('/api/admin/online-users', { cache: 'no-store' });
+      if (!onlineVisible()) return;
+      onlineList.replaceChildren(...users.map(name => {
+        const item = document.createElement('li');
+        item.textContent = name;
+        return item;
+      }));
+      onlineStatus.textContent = users.length ? '' : 'No signed-in users are online.';
+    } catch (error) {
+      onlineList.replaceChildren();
+      onlineStatus.textContent = error.message;
+    } finally { loadingOnlineUsers = false; }
+  }
+
+  $('btn-admin-online-users').addEventListener('click', () => {
+    openPanel('online-users');
+    onlineList.replaceChildren();
+    onlineStatus.textContent = 'Loading online users…';
+    loadOnlineUsers();
+  });
+  setInterval(() => {
+    loadGames();
+    loadOnlineUsers();
+  }, 3000);
   $('btn-admin-back').addEventListener('click', back);
   $('btn-admin-clear-chat').addEventListener('click', async () => {
     if (!confirm('Clear the entire chat history?')) return;

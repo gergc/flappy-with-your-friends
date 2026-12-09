@@ -110,8 +110,13 @@ public static class Bootstrap
             var accountName = ResolveAccountName(ctx, accounts);
             var ranked = string.Equals(ctx.Request.Query["track"], "ranked", StringComparison.OrdinalIgnoreCase);
             using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
-            if (ranked) await matchmaker.AcceptAsync(ws, accountName);
-            else await unranked.AcceptAsync(ws, accountName, ctx.RequestAborted);
+            var presence = stats.OpenPresence(accountName is null ? null : ctx.Request.Cookies[Accounts.CookieName]);
+            try
+            {
+                if (ranked) await matchmaker.AcceptAsync(ws, accountName);
+                else await unranked.AcceptAsync(ws, accountName, ctx.RequestAborted);
+            }
+            finally { stats.ClosePresence(presence); }
         });
         app.MapGet("/api/lobbies", (HttpContext ctx) =>
         {
@@ -287,6 +292,7 @@ public static class Bootstrap
             // Every open stream is one user attached to the game right now
             // (the stream rides along with the page). The online counter on
             // the main menu reads this.
+            var presence = stats.OpenPresence(ResolveAccountName(ctx, accounts) is null ? null : ctx.Request.Cookies[Accounts.CookieName]);
             stats.AddViewers(1);
             (long Chat, long Ratings) sent = (-1, -1);
             try
@@ -310,7 +316,11 @@ public static class Bootstrap
                 }
             }
             catch { /* client went away */ }
-            finally { stats.AddViewers(-1); }
+            finally
+            {
+                stats.AddViewers(-1);
+                stats.ClosePresence(presence);
+            }
         });
 
         // ---- live server stats (main-menu plates, top left) ----
@@ -323,7 +333,9 @@ public static class Bootstrap
             // The menu polls this every few seconds while its streams are
             // quiet — stamp the caller so a tab whose SSE died still counts
             // as online.
-            stats.NotePoll(ResolveAccountName(ctx, accounts) ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "anon");
+            var name = ResolveAccountName(ctx, accounts);
+            stats.NotePoll(name ?? ctx.Connection.RemoteIpAddress?.ToString() ?? "anon",
+                name is null ? null : ctx.Request.Cookies[Accounts.CookieName]);
             return Results.Json(new { players = OnlinePlayers(), flaps = stats.Flaps });
         });
 
@@ -447,6 +459,13 @@ public static class Bootstrap
         {
             if (RequireAdmin(ctx, accounts) is { } denied) return denied;
             return Results.Json(accounts.FindUsers(q, page ?? 1));
+        });
+
+        app.MapGet("/api/admin/online-users", (HttpContext ctx) =>
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            ctx.Response.Headers.CacheControl = "no-store";
+            return Results.Json(new { users = stats.OnlineAccounts(accounts) });
         });
 
         app.MapGet("/api/admin/games", (HttpContext ctx) =>

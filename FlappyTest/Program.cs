@@ -1042,6 +1042,35 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     const string adminHistory = "/api/admin/users/ranked-history?name=example%2Fuser";
     const string historyPrivacy = "/api/settings/me/ranked-history";
     const string memberName = "Example/User";
+    const string onlineUsers = "/api/admin/online-users";
+    using (var anonymous = new HttpClient { BaseAddress = uri })
+    {
+        Check((await anonymous.GetAsync(onlineUsers)).StatusCode == HttpStatusCode.Unauthorized &&
+            (await member.GetAsync(onlineUsers)).StatusCode == HttpStatusCode.Forbidden,
+            "online account names are available only to admins");
+        await anonymous.GetAsync("/api/stats");
+    }
+    async Task<string[]> OnlineAccounts()
+    {
+        using var response = await admin.GetAsync(onlineUsers);
+        return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("users").Deserialize<string[]>()!;
+    }
+    Check((await OnlineAccounts()).Length == 0, "guest presence and offline accounts are omitted");
+    using (var poller = new HttpClient { BaseAddress = uri })
+    {
+        await poller.PostAsJsonAsync("/api/auth/login", new { name = "Player00", password = "fixture-password" });
+        await poller.GetAsync("/api/stats");
+        using var firstStream = await member.GetAsync("/api/chat/stream", HttpCompletionOption.ResponseHeadersRead);
+        using var secondStream = await member.GetAsync("/api/chat/stream", HttpCompletionOption.ResponseHeadersRead);
+        Check((await OnlineAccounts()).SequenceEqual(new[] { memberName, "Player00" }),
+            "online accounts include open streams and polling-only users, deduplicated across tabs");
+        await member.GetAsync("/api/stats");
+        Check((await OnlineAccounts()).SequenceEqual(new[] { memberName, "Player00" }),
+            "online accounts are sorted and deduplicated across presence signals");
+        await poller.PostAsync("/api/auth/logout", null);
+        Check((await OnlineAccounts()).SequenceEqual(new[] { memberName }),
+            "online accounts omit revoked sessions even within the poll window");
+    }
     var emptyHistory = await admin.GetFromJsonAsync<Ratings.HistoryPage>(publicHistory);
     Check(emptyHistory is { Matches.Count: 0, HasNext: false }, "a profile with no ranked matches has an empty history page");
     for (int i = 0; i < 7; i++)

@@ -344,6 +344,7 @@
       <nav class="admin-nav" aria-label="Admin sections">
         <button id="btn-admin-gameplay" class="admin-button" aria-pressed="true">Game Settings</button>
         <button id="btn-admin-users" class="admin-button" aria-pressed="false">Users</button>
+        <button id="btn-admin-online-users" class="admin-button" aria-pressed="false">Online Users</button>
         <button id="btn-admin-games" class="admin-button" aria-pressed="false">Active Games</button>
         <button id="btn-admin-clear-chat" class="admin-button admin-danger">Clear Chat</button>
       </nav>
@@ -405,6 +406,11 @@
           </form>
           <section id="admin-ranked-history" class="ranked-history" hidden></section>
         </section>
+      </section>
+      <section id="admin-online-users" class="admin-card" aria-labelledby="admin-online-users-title" hidden>
+        <h2 id="admin-online-users-title">Online accounts</h2>
+        <p id="admin-online-users-status" role="status"></p>
+        <ul id="admin-online-users-list" class="admin-game-players"></ul>
       </section>
       <section id="admin-games" class="admin-card" aria-labelledby="admin-games-title" hidden>
         <h2 id="admin-games-title">Active multiplayer games</h2>

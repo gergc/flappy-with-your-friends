@@ -221,6 +221,7 @@ async function authSubmit(kind) {
       setAdmin(data.admin === true);
       $('auth-pass').value = '';
       $('auth').hidden = true;
+      openChatStream();
       refreshAccount();     // pull level/XP/skin for the new session
     } else {
       $('auth-err').textContent = data.error || 'Something went wrong.';
@@ -797,10 +798,12 @@ $('chat-close').addEventListener('click', () => $('chat').classList.remove('open
 // remains as a fallback for networks that can't hold the stream open, and it
 // only runs while the stream has been quiet for a while.
 let lastChatPush = 0;
+let chatStream;
 function openChatStream() {
+  chatStream?.close();
   try {
-    const es = new EventSource('/api/chat/stream');
-    es.onmessage = e => {
+    chatStream = new EventSource('/api/chat/stream');
+    chatStream.onmessage = e => {
       lastChatPush = Date.now();
       try { renderChat(JSON.parse(e.data).messages || []); } catch { }
     };
