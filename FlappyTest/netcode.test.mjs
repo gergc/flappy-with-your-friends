@@ -648,6 +648,9 @@ test('browser predictor matches a live C# server through asymmetric latency and 
       assert.ok(i < 80 && child.exitCode == null, 'the loopback server started');
       await delay(40);
     }
+    const versionResponse = await fetch(url + '/api/version');
+    assert.ok(versionResponse.ok, 'the test clients can load the current build stamp');
+    const { version: build } = await versionResponse.json();
 
     const clock = new ServerClock();
     // Both queues preserve WebSocket order, including head-of-line blocking.
@@ -664,8 +667,8 @@ test('browser predictor matches a live C# server through asymmetric latency and 
       const m = JSON.parse(event.data);
       if (m.type === 'roundState') peerCheckpoints.set(checkpointKey(m), m.players);
     };
-    socket.send(JSON.stringify({ type: 'join', name: 'Pilot', version: MULTIPLAYER_VERSION }));
-    peer.send(JSON.stringify({ type: 'join', name: 'Wing', version: MULTIPLAYER_VERSION }));
+    socket.send(JSON.stringify({ type: 'join', name: 'Pilot', version: MULTIPLAYER_VERSION, build }));
+    peer.send(JSON.stringify({ type: 'join', name: 'Wing', version: MULTIPLAYER_VERSION, build }));
     await once(peer, 'message');
 
     const probes = new Map();

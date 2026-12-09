@@ -1247,6 +1247,27 @@ await MatchmakingTests.Check(Check);
     }
     File.Delete(legacyPath);
 
+    var guidPath = Path.Combine(Path.GetTempPath(), $"flappy-chat-guid-{Guid.NewGuid():N}.json");
+    {
+        const string priorLog = """
+            [{"Id":"ffffffff-125a-471f-a901-39a9f29e03d5","Name":"Old","Text":"keep the GUID message","WhenUtc":"2026-01-01T00:00:00Z","Level":4},
+             {"Id":2,"Name":"New","Text":"keep the numeric message","WhenUtc":"2026-01-01T00:00:01Z","Level":5}]
+            """;
+        File.WriteAllText(guidPath, priorLog);
+        var migrated = new Chat(guidPath);
+        var loaded = migrated.History();
+        Check(loaded.Count == 2 && loaded[0] is { Text: "keep the GUID message", Level: 4 } && loaded[0].Id > 2 &&
+            loaded[1] is { Id: 2, Text: "keep the numeric message", Level: 5 },
+            "chat loads the previous release's GUID messages alongside numeric messages with unique ids");
+        Check(File.ReadAllText(guidPath) == priorLog && new Chat(guidPath).History()[0].Id == loaded[0].Id,
+            "chat keeps the previous format through startup and assigns consistent ids");
+        var next = migrated.Post("New", "a message after upgrading")!;
+        Check(next.Id > loaded[0].Id &&
+            new Chat(guidPath).History().Select(m => m.Id).SequenceEqual(new[] { loaded[0].Id, 2, next.Id }),
+            "the first new chat write persists migrated ids and all existing messages");
+    }
+    File.Delete(guidPath);
+
     // Admin moderation: clearing empties the transcript â€” and the empty state
     // persists, so a restart can't resurrect the wiped history.
     chat.Post("Ann", "one more");

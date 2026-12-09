@@ -38,6 +38,14 @@ public class Chat
         public int? Level { get; set; }
     }
 
+    // The previous release stored a GUID here. Keep parsing the rest of the
+    // record when the saved id isn't in the current numeric format.
+    private sealed record StoredMessage(JsonElement Id, string Name, string Text, DateTime WhenUtc, int? Level)
+    {
+        public int NumericId => Id.ValueKind == JsonValueKind.Number && Id.TryGetInt32(out var id) && id > 0 ? id : 0;
+        public bool HasGuidId => Id.ValueKind == JsonValueKind.String && Id.TryGetGuid(out _);
+    }
+
     private readonly string _path;
     private readonly object _lock = new();
     private readonly List<Message> _messages = new();
@@ -128,20 +136,26 @@ public class Chat
         try
         {
             if (!File.Exists(_path)) return;
-            var list = JsonSerializer.Deserialize<List<Message>>(File.ReadAllText(_path));
-            if (list is null) return;
+            var list = JsonSerializer.Deserialize<List<StoredMessage>>(File.ReadAllText(_path));
+            if (list is null || list.Count == 0) return;
+            _nextId = list.Max(m => m.NumericId);
+            var used = new HashSet<int>();
             bool assigned = false;
             foreach (var m in list)
             {
-                var name = Clean(m.Name).Trim();
-                var text = Clean(m.Text).Trim();
+                var name = Clean(m.Name ?? "").Trim();
+                var text = Clean(m.Text ?? "").Trim();
                 if (name.Length == 0 || text.Length == 0) continue;
+                int id = m.NumericId;
+                if (id == 0 || !used.Add(id))
+                {
+                    id = ++_nextId;
+                    used.Add(id);
+                    assigned = true;
+                }
                 _messages.Add(new Message
                 {
-                    // Logs written before ids existed carry none: hand out
-                    // fresh sequential ones so every stored message is
-                    // deletable, and keep any ids that are already there.
-                    Id = m.Id > 0 ? m.Id : ++_nextId,
+                    Id = id,
                     Name = name.Length > MaxNameLength ? name[..MaxNameLength] : name,
                     Text = text.Length > MaxTextLength ? text[..MaxTextLength] : text,
                     WhenUtc = m.WhenUtc == default ? DateTime.UtcNow : m.WhenUtc,
@@ -150,20 +164,12 @@ public class Chat
                     // appeared on messages posted during the current uptime.
                     Level = m.Level,
                 });
-                if (m.Id <= 0) assigned = true;   // fresh id handed out: persist it right away
             }
             if (_messages.Count > MaxHistory)
                 _messages.RemoveRange(0, _messages.Count - MaxHistory);
-            // Seed the counter past the highest surviving id so new posts can
-            // never collide with a message still in the log.
-            if (_messages.Count > 0)
-                _nextId = Math.Max(_nextId, _messages.Max(m => m.Id));
-            // Persist freshly assigned ids at load time (PR #6's migration
-            // idea, adapted to the sequential scheme): they used to survive
-            // only in memory until the next post saved, so a restart re-handed
-            // out different ids and a delete could miss a message still on
-            // screen.
-            if (assigned) Save();
+            // A GUID log stays readable by the previous build through startup
+            // and its health check. The next chat write saves the numeric ids.
+            if (assigned && !list.Any(m => m.HasGuidId)) Save();
         }
         catch { /* corrupt or unreadable file: start fresh rather than crash */ }
     }
