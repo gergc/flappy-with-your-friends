@@ -20,7 +20,7 @@ export function createCustomization({ getAccount, isOpen, loadSkins }) {
       .catch(error => { catalog = undefined; throw error; });
   }
 
-  function paintPreview() {
+  function drawPreview(now) {
     const account = getAccount();
     const wallet = account?.wallet;
     let skin = account?.skin ?? 'default';
@@ -31,7 +31,10 @@ export function createCustomization({ getAccount, isOpen, loadSkins }) {
     else if (preview?.item.slot === 'theme') theme = preview.item.id;
     else if (preview) equipped = (equipped & ~preview.slotMask) | preview.item.accessory;
     renderer ??= new WorldRenderer(canvas);
-    renderer.drawPreview(skin, account?.admin ?? false, accessories | equipped, theme);
+    renderer.drawPreview(skin, account?.admin ?? false, accessories | equipped, theme, now);
+  }
+
+  function updatePreviewLabel() {
     $('customization-preview-name').textContent = preview ? `Previewing ${preview.item.name}` : 'Current look';
     reset.hidden = !preview;
   }
@@ -44,14 +47,14 @@ export function createCustomization({ getAccount, isOpen, loadSkins }) {
     balance.textContent = account?.wallet ? `${account.wallet.coins.toLocaleString()} coins` : '';
     $('btn-customization-login').hidden = !!account;
     $('coin-hint').textContent = account
-      ? 'Earn coins in solo and multiplayer. Get a bonus every 25 pipes.'
+      ? 'Earn coins starting with pipe 11 in solo and multiplayer. Get a bonus every 25 coin-earning pipes.'
       : 'Log in to earn coins and equip cosmetics.';
     $('customization-hint').textContent = {
       skins: account ? `Level ${account.level} · Earn XP to unlock birds.` : 'Earn XP to unlock birds.',
       accessories: 'Equip one hat, one face accessory, and one trail.',
       themes: 'Change the scenery, pipes, and title screen on your device.',
     }[category];
-    paintPreview();
+    updatePreviewLabel();
 
     const section = category;
     let items;
@@ -112,18 +115,18 @@ export function createCustomization({ getAccount, isOpen, loadSkins }) {
     previewButton.setAttribute('aria-label', `Preview ${item.name}`);
     previewButton.addEventListener('click', () => {
       preview = { item, category: section, slotMask };
-      paintPreview();
+      updatePreviewLabel();
     });
     actions.append(previewButton);
 
-    if (account && (isSkin ? owned && !equipped : wallet && (item.slot !== 'theme' || !equipped))) {
-      const action = !owned ? 'buy' : equipped ? 'remove' : 'equip';
+    if (isSkin ? !equipped : wallet && (item.slot !== 'theme' || !equipped)) {
+      const action = isSkin ? 'equip' : !owned ? 'buy' : equipped ? 'remove' : 'equip';
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'glossy menu-button';
+      button.className = 'glossy menu-button' + (isSkin && !owned ? ' locked-equip' : '');
       button.textContent = { buy: 'Buy', equip: 'Equip', remove: 'Remove' }[action];
       button.setAttribute('aria-label', `${button.textContent} ${item.name}`);
-      button.disabled = busy || (action === 'buy' && wallet.coins < item.price);
+      button.disabled = busy || (isSkin && !owned) || (action === 'buy' && wallet.coins < item.price);
       button.addEventListener('click', () => change(item, section, action, card));
       actions.append(button);
     }
@@ -159,7 +162,8 @@ export function createCustomization({ getAccount, isOpen, loadSkins }) {
       const restoreFocus = card.contains(document.activeElement) || document.activeElement === document.body;
       await render();
       if (isOpen() && category === section && restoreFocus)
-        $(card.id)?.querySelector('.cosmetic-actions button:not(.alt):enabled, .cosmetic-actions button:only-child')?.focus();
+        ($(card.id)?.querySelector('.cosmetic-actions button:not(.alt):enabled')
+          ?? $(card.id)?.querySelector('.cosmetic-actions .alt'))?.focus();
     }
   }
 
@@ -178,15 +182,13 @@ export function createCustomization({ getAccount, isOpen, loadSkins }) {
   }
   reset.addEventListener('click', () => {
     preview = null;
-    paintPreview();
+    updatePreviewLabel();
     tabs.find(tab => tab.dataset.category === category)?.focus({ preventScroll: true });
-  });
-  canvas.addEventListener('webglcontextrestored', () => {
-    if (isOpen()) requestAnimationFrame(paintPreview);
   });
 
   return {
     open() { tabs[0].click(); },
     render,
+    drawPreview,
   };
 }

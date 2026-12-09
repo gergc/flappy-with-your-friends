@@ -643,8 +643,10 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var me = JsonDocument.Parse(await http.GetStringAsync("/api/auth/me")).RootElement;
     Check(me.GetProperty("xp").GetInt32() > 0, "MP round credits XP to the signed-in account");
     var guestResult = await wing.RecvType("roundResult");
-    Check(res.GetProperty("coinsGained").GetInt64() > 0
-        && res.GetProperty("coinsGained").GetInt64() == me.GetProperty("wallet").GetProperty("coins").GetInt64()
+    var mpScore = standings[0].GetProperty("score").GetInt32();
+    var mpCoins = res.TryGetProperty("coinsGained", out var paidCoins) ? paidCoins.GetInt64() : 0;
+    Check((mpCoins > 0) == (mpScore > 10)
+        && mpCoins == me.GetProperty("wallet").GetProperty("coins").GetInt64()
         && !guestResult.TryGetProperty("coinsGained", out _), "MP reports the paid coin award only to its recipient");
     Check(standings[0].TryGetProperty("level", out _), "MP standings carry account levels");
     // First scoring round on a fresh board: the account's score beats its
@@ -1724,15 +1726,17 @@ await UnrankedLobbyTests.Check(Check);
     using var noOwnership = await Customize("cloud-cap", "equip");
     Check(noFunds.StatusCode == HttpStatusCode.BadRequest && noOwnership.StatusCode == HttpStatusCode.BadRequest,
         "the customization endpoint requires funds to buy and ownership to equip");
-    accounts.AwardXp("Flyer", 25, Guid.NewGuid(), earnsXp: false);
-    accounts.AwardXp("Flyer", 25, Guid.NewGuid(), earnsXp: false);
+    Check(accounts.AwardXp("Flyer", 10, Guid.NewGuid(), earnsXp: false) is { CoinsGained: 0 }
+        && accounts.AwardXp("Flyer", 11, Guid.NewGuid(), earnsXp: false) is { CoinsGained: 3 },
+        "solo coins start at pipe 11");
+    accounts.AwardXp("Flyer", 1700, Guid.NewGuid(), earnsXp: false);
     var purchases = await Task.WhenAll(Customize("cloud-cap", "buy"), Customize("cloud-cap", "buy"));
     foreach (var purchase in purchases)
     {
         using (purchase)
         {
             var wallet = JsonDocument.Parse(await purchase.Content.ReadAsStringAsync()).RootElement;
-            Check(purchase.IsSuccessStatusCode && wallet.GetProperty("coins").GetInt64() == 19
+            Check(purchase.IsSuccessStatusCode && wallet.GetProperty("coins").GetInt64() == 10
                 && wallet.GetProperty("owned").GetArrayLength() == 1, "concurrent purchase retries debit the wallet only once");
         }
     }
@@ -2191,7 +2195,8 @@ await UnrankedLobbyTests.Check(Check);
             && progress.GetProperty("levelBefore").GetInt32() == 0 && progress.GetProperty("level").GetInt32() == 1
             && result.GetProperty("board").GetProperty("best").GetInt32() == score,
             "solo result reports progression and board data for the authenticated account");
-        var expectedCoins = 2 + Math.Min(score, 20) + score / 25 * 5;
+        var eligiblePipes = Math.Max(0, score - 10);
+        var expectedCoins = eligiblePipes == 0 ? 0 : 2 + Math.Min(eligiblePipes, 20) + eligiblePipes / 25 * 5;
         Check(progress.GetProperty("coinsGained").GetInt64() == expectedCoins
             && accounts.GetWallet("SoloPilot")?.Coins == expectedCoins, "only the confirmed solo score awards coins");
     }

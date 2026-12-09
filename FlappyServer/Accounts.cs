@@ -469,16 +469,16 @@ public class Accounts
             var before = LevelForXp(previousXp);
             var gained = earnsXp ? XpForRun(score) : 0;
             acc.Xp = Math.Min(long.MaxValue / 2, previousXp + gained);
-            if (coinAwardId is Guid awardId)
+            if (coinAwardId.HasValue && score > Customization.PipesBeforeCoins)
             {
-                var pipes = Math.Min(score, Leaderboard.MaxScore);
+                var pipes = Math.Min(score, Leaderboard.MaxScore) - Customization.PipesBeforeCoins;
                 acc.CoinPipes = Math.Min(long.MaxValue / 2, previousPipes + pipes);
                 var milestones = acc.CoinPipes / Customization.PipesPerMilestone
                     - previousPipes / Customization.PipesPerMilestone;
                 var runCoins = (multiplayer ? 3 : 2) + Math.Min(pipes, 20);
                 acc.Coins = Math.Min(MaxEditableXp, previousCoins + runCoins + milestones * Customization.MilestoneCoins);
-                if (_store is not RelationalStore) acc.CoinAwardIds.Add(awardId);
             }
+            if (coinAwardId is Guid receiptId && _store is not RelationalStore) acc.CoinAwardIds.Add(receiptId);
             if (!Save(acc, coinAwardId: coinAwardId))
             {
                 acc.Xp = previousXp;

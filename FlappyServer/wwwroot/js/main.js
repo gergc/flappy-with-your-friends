@@ -373,6 +373,30 @@ const customization = createCustomization({
   loadSkins: loadSkinCatalog,
 });
 
+let adminOrigin = 'menu';
+const openAdmin = initAdmin({
+  openChangelog: changelog.loadEditor,
+  showAdmin: () => {
+    if (titleViews.has(screen)) adminOrigin = screen;
+    show('admin');
+    $('btn-admin-back').focus();
+  },
+  back: () => {
+    restoreTitleView(adminOrigin);
+    $('btn-admin').focus({ preventScroll: true });
+  },
+  accountEdited: name => { if (accountName === name) refreshAccount(); },
+  me: () => accountName,
+  spectate: game => {
+    if (!myAdmin || !accountName) return;
+    audio.init().then(() => { audio.resume(); applyVolumes(); });
+    myName = accountName;
+    if (game.id.startsWith('solo-')) startSoloSpectate(game);
+    else startMP(game.ranked, null, game.id);
+  },
+});
+$('btn-admin').addEventListener('click', () => openAdmin());
+
 // clicking the "users online" plate on the main menu opens the admin
 // Online Users tab (admins only; the plate is disabled for everyone else)
 $('stat-online-plate').addEventListener('click', () => {
@@ -1726,6 +1750,7 @@ const STILL_IMPACT_MS = 220;
 function loop(now) {
   requestAnimationFrame(loop);
   animateMenu(now);
+  if (screen === 'customization') customization.drawPreview(now);
   if (titleViews.has(screen)) {
     drawMenuWorld(now);
     if ($('menu').hidden) $('menu').hidden = false;

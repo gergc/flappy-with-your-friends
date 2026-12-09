@@ -570,6 +570,7 @@ button.stat-plate:disabled { cursor: default; }
   margin-top: auto; padding-bottom: 3px;
 }
 .cosmetic-actions .menu-button { min-height: 32px; padding: 4px 6px; }
+.cosmetic-actions .locked-equip { filter: grayscale(1); }
 #menu[data-theme="night-flight"] {
   background: linear-gradient(#142344, #6876a7);
 }

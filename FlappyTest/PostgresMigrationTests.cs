@@ -82,7 +82,7 @@ internal static class PostgresMigrationTests
             var signup = accounts.Signup("TestFlyer", "test-secret");
             check(signup.Error is null, "PostgreSQL saves new accounts");
             token = signup.Token;
-            check(accounts.AwardXp("TestFlyer", 200, coinAwardId, earnsXp: false) is { CoinsGained: 62 }
+            check(accounts.AwardXp("TestFlyer", 2700, coinAwardId, earnsXp: false) is { CoinsGained: 557 }
                 && accounts.ChangeCustomization("TestFlyer", "golden-hour", "buy").Wallet is { Coins: 7 }
                 && accounts.ChangeCustomization("TestFlyer", "golden-hour", "equip").Wallet is { Theme: "golden-hour" },
                 "PostgreSQL saves coin earnings, purchases, and equipped themes");
@@ -157,7 +157,7 @@ internal static class PostgresMigrationTests
         {
             var accounts = new Accounts(new RelationalStore(storage, "Accounts"));
             check(accounts.ResolveSession(token) == "TestFlyer", "PostgreSQL reloads session hashes after restart");
-            check(accounts.AwardXp("TestFlyer", 200, coinAwardId) is null
+            check(accounts.AwardXp("TestFlyer", 2700, coinAwardId) is null
                 && accounts.GetWallet("TestFlyer") is { Coins: 7, Owned: ["golden-hour"], Theme: "golden-hour" },
                 "PostgreSQL reloads the wallet and rejects a duplicate coin award after restart");
             check(accounts.GetProfile("ModeratedFlyer") is { Banned: true }
