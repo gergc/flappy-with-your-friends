@@ -123,6 +123,8 @@ public class Accounts
         name = CleanName(name);
         password ??= "";
         if (name.Length == 0) return new AuthResult(null, "", "Pick a username.");
+        if (ProfanityFilter.IsProfaneUsername(name))
+            return new AuthResult(null, "", "Choose a username without profanity.");
         if (password.Length == 0) return new AuthResult(null, "", "Pick a password.");
         if (password.Length > MaxPasswordLength) password = password[..MaxPasswordLength];
 

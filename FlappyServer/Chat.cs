@@ -70,10 +70,9 @@ public class Chat
     public Message? Post(string? name, string? text, int? level = null)
     {
         name = Clean(name ?? "").Trim();
-        text = Clean(text ?? "").Trim();
+        text = CleanText(text);
         if (name.Length == 0 || text.Length == 0) return null;
         if (name.Length > MaxNameLength) name = name[..MaxNameLength];
-        if (text.Length > MaxTextLength) text = text[..MaxTextLength];
 
         lock (_lock)
         {
@@ -122,6 +121,12 @@ public class Chat
         }
     }
 
+    private static string CleanText(string? text)
+    {
+        var cleaned = ProfanityFilter.CensorChat(Clean(text ?? "").Trim());
+        return cleaned.Length > MaxTextLength ? cleaned[..MaxTextLength] : cleaned;
+    }
+
     /// <summary>Strip control characters so messages can't smuggle terminal escapes or newlines.</summary>
     private static string Clean(string s)
     {
@@ -144,7 +149,7 @@ public class Chat
             foreach (var m in list)
             {
                 var name = Clean(m.Name ?? "").Trim();
-                var text = Clean(m.Text ?? "").Trim();
+                var text = CleanText(m.Text);
                 if (name.Length == 0 || text.Length == 0) continue;
                 int id = m.NumericId;
                 if (id == 0 || !used.Add(id))
@@ -157,7 +162,7 @@ public class Chat
                 {
                     Id = id,
                     Name = name.Length > MaxNameLength ? name[..MaxNameLength] : name,
-                    Text = text.Length > MaxTextLength ? text[..MaxTextLength] : text,
+                    Text = text,
                     WhenUtc = m.WhenUtc == default ? DateTime.UtcNow : m.WhenUtc,
                     // The level is part of the stored log: dropping it here made
                     // history load without levels after a restart, so they only

@@ -533,6 +533,12 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
             new StringContent("""{"name":"flappy","password":"x"}""", Encoding.UTF8, "application/json"));
         Check(!dup.IsSuccessStatusCode, "signup rejects a duplicate username (case-insensitive)");
 
+        var profaneSignup = await auth.PostAsJsonAsync("/api/auth/signup",
+            new { name = "Flappy_FuCk42", password = "good-password" });
+        Check(profaneSignup.StatusCode == HttpStatusCode.BadRequest
+            && (await profaneSignup.Content.ReadAsStringAsync()).Contains("username without profanity"),
+            "registration rejects profanity in a decorated username");
+
         var bad = await auth.PostAsync("/api/auth/login",
             new StringContent("""{"name":"Flappy","password":"wrong"}""", Encoding.UTF8, "application/json"));
         Check(bad.StatusCode == HttpStatusCode.Unauthorized, "login rejects a wrong password");
@@ -546,9 +552,16 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         var cpBlank = await auth.PostAsync("/api/chat",
             new StringContent("""{"name":"Flappy","text":"   "}""", Encoding.UTF8, "application/json"));
         Check(!cpBlank.IsSuccessStatusCode, "chat rejects a blank message");
+        var filtered = await auth.PostAsJsonAsync("/api/chat", new { text = "Damn, that was SH1T! Class act." });
+        using var filteredDoc = JsonDocument.Parse(await filtered.Content.ReadAsStringAsync());
+        const string censored = "****, that was ****! Class act.";
+        Check(filtered.IsSuccessStatusCode && filteredDoc.RootElement.GetProperty("text").GetString() == censored,
+            "chat censors profanity and preserves nearby punctuation and ordinary words");
         var chatAll = await auth.GetStringAsync("/api/chat");
         using var chatAllDoc = JsonDocument.Parse(chatAll);
         var all = chatAllDoc.RootElement.GetProperty("messages").EnumerateArray().ToList();
+        Check(all.Any(m => m.GetProperty("text").GetString() == censored),
+            "chat history returns the censored message");
         Check(all.Any(m => m.GetProperty("name").GetString() == "Flappy" && m.GetProperty("text").GetString() == "really me")
             && !all.Any(m => m.GetProperty("name").GetString() == "Impostor"),
             "signed-in chat overrides the posted name with the account name");
