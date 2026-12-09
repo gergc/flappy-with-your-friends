@@ -24,6 +24,7 @@ const soloResults = $('solo-results');
 // ---------- state ----------
 let screen = 'menu';
 let mp = false;
+let quickPlay = false;
 let rankedTrack = false;      // this lobby is the Competitive track
 // Competitive matchmaking: true from connect until the matchmaker places me
 // in a lobby (the FINDING MATCH overlay is up). Taps/SPACE do nothing while
@@ -893,6 +894,7 @@ function startSP(difficulty = 'easy') {
 function startMP(ranked = false, lobby = null, observerId = null) {
   mp = true;
   rankedTrack = ranked;
+  quickPlay = !ranked && lobby === null && observerId === null;
   adminObserverId = observerId;
   round = null;
   myPlayerId = null;
@@ -1248,13 +1250,12 @@ for (const picker of modePickers) {
   picker.addEventListener('change', () => send({ type: 'setMode', mode: picker.value }));
 }
 function refreshModeControls() {
+  const hidePicker = quickPlay || rankedTrack || !!adminObserverId;
   for (const picker of modePickers) {
-    // The Competitive track has exactly one mode (Race) — the picker would
-    // only confuse, so the whole Mode control steps aside there.
     const label = picker.closest('label');
-    if (label) label.hidden = rankedTrack || !!adminObserverId;
+    if (label) label.hidden = hidePicker;
     picker.value = lobbyMode;
-    picker.disabled = rankedTrack || lobbyHost !== myPlayerId || !!round && !round.finished;
+    picker.disabled = hidePicker || lobbyHost !== myPlayerId || !!round && !round.finished;
   }
 }
 

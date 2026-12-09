@@ -10,7 +10,7 @@ namespace FlappyServer;
 /// every finished round moves each player's Glicko-2 rating.</summary>
 public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Accounts accounts, CrewRecords? records = null,
     Stats? stats = null, string? serverVersion = null, GameplaySettings? gameplay = null, Ratings? ratings = null,
-    string initialMode = Protocol.Race)
+    string initialMode = Protocol.Race, bool allowModeChanges = true)
 {
     private const int CountdownLeadMs = 600;
     private const int ReadyGraceMs = 250;
@@ -287,7 +287,8 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                             ReceiveFlap(client, flap);
                             break;
                         case Protocol.SetModeMsg mode:
-                            if (!_ranked && _round is null && client == Host() && mode.Mode is Protocol.Race or Protocol.Endurance
+                            if (allowModeChanges && !_ranked && _round is null && client == Host()
+                                && mode.Mode is Protocol.Race or Protocol.Endurance
                                 && mode.Mode != _mode)
                             {
                                 _mode = mode.Mode;

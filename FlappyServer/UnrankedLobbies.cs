@@ -5,7 +5,7 @@ using FlappyCore;
 
 namespace FlappyServer;
 
-public sealed class UnrankedLobbies(Func<string, GameHub> createHub, string? serverVersion = null)
+public sealed class UnrankedLobbies(Func<string, bool, GameHub> createHub, string? serverVersion = null)
 {
     private readonly object _gate = new();
     private readonly Dictionary<string, Lobby> _lobbies = new(StringComparer.OrdinalIgnoreCase);
@@ -154,7 +154,7 @@ public sealed class UnrankedLobbies(Func<string, GameHub> createHub, string? ser
     private Lobby CreateLobby(string mode, LobbyPassword? password)
     {
         var id = Guid.NewGuid().ToString("N");
-        var lobby = new Lobby(id, createHub(mode), password);
+        var lobby = new Lobby(id, createHub(mode, password is not null), password);
         _lobbies.Add(id, lobby);
         return lobby;
     }

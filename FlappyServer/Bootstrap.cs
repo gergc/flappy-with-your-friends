@@ -38,8 +38,8 @@ public static class Bootstrap
         ratings ??= new Ratings();
         app.Lifetime.ApplicationStopped.Register(stats.Dispose);
         var logLine = log ?? (msg => ServerLog.Info($"[flappy] {msg}"));
-        var unranked = new UnrankedLobbies(mode => new GameHub(logLine, leaderboard, accounts, records, stats,
-            ResolveVersion(), gameplay, initialMode: mode), ResolveVersion());
+        var unranked = new UnrankedLobbies((mode, allowModeChanges) => new GameHub(logLine, leaderboard, accounts, records, stats,
+            ResolveVersion(), gameplay, initialMode: mode, allowModeChanges: allowModeChanges), ResolveVersion());
         // The Competitive track is a matchmaker over the same hub code: Race
         // mode only, signed-in accounts only, Glicko-2 ratings at stake. It
         // queues players and spins up as many lobbies as the queue needs —

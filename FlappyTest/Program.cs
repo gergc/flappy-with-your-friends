@@ -1200,7 +1200,11 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var cookie = adminCookies.GetCookies(uri).Single(c => c.Name == Accounts.CookieName).ToString();
     using var racer = new WsClient();
     await racer.Connect(new UriBuilder(uri) { Scheme = "ws", Path = "/ws" }.Uri, cookie);
-    await racer.Send(new Protocol.JoinMsg { Name = "Matt", Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion() });
+    await racer.Send(new Protocol.JoinMsg
+    {
+        Name = "Matt", Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(),
+        Lobby = new(Mode: Protocol.Race, Password: "test-lobby"),
+    });
     await racer.RecvType("joined");
     await admin.PutAsJsonAsync("/api/admin/users", new { name = "Matt", accessories = Accounts.AvailableAccessories });
     await racer.Send(new Protocol.AdminStartMsg());

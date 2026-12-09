@@ -17,8 +17,8 @@ internal static class UnrankedLobbyTests
         accounts.Signup("Matt", "fixture-password");
         var leaderboard = new Leaderboard(new TestSnapshot(PathFor("scores.json")));
         var records = new CrewRecords(new TestSnapshot(PathFor("crew.json")));
-        var pool = new UnrankedLobbies(mode => new GameHub(_ => { }, leaderboard,
-            accounts, records, gameplay: settings, initialMode: mode));
+        var pool = new UnrankedLobbies((mode, allowModeChanges) => new GameHub(_ => { }, leaderboard,
+            accounts, records, gameplay: settings, initialMode: mode, allowModeChanges: allowModeChanges));
         var connections = new List<(Socket Socket, Task Session)>();
         Socket Connect(string name, Protocol.LobbySelection? lobby = null)
         {
@@ -78,6 +78,12 @@ internal static class UnrankedLobbyTests
                 "Quick Play creates a hidden Race lobby and excludes private players from its count");
             check(await Rejection("Direct", new(Id: quickRoom.Id, Password: "crew-pass")) == "That lobby has closed." &&
                 pool.QuickPlayPlayerCount() == 1, "a direct join cannot reserve a hidden Quick Play seat");
+
+            quick.Input(new Protocol.SetModeMsg { Mode = Protocol.Endurance });
+            quick.Input(new Protocol.PingMsg { T = 1 });
+            await quick.Receive("pong", timeout.Token);
+            check(pool.ActiveGames().Single(lobby => lobby.Id == quickRoom.Id).Mode == Protocol.Race,
+                "the Quick Play host cannot switch the lobby to Endurance");
 
             var quickFriend = Connect("Friend");
             await Roster(quickFriend, 2);
