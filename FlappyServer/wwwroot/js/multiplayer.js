@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const modeName = mode => mode === 'endurance' ? 'Endurance Co-op' : 'Race';
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
-export function initMultiplayer({ enter, play }) {
+export function initMultiplayer({ enter, back, play }) {
   const panel = $('multiplayer');
   const modes = $('mp-modes');
   const directory = $('mp-directory');
@@ -115,7 +115,14 @@ export function initMultiplayer({ enter, play }) {
   $('btn-quick-play').addEventListener('click', () => play(false));
   $('btn-ranked').addEventListener('click', () => play(true));
   $('btn-private-lobbies').addEventListener('click', () => { showStatus(''); showDirectory(true); });
-  $('btn-mp-modes').addEventListener('click', () => { showStatus(''); showDirectory(false); });
+  $('btn-mp-back').addEventListener('click', () => {
+    if (directory.hidden) {
+      back();
+      return;
+    }
+    showStatus('');
+    showDirectory(false);
+  });
   $('btn-create-lobby').addEventListener('click', () => {
     $('create-lobby-form').reset();
     create.showModal();

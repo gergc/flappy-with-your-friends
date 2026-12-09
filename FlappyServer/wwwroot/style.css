@@ -149,17 +149,18 @@ body { background: #123; }
   gap: 10px; margin-block: 12px;
 }
 .mp-mode {
-  display: grid; grid-template-rows: auto 1fr auto auto; gap: 9px;
-  min-height: 195px; padding: 12px 9px; text-align: center; overflow-wrap: anywhere;
+  display: grid; grid-template-rows: auto 1fr auto minmax(36px, auto); gap: 9px;
+  min-height: 232px; padding: 16px 9px; text-align: center; overflow-wrap: anywhere;
 }
 .mp-mode h3 { font-size: 17px; line-height: 1.15; }
 .mp-mode p { font-size: 13px; line-height: 1.35; }
-.mp-mode-detail { font-weight: 700; }
+.mp-mode > button { grid-row: 3; }
+.mp-mode-detail { grid-row: 4; font-weight: 700; }
 .mp-mode-detail .rank-badge { vertical-align: middle; }
 #mp-directory { margin-block: 12px; }
 @container (max-width: 440px) {
   .mp-modes { grid-template-columns: minmax(0, 1fr); }
-  .mp-mode { min-height: 0; padding: 12px; }
+  .mp-mode { min-height: 168px; padding: 14px 12px; }
 }
 #mp-player, #mp-list-status { font-size: 13px; font-weight: 600; }
 #mp-player { margin-top: 4px; }
