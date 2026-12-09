@@ -31,8 +31,12 @@ body { background: #123; }
   text-align: center;
   line-height: .95;
   color: #ffb534;
-  -webkit-text-stroke: 3px #7a4a12;
-  text-shadow: 0 4px 0 #7a4a12, 0 8px 18px rgba(0,0,0,.35);
+  --title-outline: #7a4a12;
+  -webkit-text-stroke: 3px var(--title-outline);
+  paint-order: stroke fill;
+  /* Composite the whole heading before adding depth. Per-letter text shadows
+     can paint over neighboring fills when the animated title is scaled. */
+  filter: drop-shadow(0 4px 0 var(--title-outline)) drop-shadow(0 4px 9px rgba(0,0,0,.35));
   letter-spacing: 2px;
   transform: rotate(-2deg);
   z-index: 1;
@@ -41,8 +45,9 @@ body { background: #123; }
 .menu-brand { position: relative; z-index: 1; text-align: center; }
 .menu-brand .title { font-size: clamp(28px, min(9vmin, 8.6vw), 72px); }
 #menu .title.loop-colors {
-  -webkit-text-stroke-color: #183e59;
-  text-shadow: 0 4px 0 #183e59, 0 0 16px rgba(121,230,255,.5), 0 8px 18px rgba(0,0,0,.35);
+  --title-outline: #183e59;
+  filter: drop-shadow(0 4px 0 var(--title-outline)) drop-shadow(0 0 8px rgba(121,230,255,.5))
+    drop-shadow(0 4px 9px rgba(0,0,0,.35));
 }
 
 /* "a game by matt and greg" — small credit under the main title, echoing the
