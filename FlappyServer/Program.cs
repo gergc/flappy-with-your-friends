@@ -14,9 +14,14 @@ if (args.Length >= 2 && args[0] == "--render-assets")
 // proxy (nginx/SWAG/Caddy) terminates TLS for your domain and forwards here.
 var connectionString = Environment.GetEnvironmentVariable("FLAPPY_POSTGRES")
     ?? throw new InvalidOperationException("Set FLAPPY_POSTGRES to the Flappy PostgreSQL connection string.");
-if (args is ["--migrate"] or ["--migrate-to", _])
+if (args is ["--migrate"] or ["--migrate", "--legacy-dir", _])
 {
-    DatabaseMigration.Run(connectionString, args.Length == 2 ? args[1] : null);
+    LegacyImport.Migrate(connectionString, args.Length == 3 ? args[2] : null);
+    return;
+}
+if (args is ["--migrate-to", _])
+{
+    DatabaseMigration.Run(connectionString, args[1]);
     return;
 }
 if (args is ["--import-json" or "--cleanup-import", var directory])

@@ -22,18 +22,39 @@ internal static class PostgresMigrationTests
         directory.Write("leaderboard.json", """[{"Name":"","Score":7}]""");
         try
         {
-            LegacyImport.Run(connectionString, directory.DirectoryPath);
+            LegacyImport.Migrate(connectionString, directory.DirectoryPath);
             throw new Exception("Expected invalid legacy score to fail verification");
         }
         catch (InvalidDataException) { }
-        directory.Write("leaderboard.json", """[{"Name":"Matt","Score":7}]""");
+        check(Directory.GetFiles(directory.DirectoryPath, "*.json").Length == 9,
+            "Failed Genesis import preserves every legacy source");
+        const string scores = """[{"Name":"Matt","Score":7}]""";
+        directory.Write("leaderboard.json", scores);
+        directory.Write("keep.json","unrelated");
+        LegacyImport.Migrate(connectionString, directory.DirectoryPath);
+        check(Directory.GetFiles(directory.DirectoryPath).Select(Path.GetFileName).SequenceEqual(["keep.json"]),
+            "Successful Genesis migration removes only verified legacy files");
+
+        // Simulate a restart after the DB commit but before filesystem cleanup finished.
+        directory.Write("leaderboard.json", scores);
+        directory.Write("changelog.json","[ ]"); // Same records, different bytes from the imported file.
+        try
+        {
+            LegacyImport.Migrate(connectionString, directory.DirectoryPath);
+            throw new Exception("Expected changed source to stop cleanup");
+        }
+        catch (InvalidDataException ex) when (ex.Message.Contains("differs from the verified import")) { }
+        check(Directory.GetFiles(directory.DirectoryPath).Length == 3, "A mismatched receipt preserves remaining files");
+        directory.Write("changelog.json","[]");
+        LegacyImport.Migrate(connectionString, directory.DirectoryPath);
+        LegacyImport.Migrate(connectionString, directory.DirectoryPath);
+        check(Directory.GetFiles(directory.DirectoryPath).Select(Path.GetFileName).SequenceEqual(["keep.json"]),
+            "Retry removes remaining verified files and accepts completed cleanup");
+        directory.Write("changelog.json", "[]");
         LegacyImport.Run(connectionString, directory.DirectoryPath);
-        LegacyImport.Run(connectionString, directory.DirectoryPath);
-        directory.Write("keep.txt","retained");
+        check(File.Exists(Path.Combine(directory.DirectoryPath, "changelog.json")), "Import-only preserves a verified backup source");
         LegacyImport.Run(connectionString, directory.DirectoryPath, cleanup: true);
-        check(Directory.GetFiles(directory.DirectoryPath).Select(Path.GetFileName).SequenceEqual(["keep.txt"]),
-            "Cleanup removes only verified legacy data files");
-        DatabaseMigration.Run(connectionString, null);
+        check(!File.Exists(Path.Combine(directory.DirectoryPath, "changelog.json")), "Explicit cleanup removes verified source");
         string token;
         string bannedToken;
         var completedId = Guid.NewGuid();

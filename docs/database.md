@@ -46,9 +46,17 @@ For a schema downgrade, stop writers, take a fresh backup, and use the **newer**
 
 ## One-time JSON import
 
-Existing PostgreSQL installations adopt their rows in place. For a file-based installation, stop the old game, retain an immutable backup, and mount a separate copy at `/legacy`. Run the image with the migration login and `--import-json /legacy`. The importer requires empty migrated game tables and verifies counts and file hashes before committing. A retry with the same verified files recognizes the recorded import. Recognized names are `accounts.json`, `settings.json`, `chat.json`, `changelog.json`, `endurance.json`, `gameplay.json`, `ratings.json`, `leaderboard.json`, and `flaps.json`.
+Existing PostgreSQL installations adopt their rows in place. For a file-based installation, stop the old game, retain a separate recovery backup, and mount the **active legacy directory read-write** at `/app/data` in the migration container. Run the same release image and migration login as the normal deployment:
 
-After testing, stop the game and run `--cleanup-import /legacy` against the writable working copy. It removes only recognized files matching receipts in that database. Remove the mount from the game container. Retain the separate recovery backup according to the host's backup policy.
+```sh
+docker run --rm -e FLAPPY_POSTGRES --mount "type=bind,src=$LEGACY_DATA_DIR,dst=/app/data" "$IMAGE" --migrate
+```
+
+For a different mount point, use `--migrate --legacy-dir /path/to/working-copy`. After applying the schema, the command imports into empty game tables, verifies counts and SHA-256 file hashes, and commits the rows and receipts together. Only then does it delete the recognized source files. The recognized names are `accounts.json`, `settings.json`, `chat.json`, `changelog.json`, `endurance.json`, `gameplay.json`, `ratings.json`, `leaderboard.json`, and `flaps.json`.
+
+If cleanup is interrupted, rerun the same command with the working directory mounted. Matching receipts allow cleanup to resume. A populated database with unverified files requires reconciliation before deletion. Remove the mount after successful cleanup.
+
+For an import from a read-only backup, `--import-json /legacy` preserves the source. A subsequent migration with a matching writable working copy can clean it using the recorded receipts. The standalone `--cleanup-import /path/to/working-copy` command is also available for cleanup only.
 
 ## Scaling
 
