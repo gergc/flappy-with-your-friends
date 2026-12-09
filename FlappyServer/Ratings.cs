@@ -34,6 +34,9 @@ public class Ratings
 
     private const int MaxNameLength = 16;
 
+    private long _rankVersion;
+    public long RankVersion => Interlocked.Read(ref _rankVersion);
+
     private readonly string _path;
     private readonly object _lock = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.OrdinalIgnoreCase);
@@ -88,7 +91,10 @@ public class Ratings
             entry.Vol = after.Vol;
             entry.Games++;
             Save();
-            return new Update(before, after, BirdRanks.For(before.Rating), BirdRanks.For(after.Rating));
+            var rankBefore = BirdRanks.For(before.Rating);
+            var rankAfter = BirdRanks.For(after.Rating);
+            if (rankBefore != rankAfter) Interlocked.Increment(ref _rankVersion);
+            return new Update(before, after, rankBefore, rankAfter);
         }
     }
 

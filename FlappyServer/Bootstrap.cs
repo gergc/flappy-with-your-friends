@@ -196,9 +196,9 @@ public static class Bootstrap
         // The displayed level is always resolved from the account right now —
         // a message posted before a level-up shows the player's current level,
         // never the stamp cached at post time.
-        app.MapGet("/api/chat", () => Results.Json(new { messages = chat.History().Select(m => ChatView(m, accounts)) }));
+        app.MapGet("/api/chat", () => Results.Json(new { messages = chat.History().Select(m => ChatView(m, accounts, ratings)) }));
 
-        app.MapPost("/api/chat", (Func<HttpContext, Task<IResult>>)(ctx => PostChatAsync(ctx, chat, accounts)));
+        app.MapPost("/api/chat", (Func<HttpContext, Task<IResult>>)(ctx => PostChatAsync(ctx, chat, accounts, ratings)));
 
         // Admins-only moderation: wipe the entire chat transcript. Every
         // connected client repaints to the empty log for free — the clear bumps
@@ -275,17 +275,17 @@ public static class Bootstrap
             // (the stream rides along with the page). The online counter on
             // the main menu reads this.
             stats.AddViewers(1);
-            long sent = -1;
+            (long Chat, long Ratings) sent = (-1, -1);
             try
             {
                 while (!ct.IsCancellationRequested)
                 {
-                    var version = chat.Version;
+                    var version = (chat.Version, ratings.RankVersion);
                     if (version != sent)
                     {
                         sent = version;
                         var json = System.Text.Json.JsonSerializer.Serialize(
-                            new { messages = chat.History().Select(m => ChatView(m, accounts)) }, WebJson);
+                            new { messages = chat.History().Select(m => ChatView(m, accounts, ratings)) }, WebJson);
                         await ctx.Response.WriteAsync($"data: {json}\n\n", ct);
                     }
                     else
@@ -555,7 +555,7 @@ public static class Bootstrap
         });
     }
 
-    private static async Task<IResult> PostChatAsync(HttpContext ctx, Chat chat, Accounts accounts)
+    private static async Task<IResult> PostChatAsync(HttpContext ctx, Chat chat, Accounts accounts, Ratings ratings)
     {
         ChatPost? post;
         try { post = await ctx.Request.ReadFromJsonAsync<ChatPost>(); }
@@ -567,7 +567,7 @@ public static class Bootstrap
         if (account is null) return Results.Unauthorized();
         var level = accounts.GetProfile(account)?.Level;
         var msg = chat.Post(account, post?.Text, level);
-        return msg is null ? Results.BadRequest() : Results.Json(msg);
+        return msg is null ? Results.BadRequest() : Results.Json(ChatView(msg, accounts, ratings));
     }
 
     private static async Task<IResult> AuthAsync(HttpContext ctx, Accounts accounts, bool signup)
@@ -611,14 +611,19 @@ public static class Bootstrap
     /// the stored stamp only for history from before chat went signed-in-only
     /// (messages with no matching account).
     /// </summary>
-    private static object ChatView(Chat.Message m, Accounts accounts) => new
+    private static object ChatView(Chat.Message m, Accounts accounts, Ratings ratings)
     {
-        id = m.Id,
-        name = m.Name,
-        text = m.Text,
-        whenUtc = m.WhenUtc,
-        level = accounts.GetProfile(m.Name)?.Level ?? m.Level,
-    };
+        var profile = accounts.GetProfile(m.Name);
+        return new
+        {
+            id = m.Id,
+            name = m.Name,
+            text = m.Text,
+            whenUtc = m.WhenUtc,
+            level = profile?.Level ?? m.Level,
+            rank = profile is null ? null : BirdRanks.For(ratings.Get(profile.Name).Rating).Name,
+        };
+    }
 
     private sealed record ScorePost(string? Name, int Score, int? Flaps, string? Difficulty);
     private sealed record ChatPost(string? Name, string? Text);

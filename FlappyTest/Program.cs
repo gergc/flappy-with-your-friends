@@ -1644,12 +1644,13 @@ await UnrankedLobbyTests.Check(Check);
     var dir = Directory.CreateTempSubdirectory("flappy-competitive-api-");
     try
     {
+        var ratings = new Ratings(Path.Combine(dir.FullName, "ratings.json"));
         var app = Bootstrap.Create(url: "http://127.0.0.1:0",
             leaderboard: new Leaderboard(Path.Combine(dir.FullName, "scores.json")),
             chat: new Chat(Path.Combine(dir.FullName, "chat.json")),
             accounts: new Accounts(Path.Combine(dir.FullName, "accounts.json")),
             stats: new Stats(Path.Combine(dir.FullName, "flaps.json")),
-            ratings: new Ratings(Path.Combine(dir.FullName, "ratings.json")));
+            ratings: ratings);
         await app.StartAsync();
         var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
         using var http = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() })
@@ -1668,6 +1669,17 @@ await UnrankedLobbyTests.Check(Check);
 
         var board = JsonDocument.Parse(await http.GetStringAsync("/api/leaderboard?category=competitive")).RootElement;
         Check(board.GetProperty("entries").GetArrayLength() == 0, "the competitive board starts empty");
+
+        var post = await http.PostAsJsonAsync("/api/chat", new { text = "Rank check" });
+        using var posted = JsonDocument.Parse(await post.Content.ReadAsStringAsync());
+        Check(posted.RootElement.GetProperty("rank").GetString() == "Toucan",
+            "chat posts include the account's starting rank");
+
+        var updated = ratings.ApplyRound("Racer", new[] { (Glicko2State.Fresh, 1.0) });
+        using var history = JsonDocument.Parse(await http.GetStringAsync("/api/chat"));
+        var message = history.RootElement.GetProperty("messages")[0];
+        Check(updated.RankAfter.Name != "Toucan" && message.GetProperty("rank").GetString() == updated.RankAfter.Name,
+            "chat history shows the current rank after a promotion");
 
         await app.StopAsync();
     }

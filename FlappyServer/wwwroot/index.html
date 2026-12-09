@@ -17,6 +17,7 @@
     <!-- account widget, top right -->
     <div id="account">
       <button id="btn-login" class="glossy alt small">Log in</button>
+      <span id="account-rank" hidden></span>
       <span id="account-name" hidden></span>
       <button id="btn-logout" class="glossy alt small" hidden>Log out</button>
     </div>
@@ -45,6 +46,7 @@
           <button id="btn-mp" class="glossy" aria-controls="multiplayer">Multiplayer</button>
           <button id="btn-skins" class="glossy alt" aria-controls="skins">Skins</button>
           <button id="btn-lb" class="glossy alt" aria-controls="leaderboard">Leaderboard</button>
+          <button id="btn-rank-lb" class="glossy alt" aria-controls="leaderboard">Rank Leaderboard</button>
           <button id="btn-settings" class="glossy alt" aria-controls="settings">Settings</button>
         </nav>
       </div>
@@ -102,7 +104,7 @@
             <button type="button" class="glossy alt menu-button" data-category="single-player-easy" aria-pressed="false">Single Player - Easy</button>
             <button type="button" class="glossy alt menu-button" data-category="single-player-hard" aria-pressed="false">Single Player - Hard</button>
             <button type="button" class="glossy alt menu-button" data-category="multiplayer" aria-pressed="false">Multiplayer Race</button>
-            <button type="button" class="glossy alt menu-button" data-category="competitive" aria-pressed="false">Competitive</button>
+            <button type="button" class="glossy alt menu-button" data-category="competitive" aria-pressed="false">Rank &amp; Rating</button>
             <button type="button" class="glossy alt menu-button" data-category="endurance" aria-pressed="false">Endurance</button>
           </div>
           <p id="lb-status" role="status" hidden></p>

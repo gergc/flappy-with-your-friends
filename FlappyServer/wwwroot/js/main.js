@@ -1,5 +1,6 @@
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
 import { Sim, PHASE, W, H, TICK, MAX_VIEW_WIDTH } from './sim.js';
+import { rankBadge } from './rank-badges.js';
 import { initAdmin } from './admin.js';
 import { initMultiplayer } from './multiplayer.js';
 import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGhosts, ghostPosition, ghostFlapFrame } from './netcode.js';
@@ -108,6 +109,10 @@ function syncMultiplayerName() {
 }
 
 function applyAccountUI() {
+  const rankSlot = $('account-rank');
+  rankSlot.replaceChildren();
+  if (account?.rank) rankSlot.append(rankBadge(account.rank));
+  rankSlot.hidden = !account?.rank;
   const signedIn = !!accountName;
   $('btn-login').hidden = signedIn;
   $('account-name').hidden = !signedIn;
@@ -442,10 +447,10 @@ const leaderboardNumber = new Intl.NumberFormat();
 let leaderboardCategory = 'all';
 let leaderboardRequest;
 
-function showLeaderboard() {
+function showLeaderboard(category = leaderboardCategory) {
   show('leaderboard');
-  loadLeaderboard(leaderboardCategory);
-  leaderboardButtons.find(button => button.dataset.category === leaderboardCategory)?.focus({ preventScroll: true });
+  loadLeaderboard(category);
+  leaderboardButtons.find(button => button.dataset.category === category)?.focus({ preventScroll: true });
 }
 
 async function loadLeaderboard(category) {
@@ -498,7 +503,7 @@ async function loadLeaderboard(category) {
       value.className = 'lb-value';
       if (category === 'competitive') {
         // The rating ladder: bird rank first, the Glicko-2 number behind it.
-        value.textContent = entry.rank + ' · ' + leaderboardNumber.format(Math.round(entry.rating));
+        value.append(rankBadge(entry.rank, true), ' · ' + leaderboardNumber.format(entry.rating));
       } else {
         value.textContent = category === 'level' ? 'Level ' + entry.level : leaderboardNumber.format(entry.score);
       }
@@ -608,7 +613,7 @@ function renderProfile(d) {
     lab.textContent = '🪶 Competitive rank';
     const val = document.createElement('strong');
     val.className = 'ustat-value';
-    val.textContent = d.rank + ' · ' + leaderboardNumber.format(Math.round(d.rating));
+    val.append(rankBadge(d.rank, true), ' · ' + leaderboardNumber.format(d.rating));
     row.append(lab, val);
     wrap.append(row);
   }
@@ -651,6 +656,7 @@ function renderChat(messages) {
     link.className = 'name-link';
     link.textContent = m.name;
     link.addEventListener('click', e => { e.preventDefault(); openProfile(m.name); });
+    if (m.rank) who.append(rankBadge(m.rank), ' ');
     who.append(link);
     if (m.level != null) who.append(` - Level ${m.level}`);
     const when = document.createElement('span');
@@ -1104,7 +1110,10 @@ function renderReadyupPlayers(players) {
     rank.className = 'ru-level ru-rankbird';
     rank.title = 'Competitive rating (Glicko 2)';
     rank.hidden = !rankedTrack || p.rating == null;
-    rank.textContent = p.rating != null ? '🪶 ' + (p.rank || '') + ' · ' + Math.round(p.rating) : '';
+    if (!rank.hidden) {
+      if (p.rank) rank.append(rankBadge(p.rank, true), ' · ');
+      rank.append(leaderboardNumber.format(p.rating));
+    }
     // All-time MP win total, mirrored from the server's stats counters.
     const wins = document.createElement('div');
     wins.className = 'ru-level ru-wins';
@@ -1273,7 +1282,8 @@ function renderResults(standings) {
       else if (s.ratingDelta < 0) ratingRow.classList.add('down');
       const sign = s.ratingDelta > 0 ? '+' : '';
       ratingRow.textContent = (s.ratingDelta !== 0 ? sign + s.ratingDelta.toFixed(1) + ' → ' : '→ ')
-        + Math.round(s.rating) + ' · ' + (s.rank || '');
+        + leaderboardNumber.format(s.rating);
+      if (s.rank) ratingRow.append(' · ', rankBadge(s.rank, true));
     }
     // Ready stamp under the name — the same chip the ready-up screen shows.
     // The standings message carries no ready state, so it is filled in from
@@ -1744,7 +1754,8 @@ $('btn-skins').addEventListener('click', () => {
     $('btn-skins-back').focus({ preventScroll: true });
   } else openAuth();
 });
-$('btn-lb').addEventListener('click', showLeaderboard);
+$('btn-lb').addEventListener('click', () => showLeaderboard('all'));
+$('btn-rank-lb').addEventListener('click', () => showLeaderboard('competitive'));
 for (const id of ['btn-sp-back', 'btn-mp-back', 'btn-skins-back', 'btn-lb-back'])
   $(id).addEventListener('click', backToMainMenu);
 

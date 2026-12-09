@@ -802,3 +802,20 @@ body { background: #123; }
 .update-gate-card h2 { margin: 0 0 10px; font-size: 24px; }
 .update-gate-card p { margin: 0 0 20px; line-height: 1.5; color: #b9c7d4; }
 .update-gate-card .glossy { padding: 10px 26px; font-size: 16px; border-radius: 12px; }
+.rank-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25em;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.rank-badge canvas {
+  display: block;
+  width: 1.65em;
+  height: 1.65em;
+  flex: none;
+}
+#account-rank {
+  flex: none;
+  font-size: 21px;
+}
