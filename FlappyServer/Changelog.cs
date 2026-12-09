@@ -6,7 +6,7 @@ namespace FlappyServer;
 
 public sealed class Changelog
 {
-    public sealed record Draft(string? Title, string? Body);
+    public sealed record Draft(string? Title, string? Body, string? OriginalTitle = null, string? OriginalBody = null);
     public sealed record Entry(long Id, string Title, string Body, DateTime PublishedUtc);
 
     private readonly SnapshotStore _store;
@@ -35,11 +35,41 @@ public sealed class Changelog
         {
             var entry = new Entry(LatestId + 1, title, body, DateTime.UtcNow);
             Entry[] next = [entry, .. _entries];
-            if (_store is RelationalStore rows)
-                rows.Save(db => rows.Changelog.Stage(db, next.Select(r => new FlappyChangelog { Id = r.Id, Title = r.Title, Body = r.Body, PublishedUtc = r.PublishedUtc })));
-            else _store.Write(JsonSerializer.Serialize(next));
-            Volatile.Write(ref _entries, next);
+            Save(entry, next);
             return entry;
         }
+    }
+
+    public (Entry? Updated, bool Conflict) Edit(long id, string title, string body, Draft draft)
+    {
+        lock (_gate)
+        {
+            var index = Array.FindIndex(_entries, entry => entry.Id == id);
+            if (index < 0) return (null, false);
+            var current = _entries[index];
+            if ((draft.OriginalTitle != null && draft.OriginalTitle != current.Title) ||
+                (draft.OriginalBody != null && draft.OriginalBody != current.Body))
+                return (null, true);
+
+            var updated = current with { Title = title, Body = body };
+            var next = (Entry[])_entries.Clone();
+            next[index] = updated;
+            Save(updated, next);
+            return (updated, false);
+        }
+    }
+
+    private void Save(Entry entry, Entry[] next)
+    {
+        if (_store is RelationalStore rows)
+        {
+            var record = new FlappyChangelog
+            {
+                Id = entry.Id, Title = entry.Title, Body = entry.Body, PublishedUtc = entry.PublishedUtc
+            };
+            rows.Save(db => rows.Changelog.StageChanges(db, [record], []));
+        }
+        else _store.Write(JsonSerializer.Serialize(next));
+        Volatile.Write(ref _entries, next);
     }
 }

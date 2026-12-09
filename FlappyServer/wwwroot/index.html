@@ -361,7 +361,10 @@
         <button id="btn-admin-clear-chat" class="admin-button admin-danger">Clear Chat</button>
       </nav>
       <p id="admin-err" class="admin-status" role="status"></p>
-      <section id="admin-changelog" class="admin-card" aria-label="Publish changelog" hidden>
+      <section id="admin-changelog" class="admin-card" aria-label="Manage changelog" hidden>
+        <label class="admin-control">Changelog entry
+          <select id="changelog-entry-picker"><option value="">New entry</option></select>
+        </label>
         <form id="changelog-form" class="changelog-editor">
           <label class="admin-control">Title
             <input id="changelog-title" required maxlength="100">

@@ -449,6 +449,7 @@ async function renderSkins() {
 
 let adminOrigin = 'menu';
 const openAdmin = initAdmin({
+  openChangelog: changelog.loadEditor,
   showAdmin: () => {
     if (titleViews.has(screen)) adminOrigin = screen;
     show('admin');

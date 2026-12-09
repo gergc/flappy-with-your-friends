@@ -978,6 +978,20 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var history = await changelogGuest.GetFromJsonAsync<JsonElement>("/api/changelog?history=true");
     Check(history.GetProperty("entries")[0].GetProperty("title").GetString() == draft.Title,
         "guests can read published release notes");
+    var beforeNotes = changelog.Entries.Single();
+    var editNotes = new Changelog.Draft("Corrected title", "Corrected notes", beforeNotes.Title, beforeNotes.Body);
+    const string editPath = "/api/admin/changelog/1";
+    Check((await changelogGuest.PutAsJsonAsync(editPath, editNotes)).StatusCode == HttpStatusCode.Unauthorized &&
+        (await member.PutAsJsonAsync(editPath, editNotes)).StatusCode == HttpStatusCode.Forbidden,
+        "only admins can edit a changelog entry");
+    Check((await admin.PutAsJsonAsync("/api/admin/changelog/99", editNotes)).StatusCode == HttpStatusCode.NotFound &&
+        (await admin.PutAsJsonAsync(editPath, editNotes with { Body = " " })).StatusCode == HttpStatusCode.BadRequest &&
+        (await admin.PutAsJsonAsync(editPath, editNotes)).StatusCode == HttpStatusCode.OK &&
+        (await admin.PutAsJsonAsync(editPath, editNotes)).StatusCode == HttpStatusCode.Conflict,
+        "changelog edits validate, persist, and reject stale drafts");
+    var editedNotes = new Changelog(changelogStore).Entries.Single();
+    Check(editedNotes == (beforeNotes with { Title = "Corrected title", Body = "Corrected notes" }) &&
+        preferences.Get("Example/User").ChangelogReadId == editedNotes.Id, "editing preserves publication time, identity and read status");
     for (int i = 0; i < 10; i++) accounts.Signup($"Player{i:00}", "fixture-password");
     var firstPage = await admin.GetFromJsonAsync<Accounts.UserPage>("/api/admin/users");
     var secondPage = await admin.GetFromJsonAsync<Accounts.UserPage>("/api/admin/users?page=2");
