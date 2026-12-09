@@ -72,12 +72,13 @@ public readonly record struct Glicko2State(double Rating, double Rd, double Vol)
     /// </summary>
     private static double UpdateVolatility(double phi, double v, double delta, double vol, double tau)
     {
-        double A = Math.Log(vol * vol);
+        double initialLogVariance = Math.Log(vol * vol);
+        double A = initialLogVariance;
         double F(double x)
         {
             double ex = Math.Exp(x);
             double d = phi * phi + v + ex;
-            return ex * (delta * delta - phi * phi - v - ex) / (2 * d * d) - (x - A) / (tau * tau);
+            return ex * (delta * delta - phi * phi - v - ex) / (2 * d * d) - (x - initialLogVariance) / (tau * tau);
         }
 
         double B;

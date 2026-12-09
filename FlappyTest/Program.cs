@@ -1651,6 +1651,12 @@ await UnrankedLobbyTests.Check(Check);
     Check(fresh.Update([(strong, 1.0)]).Rating - fresh.Rating > win.Rating - fresh.Rating,
         "an upset against a higher-rated player moves the rating more");
 
+    var underdog = new Glicko2State(1316.2, 350, 0.06);
+    var favorite = new Glicko2State(1850.3, 350, 0.06);
+    var upset = underdog.Update([(favorite, 1.0)]);
+    Check(Math.Abs(upset.Rating - 1670.2001) < 0.001 && Math.Abs(upset.Vol - 0.060002883) < 1e-8,
+        "a large upset keeps the initial log variance fixed throughout the solver");
+
     // An all-draw round among equals holds the rating exactly.
     Check(Math.Abs(fresh.Update([(fresh, 0.5), (fresh, 0.5)]).Rating - fresh.Rating) < 1e-9,
         "a drawn round among equals holds the rating");
