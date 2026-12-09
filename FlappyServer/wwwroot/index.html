@@ -36,15 +36,35 @@
       <div id="xp-bar"><div id="xp-fill"></div></div>
       <span id="xp-text">0 / 100 XP</span>
     </div>
-    <div class="menu-buttons">
+    <div id="main-menu-buttons" class="menu-buttons">
       <button id="btn-sp" class="glossy">Single Player</button>
-      <button id="btn-mp" class="glossy">Multiplayer</button>
+      <button id="btn-mp" class="glossy" aria-controls="multiplayer" aria-expanded="false">Multiplayer</button>
       <button id="btn-skins" class="glossy alt">Skins</button>
       <button id="btn-lb" class="glossy alt">Leaderboard</button>
       <button id="btn-settings" class="glossy alt">Settings</button>
       <!-- admins only: red so it reads as an admin-only control -->
       <button id="btn-admin" class="glossy danger" hidden>Admin</button>
     </div>
+    <section id="multiplayer" aria-labelledby="mp-title" hidden>
+      <header class="mp-header">
+        <h2 id="mp-title">Multiplayer</h2>
+        <button id="btn-mp-back" class="glossy alt mp-button">Back</button>
+      </header>
+      <p id="mp-player"></p>
+      <div class="menu-buttons mp-choices">
+        <button id="btn-quick-play" class="glossy">Unranked Quick Play</button>
+        <button id="btn-ranked" class="glossy ranked">Competitive 1v1</button>
+      </div>
+      <section class="mp-directory" aria-labelledby="mp-directory-title">
+        <div class="mp-header">
+          <h3 id="mp-directory-title">Lobby Browser</h3>
+          <button id="btn-create-lobby" class="glossy mp-button">Create Lobby</button>
+        </div>
+        <p id="mp-message" class="mp-message" role="status" hidden></p>
+        <p id="mp-list-status">Loading lobbies…</p>
+        <ul id="mp-lobbies" aria-label="Unranked lobbies"></ul>
+      </section>
+    </section>
     <button id="btn-mute" class="glossy alt" title="Mute" aria-label="Mute">🔊</button>
 
     <!-- global chat (menu only) -->
@@ -175,37 +195,6 @@
     </div>
   </div>
 
-  <!-- ============ multiplayer browser ============ -->
-  <div id="multiplayer" class="screen" hidden>
-    <div class="mp-shell">
-      <header class="mp-header">
-        <h1 class="title small">MULTIPLAYER</h1>
-        <button id="btn-mp-back" class="mp-button">Back to Menu</button>
-      </header>
-      <p id="mp-player"></p>
-      <div class="mp-tracks">
-        <section class="mp-card">
-          <h2>Unranked</h2>
-          <p>Join a random public lobby or start a fresh Race.</p>
-          <button id="btn-quick-play" class="mp-button mp-primary">Quick Play</button>
-        </section>
-        <section class="mp-card">
-          <h2>Competitive</h2>
-          <p>Race one opponent matched by your rating.</p>
-          <button id="btn-ranked" class="mp-button mp-ranked">Find 1v1 Match</button>
-        </section>
-      </div>
-      <section class="mp-directory" aria-labelledby="mp-directory-title">
-        <div class="mp-header">
-          <h2 id="mp-directory-title">Lobby Browser</h2>
-          <button id="btn-create-lobby" class="mp-button mp-primary">Create Lobby</button>
-        </div>
-        <p id="mp-message" class="mp-message" role="status" hidden></p>
-        <p id="mp-list-status">Loading lobbies…</p>
-        <ul id="mp-lobbies" aria-label="Unranked lobbies"></ul>
-      </section>
-    </div>
-  </div>
   <dialog id="create-lobby" class="lobby-dialog" aria-labelledby="create-lobby-title">
     <form id="create-lobby-form">
       <h2 id="create-lobby-title">Create Lobby</h2>
@@ -220,8 +209,8 @@
         <input id="create-lobby-password" type="password" maxlength="64" autocomplete="off">
       </label>
       <div class="mp-dialog-actions">
-        <button class="mp-button" type="button" data-lobby-cancel>Cancel</button>
-        <button class="mp-button mp-primary">Create Lobby</button>
+        <button class="glossy alt mp-button" type="button" data-lobby-cancel>Cancel</button>
+        <button class="glossy mp-button">Create Lobby</button>
       </div>
     </form>
   </dialog>
@@ -233,8 +222,8 @@
         <input id="join-private-password" type="password" maxlength="64" autocomplete="off" required>
       </label>
       <div class="mp-dialog-actions">
-        <button class="mp-button" type="button" data-lobby-cancel>Cancel</button>
-        <button class="mp-button mp-primary">Join Lobby</button>
+        <button class="glossy alt mp-button" type="button" data-lobby-cancel>Cancel</button>
+        <button class="glossy mp-button">Join Lobby</button>
       </div>
     </form>
   </dialog>

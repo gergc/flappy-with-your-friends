@@ -2,8 +2,8 @@ const $ = id => document.getElementById(id);
 const modeName = mode => mode === 'endurance' ? 'Endurance Co-op' : 'Race';
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
-export function initMultiplayer({ enter, play, back, player }) {
-  const screen = $('multiplayer');
+export function initMultiplayer({ enter, play, back }) {
+  const panel = $('multiplayer');
   const list = $('mp-lobbies');
   const create = $('create-lobby');
   const privacy = $('create-lobby-private');
@@ -29,8 +29,8 @@ export function initMultiplayer({ enter, play, back, player }) {
 
   function renderLobby(lobby, fields) {
     const item = document.createElement('li');
-    item.className = 'mp-card mp-lobby';
-    const heading = document.createElement('h3');
+    item.className = 'mp-lobby';
+    const heading = document.createElement('h4');
     heading.textContent = lobby.host ? `${lobby.host}’s lobby` : 'Unranked lobby';
     const state = document.createElement('p');
     state.className = 'mp-lobby-state';
@@ -58,7 +58,7 @@ export function initMultiplayer({ enter, play, back, player }) {
     details.append(summary, values);
     const join = document.createElement('button');
     join.type = 'button';
-    join.className = 'mp-button';
+    join.className = 'glossy alt mp-button';
     join.disabled = isFull;
     join.dataset.lobby = lobby.id;
     join.textContent = isFull ? 'Full' : lobby.private ? 'Enter Password' : lobby.inProgress ? 'Join as Spectator' : 'Join Lobby';
@@ -69,13 +69,13 @@ export function initMultiplayer({ enter, play, back, player }) {
   }
 
   async function refresh() {
-    if (screen.hidden || requestPending) return;
+    if (panel.hidden || requestPending) return;
     requestPending = true;
     try {
       const response = await fetch('/api/lobbies', { cache: 'no-store' });
       if (!response.ok) throw new Error();
       const { lobbies, fields } = await response.json();
-      if (screen.hidden) return;
+      if (panel.hidden) return;
       $('mp-list-status').textContent = lobbies.length
         ? `${lobbies.length} active ${lobbies.length === 1 ? 'lobby' : 'lobbies'}`
         : 'No lobbies yet. Start a Quick Play game or create a lobby.';
@@ -100,6 +100,11 @@ export function initMultiplayer({ enter, play, back, player }) {
   }
 
   $('btn-mp-back').addEventListener('click', back);
+  panel.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    back();
+  });
   $('btn-quick-play').addEventListener('click', () => play(false));
   $('btn-ranked').addEventListener('click', () => play(true));
   $('btn-create-lobby').addEventListener('click', () => {
@@ -130,17 +135,18 @@ export function initMultiplayer({ enter, play, back, player }) {
   });
   for (const dialog of [create, unlock]) {
     dialog.querySelector('[data-lobby-cancel]').addEventListener('click', () => dialog.close());
-    dialog.addEventListener('close', () => { dialog.querySelector('input[type=password]').value = ''; });
+    dialog.addEventListener('close', () => {
+      if (!dialog.open) dialog.querySelector('input[type=password]').value = '';
+    });
   }
   setInterval(refresh, 3000);
 
   return (message = '', retryLobby = null) => {
     enter();
-    if (!message) screen.scrollTop = 0;
-    const account = player();
-    $('mp-player').textContent = `Playing as ${account.name}${account.signedIn ? '' : ' · Guest'}`;
+    if (!message) panel.scrollTop = 0;
     showStatus(retryLobby ? '' : message);
     refresh();
     if (retryLobby) askPassword(retryLobby, message);
+    else $('btn-quick-play').focus({ preventScroll: true });
   };
 }

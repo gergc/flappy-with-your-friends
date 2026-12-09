@@ -101,12 +101,19 @@ function guestName() {
 let account = null;               // {name, level, xp, xpIntoLevel, xpForNextLevel, skin} | null
 function mySkin() { return (account && account.skin) || 'default'; }
 
+function syncMultiplayerName() {
+  const player = $('mp-player');
+  player.hidden = !!accountName;
+  if (!accountName) player.textContent = `Playing as ${guestName()} · Guest`;
+}
+
 function applyAccountUI() {
   const signedIn = !!accountName;
   $('btn-login').hidden = signedIn;
   $('account-name').hidden = !signedIn;
   $('btn-logout').hidden = !signedIn;
   $('level-plate').hidden = !signedIn;
+  if (!$('multiplayer').hidden) syncMultiplayerName();
   // The Admin button (and the in-lobby Force Start buttons) are admins-only.
   // The server re-checks adminship on every admin action, so this is about
   // not showing controls regular players should never see — not a gate.
@@ -285,16 +292,22 @@ if (window.matchMedia) {
 
 // ---------- screens ----------
 function show(name) {
-  screen = name;
-  $('menu').hidden = name !== 'menu';
+  const multiplayer = name === 'multiplayer';
+  screen = multiplayer ? 'menu' : name;
+  const menu = $('menu');
+  menu.hidden = screen !== 'menu';
+  menu.classList.toggle('multiplayer-open', multiplayer);
+  $('main-menu-buttons').hidden = multiplayer;
+  $('btn-mp').setAttribute('aria-expanded', String(multiplayer));
+  $('multiplayer').hidden = !multiplayer;
+  if (multiplayer) syncMultiplayerName();
   $('solo').hidden = name !== 'solo';
   $('game').hidden = name !== 'game';
-  $('multiplayer').hidden = name !== 'multiplayer';
   $('leaderboard').hidden = name !== 'leaderboard';
   $('skins').hidden = name !== 'skins';
   $('admin').hidden = name !== 'admin';
   $('profile').hidden = name !== 'profile';
-  if (name === 'menu') { $('results').hidden = true; $('sidebar').hidden = true; $('readyup').hidden = true; $('matchmaking').hidden = true; refreshChat(); }
+  if (screen === 'menu') { $('results').hidden = true; $('sidebar').hidden = true; $('readyup').hidden = true; $('matchmaking').hidden = true; refreshChat(); }
 }
 
 // ---------- bird skins (customization page) ----------
@@ -486,9 +499,11 @@ const profileStatRows = [
   ['🏁', 'Best race', 'pipes in one run'],
 ];
 
+let profileFromMultiplayer = false;
 async function openProfile(name) {
   name = (name || '').trim();
   if (!name) return;
+  profileFromMultiplayer = !$('multiplayer').hidden;
   show('profile');
   const status = $('profile-status');
   $('profile-stats').replaceChildren();
@@ -561,7 +576,10 @@ function renderProfile(d) {
     wrap.append(row);
   }
 }
-$('btn-profile-back').addEventListener('click', () => show('menu'));
+$('btn-profile-back').addEventListener('click', () => {
+  if (profileFromMultiplayer) openMultiplayer();
+  else show('menu');
+});
 
 // ---------- global chat (main menu, server-stored) ----------
 // History comes from GET /api/chat; new messages POST there too. The menu
@@ -1669,8 +1687,7 @@ $('btn-sp-back').addEventListener('click', () => {
 });
 const openMultiplayer = initMultiplayer({
   enter: () => { show('multiplayer'); if (audio.ctx) audio.setTrack('title'); },
-  player: () => ({ name: accountName || guestName(), signedIn: !!accountName }),
-  back: leaveToMenu,
+  back: () => { leaveToMenu(); $('btn-mp').focus(); },
   play: (ranked, lobby) => {
     if (ranked && !accountName) { showToast('Log in to play Competitive.'); openAuth(); return; }
     audio.init().then(() => { audio.resume(); applyVolumes(); });
