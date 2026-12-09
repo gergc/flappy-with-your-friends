@@ -42,15 +42,20 @@ public sealed class UnrankedLobbies(Func<string, GameHub> createHub, string? ser
         lock (_gate) return _lobbies.Values.Sum(lobby => lobby.Seats);
     }
 
+    public int QuickPlayPlayerCount()
+    {
+        lock (_gate) return _lobbies.Values.Where(lobby => lobby.Password is null).Sum(lobby => lobby.Seats);
+    }
+
     public LobbyListing[] Browse()
     {
         Lobby[] lobbies;
-        lock (_gate) lobbies = _lobbies.Values.ToArray();
+        lock (_gate) lobbies = _lobbies.Values.Where(lobby => lobby.Password is not null).ToArray();
         return lobbies.Select(lobby =>
         {
             var state = lobby.Hub.GetLobbyStatus();
             return new LobbyListing(lobby.Id, state.Host, state.Mode, state.Players, Protocol.MaxPlayers,
-                lobby.Password is not null, state.InProgress, state.Settings);
+                true, state.InProgress, state.Settings);
         }).Where(lobby => lobby.Players > 0).ToArray();
     }
 
@@ -116,17 +121,17 @@ public sealed class UnrankedLobbies(Func<string, GameHub> createHub, string? ser
         {
             if (request.Id is not null || mode is not (Protocol.Race or Protocol.Endurance))
                 return (null, "Choose an available lobby mode.");
-            if (request.Private && (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length > MaxPasswordLength))
+            if (string.IsNullOrWhiteSpace(request.Password) || request.Password.Length > MaxPasswordLength)
                 return (null, "Enter a password of 1 to 64 characters for a private lobby.");
-            var password = request.Private ? new LobbyPassword(request.Password!) : null;
+            var password = new LobbyPassword(request.Password);
             lock (_gate) return (ReserveSeat(CreateLobby(mode, password)), null);
         }
         if (request?.Id is { } id)
         {
             Lobby? target;
             lock (_gate) _lobbies.TryGetValue(id, out target);
-            if (target is null) return (null, "That lobby has closed.");
-            if (target.Password is { } required && !required.Matches(request.Password))
+            if (target?.Password is not { } required) return (null, "That lobby has closed.");
+            if (!required.Matches(request.Password))
                 return (null, "Incorrect lobby password.");
             lock (_gate)
             {
@@ -135,6 +140,8 @@ public sealed class UnrankedLobbies(Func<string, GameHub> createHub, string? ser
                 return (ReserveSeat(target), null);
             }
         }
+
+        if (request is not null) return (null, "Choose an available lobby.");
 
         lock (_gate)
         {

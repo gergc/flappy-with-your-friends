@@ -30,10 +30,17 @@ internal static class UnrankedLobbyTests
         }
         Task<JsonElement> Roster(Socket socket, int players) =>
             socket.Receive("lobby", timeout.Token, m => m.GetProperty("players").GetArrayLength() == players);
+        async Task<string?> Rejection(string name, Protocol.LobbySelection lobby) =>
+            (await Connect(name, lobby).Receive("error", timeout.Token)).GetProperty("reason").GetString();
 
         try
         {
-            var locked = Connect("Host", new(Mode: Protocol.Endurance, Private: true, Password: "crew-pass"));
+            foreach (var password in new[] { null, "", " \t", new string('x', 65) })
+                check(await Rejection("Invalid", new(Mode: Protocol.Race, Password: password)) ==
+                    "Enter a password of 1 to 64 characters for a private lobby.",
+                    "creation requires a valid password even without the private flag");
+
+            var locked = Connect("Host", new(Mode: Protocol.Endurance, Password: "crew-pass"));
             await Roster(locked, 1);
             var listing = pool.Browse().Single();
             check(listing.Private && listing.Mode == Protocol.Endurance && listing.Players == 1 &&
@@ -64,20 +71,23 @@ internal static class UnrankedLobbyTests
 
             var quick = Connect("Quick");
             var race = await Roster(quick, 1);
-            var publicRoom = pool.Browse().Single(lobby => !lobby.Private);
-            check(race.GetProperty("mode").GetString() == Protocol.Race && publicRoom.Host == "Quick",
-                "Quick Play creates a public Race lobby when the only existing room is private");
+            var quickRoom = pool.ActiveGames().Single(lobby => !lobby.Private);
+            check(race.GetProperty("mode").GetString() == Protocol.Race &&
+                pool.Browse().Select(lobby => lobby.Id).SequenceEqual(new[] { listing.Id }) &&
+                pool.QuickPlayPlayerCount() == 1,
+                "Quick Play creates a hidden Race lobby and excludes private players from its count");
+            check(await Rejection("Direct", new(Id: quickRoom.Id, Password: "crew-pass")) == "That lobby has closed." &&
+                pool.QuickPlayPlayerCount() == 1, "a direct join cannot reserve a hidden Quick Play seat");
 
             var quickFriend = Connect("Friend");
             await Roster(quickFriend, 2);
-            check(pool.Browse().Single(lobby => lobby.Id == publicRoom.Id).Players == 2,
-                "Quick Play joins an existing public lobby with room");
+            check(pool.ActiveGames().Single(lobby => lobby.Id == quickRoom.Id).Players.Length == 2,
+                "Quick Play joins an existing hidden lobby with room");
 
-            var denied = Connect("Wrong", new(Id: listing.Id, Password: "incorrect"));
-            var failure = await denied.Receive("error", timeout.Token);
-            check(failure.GetProperty("reason").GetString() == "Incorrect lobby password." &&
-                pool.Browse().Single(lobby => lobby.Id == listing.Id).Players == 1,
-                "a bad password cannot enter a private lobby or consume a seat");
+            foreach (var password in new[] { null, "incorrect", "crew-pass " })
+                check(await Rejection("Wrong", new(Id: listing.Id, Password: password)) == "Incorrect lobby password." &&
+                    pool.Browse().Single(lobby => lobby.Id == listing.Id).Players == 1,
+                    "a missing or incorrect password cannot enter a private lobby or consume a seat");
 
             var crew = Connect("Crew", new(Id: listing.Id, Password: "crew-pass"));
             await Roster(crew, 2);
@@ -88,27 +98,44 @@ internal static class UnrankedLobbyTests
             var checkpoint = await observer.Receive("roundState", timeout.Token);
             check(round.GetProperty("mode").GetString() == Protocol.Endurance &&
                 pool.Browse().Single(lobby => lobby.Id == listing.Id).InProgress &&
-                !pool.Browse().Single(lobby => lobby.Id == publicRoom.Id).InProgress,
+                !pool.ActiveGames().Single(lobby => lobby.Id == quickRoom.Id).InProgress,
                 "a locked lobby opens its own Endurance round after both players ready up");
             check(observedRound.GetProperty("spectating").GetBoolean() &&
                 observedRound.GetProperty("roundId").GetInt32() == round.GetProperty("roundId").GetInt32() &&
                 checkpoint.GetProperty("team").GetProperty("playerIds").GetArrayLength() == 2,
                 "admin spectating sees the authoritative round and its original crew");
 
-            var direct = Enumerable.Range(0, 7).Select(i => Connect($"Extra{i}", new(Id: publicRoom.Id))).ToArray();
+            quick.Input(new Protocol.ReadyMsg { Ready = true });
+            quickFriend.Input(new Protocol.ReadyMsg { Ready = true });
+            var quickRound = await quick.Receive("roundStart", timeout.Token);
+            var late = Connect("LateQuick");
+            var lateRound = await late.Receive("roundStart", timeout.Token);
+            check(lateRound.GetProperty("spectating").GetBoolean() &&
+                lateRound.GetProperty("roundId").GetInt32() == quickRound.GetProperty("roundId").GetInt32() &&
+                pool.ActiveGames().Single(lobby => !lobby.Private).Id == quickRoom.Id,
+                "Quick Play reuses a running session with room and sends the late joiner in as a spectator");
+
+            var overflow = Enumerable.Range(0, 6).Select(i => Connect($"Quick{i}")).ToArray();
+            foreach (var socket in overflow) await socket.Receive("joined", timeout.Token);
+            check(pool.QuickPlayPlayerCount() == 9 &&
+                pool.ActiveGames().Where(lobby => !lobby.Private).Select(lobby => lobby.Players.Length)
+                    .OrderBy(count => count).SequenceEqual(new[] { 1, Protocol.MaxPlayers }) &&
+                pool.Browse().Length == 1,
+                "simultaneous Quick Play joins fill the existing room before creating hidden overflow");
+
+            var direct = Enumerable.Range(0, 7).Select(i => Connect($"Extra{i}", new(Id: listing.Id, Password: "crew-pass"))).ToArray();
             int joined = 0;
             foreach (var socket in direct)
             {
                 var first = await socket.ReceiveAny(timeout.Token);
                 if (first.GetProperty("type").GetString() == "joined") joined++;
+                else check(first.GetProperty("reason").GetString() == "That lobby is full.",
+                    "the excess private join receives the full-room error");
             }
-            check(joined == 6 && pool.Browse().Single(lobby => lobby.Id == publicRoom.Id).Players == Protocol.MaxPlayers,
-                "concurrent explicit joins respect Unranked lobby capacity");
+            check(joined == 6 && pool.Browse().Single().Players == Protocol.MaxPlayers,
+                "simultaneous password-authenticated joins respect private room capacity");
 
-            var overflow = Connect("Overflow");
-            await Roster(overflow, 1);
-            check(pool.Browse().Count(lobby => !lobby.Private) == 2,
-                "Quick Play opens another public lobby when the existing one is full");
+            foreach (var socket in direct) socket.Dispose();
             locked.Dispose();
             crew.Dispose();
             check((await observer.Receive("error", timeout.Token)).GetProperty("reason").GetString()
@@ -118,7 +145,8 @@ internal static class UnrankedLobbyTests
         {
             foreach (var connection in connections) connection.Socket.Dispose();
             await Task.WhenAll(connections.Select(connection => connection.Session)).WaitAsync(timeout.Token);
-            check(pool.Browse().Length == 0 && pool.PlayerCount() == 0, "empty Unranked lobbies retire");
+            check(pool.Browse().Length == 0 && pool.PlayerCount() == 0 && pool.QuickPlayPlayerCount() == 0,
+                "empty Unranked lobbies retire and clear the Quick Play count");
             store.Delete(recursive: true);
         }
     }

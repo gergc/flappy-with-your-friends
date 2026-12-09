@@ -116,7 +116,8 @@ public static class Bootstrap
         app.MapGet("/api/lobbies", (HttpContext ctx) =>
         {
             ctx.Response.Headers.CacheControl = "no-store";
-            return Results.Json(new { lobbies = unranked.Browse(), fields = GameplaySettings.Fields });
+            return Results.Json(new { lobbies = unranked.Browse(), fields = GameplaySettings.Fields,
+                quickPlayPlayers = unranked.QuickPlayPlayerCount() });
         });
 
         // ---- accounts: sign up / log in / log out / who am I ----

@@ -111,6 +111,12 @@ function syncMultiplayerName() {
   const player = $('mp-player');
   player.hidden = !!accountName;
   if (!accountName) player.textContent = `Playing as ${guestName()} · Guest`;
+  const rating = $('mp-ranked-rating');
+  if (account?.rank && account.rating != null) {
+    rating.replaceChildren(rankBadge(account.rank, true), ` · ${leaderboardNumber.format(account.rating)} Elo`);
+  } else {
+    rating.textContent = accountName ? 'Loading rank…' : 'Sign in to play';
+  }
 }
 
 function setAdmin(isAdmin) {
@@ -1850,7 +1856,7 @@ for (const difficulty of ['easy', 'hard']) {
 const openMultiplayer = initMultiplayer({
   enter: () => { show('multiplayer'); if (audio.ctx) audio.setTrack('title'); },
   play: (ranked, lobby) => {
-    if (ranked && !accountName) { showToast('Log in to play Competitive.'); openAuth(); return; }
+    if (ranked && !accountName) { showToast('Log in to play Ranked 1v1.'); openAuth(); return; }
     audio.init().then(() => { audio.resume(); applyVolumes(); });
     myName = accountName || guestName();
     startMP(ranked, lobby);

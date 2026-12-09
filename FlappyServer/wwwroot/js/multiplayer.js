@@ -4,9 +4,11 @@ const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 
 export function initMultiplayer({ enter, play }) {
   const panel = $('multiplayer');
+  const modes = $('mp-modes');
+  const directory = $('mp-directory');
+  const quickCount = $('mp-quick-count');
   const list = $('mp-lobbies');
   const create = $('create-lobby');
-  const privacy = $('create-lobby-private');
   const password = $('create-lobby-password');
   const unlock = $('join-private');
   let selectedLobby;
@@ -16,6 +18,13 @@ export function initMultiplayer({ enter, play }) {
   function showStatus(text) {
     $('mp-message').textContent = text;
     $('mp-message').hidden = !text;
+  }
+
+  function showDirectory(open) {
+    modes.hidden = open;
+    directory.hidden = !open;
+    $(open ? 'mp-directory-title' : 'btn-private-lobbies').focus({ preventScroll: true });
+    refresh();
   }
 
   function askPassword(id, error = '') {
@@ -36,7 +45,7 @@ export function initMultiplayer({ enter, play }) {
     state.className = 'mp-lobby-state';
     const isFull = lobby.players >= lobby.capacity;
     state.textContent = [modeName(lobby.mode), `${lobby.players} / ${lobby.capacity} players`,
-      lobby.private ? 'Private' : 'Public', isFull ? 'Full' : lobby.inProgress ? 'In progress' : 'Waiting'].join(' · ');
+      isFull ? 'Full' : lobby.inProgress ? 'In progress' : 'Waiting'].join(' · ');
     const preview = document.createElement('p');
     const settings = lobby.settings;
     preview.className = 'mp-lobby-preview';
@@ -61,9 +70,9 @@ export function initMultiplayer({ enter, play }) {
     join.className = 'glossy alt menu-button';
     join.disabled = isFull;
     join.dataset.lobby = lobby.id;
-    join.textContent = isFull ? 'Full' : lobby.private ? 'Enter Password' : lobby.inProgress ? 'Join as Spectator' : 'Join Lobby';
+    join.textContent = isFull ? 'Full' : 'Enter Password';
     join.setAttribute('aria-label', `${join.textContent} · ${heading.textContent}`);
-    join.addEventListener('click', () => lobby.private ? askPassword(lobby.id) : play(false, { id: lobby.id }));
+    join.addEventListener('click', () => askPassword(lobby.id));
     item.append(heading, state, preview, details, join);
     return item;
   }
@@ -74,11 +83,12 @@ export function initMultiplayer({ enter, play }) {
     try {
       const response = await fetch('/api/lobbies', { cache: 'no-store' });
       if (!response.ok) throw new Error();
-      const { lobbies, fields } = await response.json();
+      const { lobbies, fields, quickPlayPlayers } = await response.json();
       if (panel.hidden) return;
+      quickCount.textContent = `${quickPlayPlayers} ${quickPlayPlayers === 1 ? 'player' : 'players'} in Quick Play`;
       $('mp-list-status').textContent = lobbies.length
         ? `${lobbies.length} active ${lobbies.length === 1 ? 'lobby' : 'lobbies'}`
-        : 'No lobbies yet. Start a Quick Play game or create a lobby.';
+        : 'No private lobbies yet.';
       const updated = JSON.stringify(lobbies);
       if (listing === updated) return;
       listing = updated;
@@ -93,6 +103,7 @@ export function initMultiplayer({ enter, play }) {
         (tag === 'details' ? next?.querySelector('summary') : next)?.focus({ preventScroll: true });
       }
     } catch {
+      quickCount.textContent = 'Player count unavailable';
       $('mp-list-status').textContent = 'Could not refresh the lobby list. Retrying…';
     } finally {
       requestPending = false;
@@ -101,20 +112,15 @@ export function initMultiplayer({ enter, play }) {
 
   $('btn-quick-play').addEventListener('click', () => play(false));
   $('btn-ranked').addEventListener('click', () => play(true));
+  $('btn-private-lobbies').addEventListener('click', () => { showStatus(''); showDirectory(true); });
+  $('btn-mp-modes').addEventListener('click', () => { showStatus(''); showDirectory(false); });
   $('btn-create-lobby').addEventListener('click', () => {
     $('create-lobby-form').reset();
-    privacy.dispatchEvent(new Event('change'));
     create.showModal();
-  });
-  privacy.addEventListener('change', () => {
-    $('create-lobby-password-wrap').hidden = !privacy.checked;
-    password.required = privacy.checked;
-    if (!privacy.checked) password.value = '';
   });
   $('create-lobby-form').addEventListener('submit', event => {
     event.preventDefault();
-    const lobby = { mode: $('create-lobby-mode').value, private: privacy.checked };
-    if (lobby.private) lobby.password = password.value;
+    const lobby = { mode: $('create-lobby-mode').value, private: true, password: password.value };
     password.value = '';
     create.close();
     play(false, lobby);
@@ -138,8 +144,9 @@ export function initMultiplayer({ enter, play }) {
   return (message = '', retryLobby = null) => {
     enter();
     showStatus(retryLobby ? '' : message);
-    refresh();
+    const browse = !!retryLobby || (!!message && !directory.hidden);
+    showDirectory(browse);
     if (retryLobby) askPassword(retryLobby, message);
-    else $('btn-quick-play').focus({ preventScroll: true });
+    else if (!browse) $('btn-quick-play').focus({ preventScroll: true });
   };
 }

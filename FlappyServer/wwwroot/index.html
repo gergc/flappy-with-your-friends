@@ -67,18 +67,34 @@
           <button id="btn-mp-back" class="glossy alt menu-button">Back</button>
         </header>
         <p id="mp-player"></p>
-        <div class="menu-choices">
-          <button id="btn-quick-play" class="glossy">Unranked Quick Play</button>
-          <button id="btn-ranked" class="glossy ranked">Ranked 1v1</button>
+        <p id="mp-message" class="mp-message" role="status" hidden></p>
+        <div id="mp-modes" class="mp-modes">
+          <article class="menu-card mp-mode" aria-labelledby="mp-quick-title">
+            <h3 id="mp-quick-title">Unranked Quick Play</h3>
+            <p>Jump into a Race with up to eight players.</p>
+            <button id="btn-quick-play" class="glossy menu-button">Quick Play</button>
+            <p id="mp-quick-count" class="mp-mode-detail">Loading player count…</p>
+          </article>
+          <article class="menu-card mp-mode" aria-labelledby="mp-ranked-title">
+            <h3 id="mp-ranked-title">Ranked 1v1</h3>
+            <p>Race one opponent and climb the Elo ladder.</p>
+            <button id="btn-ranked" class="glossy ranked menu-button">Find Match</button>
+            <p id="mp-ranked-rating" class="mp-mode-detail">Sign in to play</p>
+          </article>
+          <article class="menu-card mp-mode" aria-labelledby="mp-private-title">
+            <h3 id="mp-private-title">Private Lobbies</h3>
+            <p>Play Race or Endurance Co-op with friends in a password-protected room.</p>
+            <button id="btn-private-lobbies" class="glossy alt menu-button">Browse Lobbies</button>
+          </article>
         </div>
-        <section class="menu-card" aria-labelledby="mp-directory-title">
+        <section id="mp-directory" class="menu-card" aria-labelledby="mp-directory-title" hidden>
           <div class="menu-heading">
-            <h3 id="mp-directory-title">Lobby Browser</h3>
+            <h3 id="mp-directory-title" tabindex="-1">Private Lobbies</h3>
+            <button id="btn-mp-modes" class="glossy alt menu-button">Modes</button>
             <button id="btn-create-lobby" class="glossy menu-button">Create Lobby</button>
           </div>
-          <p id="mp-message" class="mp-message" role="status" hidden></p>
           <p id="mp-list-status">Loading lobbies…</p>
-          <ul id="mp-lobbies" aria-label="Unranked lobbies"></ul>
+          <ul id="mp-lobbies" aria-label="Private lobbies"></ul>
         </section>
       </section>
 
@@ -290,9 +306,8 @@
           <option value="endurance">Endurance Co-op</option>
         </select>
       </label>
-      <label class="mp-private"><input id="create-lobby-private" type="checkbox"> Private lobby</label>
-      <label id="create-lobby-password-wrap" class="mp-field" hidden>Lobby password
-        <input id="create-lobby-password" type="password" maxlength="64" autocomplete="off">
+      <label class="mp-field">Lobby password
+        <input id="create-lobby-password" type="password" maxlength="64" pattern=".*\S.*" autocomplete="off" required>
       </label>
       <div class="mp-dialog-actions">
         <button class="glossy alt menu-button" type="button" data-lobby-cancel>Cancel</button>

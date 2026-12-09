@@ -28,14 +28,18 @@ score on the Endurance leaderboard. Older crew bests appear there once the
 same crew finishes another run. Use **Ready** in the
 results to ready up for a rematch.
 
-The **Multiplayer** menu has **Unranked Quick Play**, **Competitive**, and the
-**Lobby Browser**. Quick Play picks a random public lobby with room, or opens
-a new Race lobby. Create a lobby to choose Race or Endurance Co-op, with an
-optional password. The browser shows the player count and current game settings
-for public and password-protected lobbies. Guests and signed-in players can
-join Unranked lobbies. Custom lobbies use the usual Race and Endurance boards.
+The **Multiplayer** menu offers **Unranked Quick Play**, **Ranked 1v1**, and
+**Private Lobbies**. Quick Play fills hidden eight-player Race sessions before
+opening another. Players who join a round in progress spectate until the next
+round. The card shows how many players are in Quick Play.
 
-**Competitive** matches two signed-in players for a 1v1 Race. Each
+The private lobby browser lists player counts and game settings for
+password-protected Race and Endurance Co-op rooms. Creating or joining a room
+requires its password. Guests and signed-in players can play Quick Play and
+join private rooms.
+
+**Ranked 1v1** shows your current Elo and bird rank and matches two signed-in
+players for a 1v1 Race. Each
 finished round moves both players' Glicko-2 ratings. Ratings climb a ten-bird ladder — Sparrow,
 Wren, Finch, Starling, Puffin, Toucan, Macaw, Cockatoo, Peacock, Albatross —
 starting everyone at Toucan (1500). New players carry a wide rating
