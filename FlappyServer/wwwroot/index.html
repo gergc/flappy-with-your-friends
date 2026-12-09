@@ -47,7 +47,7 @@
         <nav class="menu-choices" aria-label="Main menu">
           <button id="btn-sp" class="glossy" aria-controls="solo">Single Player</button>
           <button id="btn-mp" class="glossy" aria-controls="multiplayer">Multiplayer</button>
-          <button id="btn-skins" class="glossy alt" aria-controls="skins">Skins</button>
+          <button id="btn-customization" class="glossy alt" aria-controls="customization">Customization</button>
           <button id="btn-lb" class="glossy alt" aria-controls="leaderboard">Leaderboard</button>
           <button id="btn-settings" class="glossy alt" aria-controls="settings">Settings</button>
         </nav>
@@ -100,13 +100,31 @@
         </section>
       </section>
 
-      <section id="skins" aria-labelledby="skins-title" hidden>
+      <section id="customization" aria-labelledby="customization-title" hidden>
         <header class="menu-heading">
-          <h2 id="skins-title">Bird Skins</h2>
-          <button id="btn-skins-back" class="glossy alt menu-button">Back</button>
+          <h2 id="customization-title">Customization</h2>
+          <button id="btn-customization-back" class="glossy alt menu-button">Back</button>
         </header>
-        <p id="skins-hint"></p>
-        <div id="skin-list"></div>
+        <div class="customization-balance">
+          <output id="coin-balance" aria-label="Coin balance" hidden></output>
+          <span id="coin-hint">Earn coins by flying in solo or multiplayer.</span>
+          <button id="btn-customization-login" class="glossy alt menu-button" type="button" hidden>Log in</button>
+        </div>
+        <div class="customization-preview">
+          <canvas id="customization-preview" width="768" height="410" aria-hidden="true"></canvas>
+          <div class="customization-preview-caption">
+            <span id="customization-preview-name" aria-live="polite"></span>
+            <button id="btn-preview-reset" class="glossy alt menu-button" type="button" hidden>Reset preview</button>
+          </div>
+        </div>
+        <div id="customization-tabs" role="group" aria-label="Customization categories">
+          <button class="glossy menu-button" type="button" data-category="skins" aria-pressed="true">Skins</button>
+          <button class="glossy alt menu-button" type="button" data-category="accessories" aria-pressed="false">Accessories</button>
+          <button class="glossy alt menu-button" type="button" data-category="themes" aria-pressed="false">Themes</button>
+        </div>
+        <p id="customization-hint"></p>
+        <p id="customization-status" role="status"></p>
+        <div id="customization-items"></div>
       </section>
 
       <section id="leaderboard" aria-labelledby="leaderboard-title" hidden>
@@ -223,6 +241,7 @@
           </header>
           <p id="team-result" hidden></p>
           <p id="ranked-record" hidden></p>
+          <p id="round-coins" class="result-coins" hidden></p>
           <ol id="standings" class="round-players" aria-label="Round standings"></ol>
           <section id="results-lobby" aria-labelledby="results-lobby-title" hidden>
             <h3 id="results-lobby-title">Also in the lobby</h3>
@@ -298,6 +317,7 @@
                player's current position. Hidden for guests and until the
                server sends the run result. -->
           <p id="solo-board" hidden></p>
+          <p id="solo-coins" class="result-coins" hidden></p>
           <p id="solo-status" role="status" hidden></p>
           <p class="solo-retry-hint">Click or press Space to retry</p>
           <div class="menu-choices round-actions">

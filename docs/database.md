@@ -46,6 +46,8 @@ For a schema downgrade, stop writers, take a fresh backup, and use the **newer**
 
 The `ChangelogIdHistory` migration keeps the highest deleted publication ID so later posts appear unread, even after a restart. Downgrading past this migration drops that marker. A database backup taken before deletion is required to recover deleted entry text.
 
+The `CustomizationCoins` migration adds account wallets, cosmetic ownership and equipped selections, and the `flappy_coin_awards` table. Apply the migration and grant the game login access to that table before starting the new image. Downgrading to 2.1.6 requires moving the schema back to `20261209203116_ChangelogIdHistory` and drops coin balances, purchases, equipped cosmetics, themes, and award receipts. Keep a database backup to recover that data.
+
 ## One-time JSON import
 
 Existing PostgreSQL installations adopt their rows in place. For a file-based installation, stop the old game, retain a separate recovery backup, and mount the **active legacy directory read-write** at `/app/data` in the migration container. Run the same release image and migration login as the normal deployment:

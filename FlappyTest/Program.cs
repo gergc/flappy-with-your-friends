@@ -642,6 +642,10 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 
     var me = JsonDocument.Parse(await http.GetStringAsync("/api/auth/me")).RootElement;
     Check(me.GetProperty("xp").GetInt32() > 0, "MP round credits XP to the signed-in account");
+    var guestResult = await wing.RecvType("roundResult");
+    Check(res.GetProperty("coinsGained").GetInt64() > 0
+        && res.GetProperty("coinsGained").GetInt64() == me.GetProperty("wallet").GetProperty("coins").GetInt64()
+        && !guestResult.TryGetProperty("coinsGained", out _), "MP reports the paid coin award only to its recipient");
     Check(standings[0].TryGetProperty("level", out _), "MP standings carry account levels");
     // First scoring round on a fresh board: the account's score beats its
     // (nonexistent) all-time best, so the standings badge a personal best.
@@ -1713,6 +1717,29 @@ await UnrankedLobbyTests.Check(Check);
         && me.GetProperty("skin").GetString() == "default",
         "me reports level and skin for a signed-in account");
 
+    Task<HttpResponseMessage> Customize(string item, string action) =>
+        http.PostAsJsonAsync("/api/auth/customization", new { item, action });
+
+    using var noFunds = await Customize("cloud-cap", "buy");
+    using var noOwnership = await Customize("cloud-cap", "equip");
+    Check(noFunds.StatusCode == HttpStatusCode.BadRequest && noOwnership.StatusCode == HttpStatusCode.BadRequest,
+        "the customization endpoint requires funds to buy and ownership to equip");
+    accounts.AwardXp("Flyer", 25, Guid.NewGuid(), earnsXp: false);
+    accounts.AwardXp("Flyer", 25, Guid.NewGuid(), earnsXp: false);
+    var purchases = await Task.WhenAll(Customize("cloud-cap", "buy"), Customize("cloud-cap", "buy"));
+    foreach (var purchase in purchases)
+    {
+        using (purchase)
+        {
+            var wallet = JsonDocument.Parse(await purchase.Content.ReadAsStringAsync()).RootElement;
+            Check(purchase.IsSuccessStatusCode && wallet.GetProperty("coins").GetInt64() == 19
+                && wallet.GetProperty("owned").GetArrayLength() == 1, "concurrent purchase retries debit the wallet only once");
+        }
+    }
+    using var equip = await Customize("cloud-cap", "equip");
+    Check(equip.IsSuccessStatusCode
+        && accounts.GetProfile("Flyer")?.VisibleAccessories == BirdAccessory.CloudCap, "purchased accessories equip via HTTP");
+
     var locked = await http.PostAsync("/api/auth/skin",
         new StringContent("""{"skin":"pigeon"}""", Encoding.UTF8, "application/json"));
     Check(!locked.IsSuccessStatusCode, "equipping a locked skin is rejected over HTTP");
@@ -2164,6 +2191,9 @@ await UnrankedLobbyTests.Check(Check);
             && progress.GetProperty("levelBefore").GetInt32() == 0 && progress.GetProperty("level").GetInt32() == 1
             && result.GetProperty("board").GetProperty("best").GetInt32() == score,
             "solo result reports progression and board data for the authenticated account");
+        var expectedCoins = 2 + Math.Min(score, 20) + score / 25 * 5;
+        Check(progress.GetProperty("coinsGained").GetInt64() == expectedCoins
+            && accounts.GetWallet("SoloPilot")?.Coins == expectedCoins, "only the confirmed solo score awards coins");
     }
 
     using (var hard = new WsClient())

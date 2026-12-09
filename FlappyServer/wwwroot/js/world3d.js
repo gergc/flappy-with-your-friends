@@ -12,10 +12,20 @@ const SUN_DEPTH = -350;
 const SPRITE_VARIANTS = 12;
 const PINE_BASE = 42;
 const ROOT_INSET = 2;
-const sky = new Float32Array([
-  0, 0, 0, 0.40, 0.68, 0.79, 1, 0, 0, 0.40, 0.68, 0.79, 1, 1, 0, 0.95, 0.91, 0.76,
-  0, 0, 0, 0.40, 0.68, 0.79, 1, 1, 0, 0.95, 0.91, 0.76, 0, 1, 0, 0.95, 0.91, 0.76,
-]);
+function skyMesh(top, bottom) {
+  return new Float32Array([
+    0, 0, 0, ...top, 1, 0, 0, ...top, 1, 1, 0, ...bottom,
+    0, 0, 0, ...top, 1, 1, 0, ...bottom, 0, 1, 0, ...bottom,
+  ]);
+}
+const skyColors = {
+  classic: ['#66adca', '#f2e8c2'],
+  'golden-hour': ['#745186', '#ffc48d'],
+  'night-flight': ['#142344', '#6876a7'],
+};
+const skies = Object.fromEntries(Object.entries(skyColors).map(([id, colors]) => [
+  id, skyMesh(...colors.map(color => color.slice(1).match(/../g).map(channel => parseInt(channel, 16) / 255))),
+]));
 const sun = makeMesh(m => {
   m.oval(0, 0, 0, 29, 29, 13, '#ffb52d', 0, 10, 24);
   m.oval(-2, -3, 7, 26.5, 26, 11, '#ffdd49', 0, 10, 24);
@@ -66,6 +76,35 @@ const stone = makeMesh(m => m.oval(0, 0, 0, 7, 2.5, 1.5, '#b39376', 0.16, 3, 6))
 const tube = makeMesh(m => m.cylinder(30, 18, '#47ac83'));
 const rim = makeMesh(m => m.cylinder(33, 21, '#7bc792'));
 const band = makeMesh(m => m.cylinder(31, 19, '#2b806b'));
+const moon = makeMesh(m => {
+  m.oval(0, 0, 0, 24, 24, 10, '#dceaff', 0, 10, 24);
+  m.oval(-7, -7, 9, 4.8, 3.5, 1, '#acbfe4');
+  m.oval(6, 4, 9, 5, 5, 1, '#b8cdea');
+});
+const star = makeMesh(m => m.oval(0, 0, 0, 1.5, 1.5, 1, '#dde9ff', 0, 4, 7));
+const stars = [[.08, 65], [.17, 135], [.31, 44], [.46, 90], [.60, 27], [.69, 130], [.86, 34], [.95, 110]];
+const scenery = [hill, distantHill, pine, terrain, stone, cloud];
+const pipeMeshes = [tube, rim, band];
+
+function tint(mesh, channels) {
+  const tinted = new Float32Array(mesh);
+  for (let i = 0; i < tinted.length; i += 6) {
+    for (let channel = 0; channel < 3; channel++)
+      tinted[i + 3 + channel] = Math.min(1, mesh[i + 3 + channel] * channels[channel]);
+  }
+  return tinted;
+}
+
+function themedMeshes(landscapeTint, pipeTint) {
+  return new Map([
+    ...scenery.map(mesh => [mesh, tint(mesh, landscapeTint)]),
+    ...pipeMeshes.map(mesh => [mesh, tint(mesh, pipeTint)]),
+  ]);
+}
+const worldThemes = {
+  'golden-hour': themedMeshes([1.25, 0.74, 0.75], [1.65, 0.88, 0.48]),
+  'night-flight': themedMeshes([0.54, 0.61, 0.86], [0.76, 1.05, 1.24]),
+};
 
 function makeTitleClouds() {
   const count = 5 + Math.floor(Math.random() * 6);
@@ -136,6 +175,7 @@ export class WorldRenderer {
     this.canvas = canvas;
     this.transparent = transparent;
     this.revision = 0;
+    this.theme = 'classic';
     this.objects = [];
     this.titleClouds = transparent ? makeTitleClouds() : [];
     this.gl = canvas.getContext('webgl', { alpha: transparent, depth: true, antialias: true });
@@ -167,12 +207,18 @@ export class WorldRenderer {
   }
 
   add(mesh, x, y, z, sx = 1, sy = 1, sz = 1, angle = 0, alpha = 1) {
-    this.objects.push({ mesh, x, y, z, sx, sy, sz, angle, alpha });
+    this.objects.push({ mesh: worldThemes[this.theme]?.get(mesh) ?? mesh, x, y, z, sx, sy, sz, angle, alpha });
   }
 
   addSun(width, time, horizontal = 0.76, screenY = 90) {
     const x = Math.min(width * horizontal, Math.max(width / 2, width - 60));
     const y = screenY - SUN_DEPTH * DEPTH_Y;
+    if (this.theme === 'night-flight') {
+      for (const [position, height] of stars)
+        this.add(star, width * position, height + 450 * DEPTH_Y, -450);
+      this.add(moon, x, y, SUN_DEPTH);
+      return;
+    }
     const scale = 1 + Math.sin(time * 2.3) * 0.075;
     this.add(sunRays, x, y + 6 * DEPTH_Y, SUN_DEPTH - 6, scale, scale, 1, time * 0.24);
     this.add(sun, x, y, SUN_DEPTH);
@@ -198,7 +244,7 @@ export class WorldRenderer {
     this.objects.length = 0;
     // The sky plane has a depth of its own. Offset its ground-space y so
     // it fills the viewport under the same side-on projection as the meshes.
-    this.add(sky, 0, 1250 * DEPTH_Y, -1250, width, H);
+    this.add(skies[this.theme] ?? skies.classic, 0, 1250 * DEPTH_Y, -1250, width, H);
     const tile = 285;
     const hillScroll = cameraX * 0.14;
     let tileIndex = Math.floor(hillScroll / tile);
@@ -218,12 +264,14 @@ export class WorldRenderer {
     }
   }
 
-  drawMenuBackdrop(width, time) {
+  drawMenuBackdrop(width, time, theme) {
+    this.theme = theme;
     this.landscape(width, time * 19);
     this.paint(width);
   }
 
-  drawMenuForeground(width, time, animate = true) {
+  drawMenuForeground(width, time, animate = true, theme = 'classic') {
+    this.theme = theme;
     this.objects.length = 0;
     this.addSun(width, time, 0.87);
     const cloudDepth = -188;
@@ -254,7 +302,31 @@ export class WorldRenderer {
     this.paint(width);
   }
 
-  game(sim, width, cameraX, skin, ghosts, { admin = false, accessories = 0, animateSun = true, wing = 0 } = {}) {
+  addPipe(x, top, bottom, scale) {
+    // End each tube inside its rim so the two end caps never overlap.
+    this.add(tube, x, -25, 0, scale, top + 25 - TUBE_INSET);
+    this.add(rim, x, top - RIM_HEIGHT, 0, scale, RIM_HEIGHT);
+    this.add(band, x, top - 22, 0, scale, 4);
+    this.add(tube, x, bottom + TUBE_INSET, 0, scale, FLOOR - bottom + 21 - TUBE_INSET);
+    this.add(rim, x, bottom, 0, scale, RIM_HEIGHT);
+    this.add(band, x, bottom + 18, 0, scale, 4);
+  }
+
+  drawPreview(skin, admin, accessories, theme) {
+    this.theme = theme;
+    const width = H * this.canvas.width / this.canvas.height;
+    this.landscape(width, 0);
+    this.addSun(width, 0, 0.92, 95);
+    this.add(cloud, width * 0.16, 170, -175, 2, 2, 2);
+    this.addPipe(width * 0.79, 120, 378, 2.8);
+    const scale = 5;
+    const birdX = width * 0.46;
+    this.add(birdModel(skin, admin, 0, accessories), birdX, 288, 28, scale, scale, scale, -0.10);
+    this.paint(width);
+  }
+
+  game(sim, width, cameraX, skin, ghosts, { admin = false, accessories = 0, animateSun = true, wing = 0, theme = 'classic' } = {}) {
+    this.theme = theme;
     const time = sim.timeSeconds();
     this.landscape(width, cameraX);
     // The bird's lane follows the right edge as the viewport widens.
@@ -269,13 +341,7 @@ export class WorldRenderer {
     for (const pipe of sim.pipes) {
       const x = pipe.X + shift + pipeWidth / 2, top = pipe.GapY, bottom = top + pipe.Gap;
       if (x + 34 * pipeScale < 0 || x - 34 * pipeScale > width) continue;
-      // End each tube inside its rim so the two end caps never overlap.
-      this.add(tube, x, -25, 0, pipeScale, top + 25 - TUBE_INSET);
-      this.add(rim, x, top - RIM_HEIGHT, 0, pipeScale, RIM_HEIGHT);
-      this.add(band, x, top - 22, 0, pipeScale, 4);
-      this.add(tube, x, bottom + TUBE_INSET, 0, pipeScale, FLOOR - bottom + 21 - TUBE_INSET);
-      this.add(rim, x, bottom, 0, pipeScale, RIM_HEIGHT);
-      this.add(band, x, bottom + 18, 0, pipeScale, 4);
+      this.addPipe(x, top, bottom, pipeScale);
     }
 
     if (!sim.hideBird) {
@@ -341,7 +407,7 @@ export class WorldRenderer {
       this.sprites.set(item.mesh, variants);
     }
     if (!variants.has(key)) {
-      const limit = item.mesh === terrain ? 2 : SPRITE_VARIANTS;
+      const limit = item.mesh === terrain || item.mesh === worldThemes[this.theme]?.get(terrain) ? 2 : SPRITE_VARIANTS;
       if (variants.size >= limit) variants.delete(variants.keys().next().value);
       variants.set(key, bakeMeshSprite(this.canvas.ownerDocument, item.mesh, sx, sy, sz));
     }
@@ -367,8 +433,9 @@ export class WorldRenderer {
     }
 
     const gradient = ctx.createLinearGradient(0, 0, 0, H);
-    gradient.addColorStop(0, '#66adca');
-    gradient.addColorStop(1, '#f2e8c2');
+    const [top, bottom] = skyColors[this.theme] ?? skyColors.classic;
+    gradient.addColorStop(0, top);
+    gradient.addColorStop(1, bottom);
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, width, H);
     for (const item of this.objects.slice(1).sort((a, b) => a.z - b.z)) this.paintSprite(ctx, item);

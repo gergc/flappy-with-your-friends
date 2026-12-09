@@ -15,6 +15,16 @@ public partial class FlappyAccount
 
     public int Accessories { get; set; }
 
+    public long Coins { get; set; }
+
+    public long CoinPipes { get; set; }
+
+    public string[] OwnedCosmetics { get; set; } = [];
+
+    public int EquippedCosmetics { get; set; }
+
+    public string Theme { get; set; } = Customization.ClassicTheme;
+
     public bool Admin { get; set; }
 
     public bool? Banned { get; set; }

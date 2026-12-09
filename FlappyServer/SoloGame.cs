@@ -150,6 +150,8 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
             long seed = Random.Shared.NextInt64(1L << 32);
             int startYOffset = Random.Shared.Next(-tuning.StartYSpread, tuning.StartYSpread + 1);
             int roundId = Interlocked.Increment(ref _nextRunId);
+            var coinAwardId = Guid.NewGuid();
+            var appearance = accounts.GetProfile(account);
             var sim = new GameSim(seed, tuning) { StartYOffset = startYOffset, WideViewport = true };
             sim.Reset();
             await SendAsync(socket, new { type = "soloStart", roundId, seed, tuning, startYOffset }, lifetime.Token);
@@ -239,7 +241,7 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
                         RetireRun(run, terminalJson: null);
                         return;
                     }
-                    var result = SaveResult(sim, join.Difficulty, account, name);
+                    var result = SaveResult(sim, join.Difficulty, account, name, coinAwardId);
                     var terminal = JsonSerializer.Serialize(new { type = "soloResult", state = Capture(), result }, Protocol.Json);
                     await SendAsync(socket, terminal, lifetime.Token);
                     // The observer view ends on the same terminal frame the player got.
@@ -270,9 +272,10 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
             {
                 RoundId = roundId, Frame = sim.Frame, ServerTimeMs = Environment.TickCount64,
                 Course = sim.CaptureCourse(),
-                Players = [new(0, name ?? "", Skins.DefaultId, sim.WorldX, sim.BirdY, sim.BirdV, sim.BirdAngle,
+                Players = [new(0, name ?? "", appearance?.Skin ?? Skins.DefaultId, sim.WorldX, sim.BirdY, sim.BirdV, sim.BirdAngle,
                     sim.Score, sim.State == GameSim.Phase.Dead ? sim.Frame : null,
-                    pending.TryPeek(out var next) ? next.Seq - 1 : lastReceived, sim.Impact, FlapFrame: flapFrame)],
+                    pending.TryPeek(out var next) ? next.Seq - 1 : lastReceived, sim.Impact, Admin: appearance?.Admin == true,
+                    FlapFrame: flapFrame, Accessories: appearance?.VisibleAccessories ?? BirdAccessory.None)],
             };
         }
         catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException)
@@ -297,12 +300,12 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
         name is { Length: 9 } && name.StartsWith("Bird", StringComparison.Ordinal)
             && name.AsSpan(4).IndexOfAnyExceptInRange('0', '9') < 0 ? name : null;
 
-    private object SaveResult(GameSim sim, string difficulty, string? account, string? name)
+    private object SaveResult(GameSim sim, string difficulty, string? account, string? name, Guid coinAwardId)
     {
         var mode = difficulty == "hard" ? Leaderboard.ScoreMode.SinglePlayerHard : Leaderboard.ScoreMode.SinglePlayerEasy;
         if (account is not null) leaderboard.Submit(account, sim.Score, mode);
         stats.RecordFlaps(name, sim.Flaps);
-        var award = accounts.AwardXp(account, sim.Score);
+        var award = accounts.AwardXp(account, sim.Score, sim.Score > 0 ? coinAwardId : null);
         var board = account is null ? null : new
         {
             best = leaderboard.Best(account, mode)?.Score,
@@ -315,6 +318,7 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
             progress = award is null ? null : new
             {
                 award.XpGained, award.LevelBefore, level = award.LevelAfter, award.XpIntoLevel, award.XpForNextLevel,
+                award.CoinsGained,
             },
         };
     }

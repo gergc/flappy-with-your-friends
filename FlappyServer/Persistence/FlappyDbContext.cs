@@ -14,6 +14,8 @@ public partial class FlappyDbContext : DbContext
 
     public virtual DbSet<FlappyAccount> FlappyAccounts { get; set; }
 
+    internal DbSet<CoinAwardReceipt> CoinAwardReceipts => Set<CoinAwardReceipt>();
+
     public virtual DbSet<FlappyChangelog> FlappyChangelogs { get; set; }
 
     public virtual DbSet<FlappyChat> FlappyChats { get; set; }
@@ -47,6 +49,14 @@ public partial class FlappyDbContext : DbContext
             entity.HasKey(e => e.Name).HasName("flappy_accounts_pkey");
 
             entity.ToTable("flappy_accounts");
+            entity.Property(e => e.Theme).HasDefaultValue(Customization.ClassicTheme);
+            entity.Property(e => e.OwnedCosmetics).HasDefaultValueSql("ARRAY[]::text[]");
+        });
+
+        modelBuilder.Entity<CoinAwardReceipt>(entity =>
+        {
+            entity.ToTable("flappy_coin_awards");
+            entity.Property(e => e.Id).ValueGeneratedNever();
         });
 
         modelBuilder.Entity<FlappyChangelog>(entity =>

@@ -108,6 +108,10 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         public int? ResultsFrame;
         public long LastSnapshotMs = startAtMs - CountdownLeadMs;
         public readonly Dictionary<int, Racer> Racers = new();
+        public readonly Dictionary<string, Guid> CoinAwardIds = new(StringComparer.OrdinalIgnoreCase);
+
+        public Guid? CoinAwardId(Client client) =>
+            client.AccountName is { } name && CoinAwardIds.TryGetValue(name, out var id) ? id : null;
     }
 
     private readonly record struct Input(int Seq, int Frame);
@@ -234,7 +238,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                         Spectator = _round is not null,
                         Level = profile?.Level,
                         Skin = profile?.Skin ?? Skins.DefaultId,
-                        Accessories = profile?.Accessories ?? BirdAccessory.None,
+                        Accessories = profile?.VisibleAccessories ?? BirdAccessory.None,
                         IsAdmin = profile?.Admin == true,
                         Wins = _stats?.GetUser(name)?.Wins ?? 0,
                         Competitive = _ranked,
@@ -468,6 +472,8 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             foreach (var player in players)
                 round.Racers.Add(player.Id, CreateRacer(round, player, fixedDifficulty: false));
         }
+        foreach (var player in players)
+            if (player.AccountName is { } name) round.CoinAwardIds.TryAdd(name, Guid.NewGuid());
         foreach (var client in _clients)
         {
             client.Score = 0;
@@ -510,7 +516,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 client.IsAdmin = profile.Admin;
                 client.Level = profile.Level;
                 client.Skin = profile.Skin;
-                client.Accessories = profile.Accessories;
+                client.Accessories = profile.VisibleAccessories;
             }
             BroadcastLobby();
             if (_round is { } round) Publish(round);
@@ -673,6 +679,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     {
         if (_round != round) return;
         var state = Capture(round);
+        var coinAwards = new Dictionary<GameOutbox, long>();
         if (quitter is not null)
         {
             foreach (var racer in round.Racers.Values)
@@ -687,11 +694,17 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             // run's pipes, and a win for whoever topped the board (ties
             // all count; a 0-0 round awards none).
             var top = round.Racers.Values.Count > 0 ? round.Racers.Values.Max(r => r.Sim.Score) : 0;
+            var earnsCoins = top > 0 && round.Racers.Count >= Protocol.MinPlayers;
             foreach (var racer in round.Racers.Values)
             {
                 var client = racer.Client;
-                var award = accounts.AwardXp(client.AccountName, racer.Sim.Score);
-                if (award is not null) client.Level = award.LevelAfter;
+                var award = accounts.AwardXp(client.AccountName, racer.Sim.Score,
+                    earnsCoins ? round.CoinAwardId(client) : null, multiplayer: true);
+                if (award is not null)
+                {
+                    client.Level = award.LevelAfter;
+                    if (award.CoinsGained > 0) coinAwards[client.Outbox] = award.CoinsGained;
+                }
                 _stats?.RecordRound(client.Name, racer.Sim.Score, top > 0 && racer.Sim.Score == top);
                 if (client.AccountName is not null && racer.Sim.Score > client.PrevBest)
                     client.NewBest = true;
@@ -701,7 +714,14 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         {
             // Endurance: the crew shares one run — everyone gets the round,
             // nobody gets pipes or a win from it.
-            foreach (var member in round.Team) _stats?.RecordRound(member.Name, 0, false);
+            foreach (var member in round.Team)
+            {
+                _stats?.RecordRound(member.Name, 0, false);
+                if (round.Team.Count < Protocol.MinPlayers || round.Shared.Sim.Score == 0) continue;
+                var award = accounts.AwardXp(member.AccountName, round.Shared.Sim.Score, round.CoinAwardId(member),
+                    multiplayer: true, earnsXp: false);
+                if (award is { CoinsGained: > 0 }) coinAwards[member.Outbox] = award.CoinsGained;
+            }
         }
 
         var rankedRecord = _ranked ? UpdateCompetitiveRatings(round, quitter) : null;
@@ -721,10 +741,16 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         var publicResult = Protocol.Serialize(result);
         foreach (var peer in AllOutboxes())
         {
+            result.CoinsGained = coinAwards.TryGetValue(peer, out var coins) ? coins : null;
             if (rankedRecord is { } ranked && (peer == ranked.One.Outbox || peer == ranked.Two.Outbox))
             {
                 result.RankedRecord = peer == ranked.One.Outbox ? ranked.Record
                     : new(ranked.Record.Losses, ranked.Record.Wins);
+                peer.Control(Protocol.Serialize(result), roundBoundary: true);
+            }
+            else if (result.CoinsGained is not null)
+            {
+                result.RankedRecord = null;
                 peer.Control(Protocol.Serialize(result), roundBoundary: true);
             }
             else peer.Control(publicResult, roundBoundary: true);

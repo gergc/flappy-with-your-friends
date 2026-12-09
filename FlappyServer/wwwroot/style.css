@@ -453,24 +453,71 @@ button.stat-plate:disabled { cursor: default; }
 }
 #xp-text { font: 700 12px "Segoe UI", sans-serif; color: #5b3c10; white-space: nowrap; }
 
-/* ---------- bird skins ---------- */
-#skins-hint { margin: 10px 0; font-size: 14px; font-weight: 650; }
-#skin-list {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 124px), 1fr)); gap: 10px;
+/* ---------- customization ---------- */
+#customization .menu-heading { margin-bottom: 10px; }
+.customization-balance {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px;
+  padding: 7px 10px; margin-bottom: 10px; border-radius: 9px;
+  background: #fff3d3; border: 1px solid #bf905a; color: #533916;
+  font-size: 12px; font-weight: 650;
+}
+#coin-balance, .result-coins {
+  width: fit-content; border-radius: 16px; padding: 3px 9px;
+  border: 1px solid #bd841d; background: #ffdf7b; color: #503510;
+  font-weight: 800; white-space: nowrap;
+}
+.result-coins { margin: 8px auto; }
+.customization-preview {
+  position: relative; overflow: hidden; border: 2px solid #795222;
+  border-radius: 13px; background: #527e96;
+}
+#customization-preview { display: block; width: 100%; height: auto; }
+.customization-preview-caption {
+  position: absolute; inset: auto 0 0; min-height: 38px; padding: 4px 9px;
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+  color: #fff6dc; background: #262736e8; font-size: 13px; font-weight: 750;
+}
+.customization-preview-caption .menu-button { min-height: 28px; padding: 3px 8px; }
+#customization-tabs {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px;
+  margin: 12px 0 8px;
+}
+#customization-tabs .menu-button { padding-inline: 3px; }
+#customization-hint, #customization-status {
+  width: fit-content; margin: 5px 0 9px; padding: 3px 6px; border-radius: 5px;
+  background: #fff3d3; color: #533916; font-size: 12px; font-weight: 650;
+}
+#customization-status:empty { display: none; }
+#customization-items {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 130px), 1fr)); gap: 10px;
 }
 .skin-card {
-  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
   background: linear-gradient(#fffbe8, #ffe9b8);
   border: 3px solid #a85a10; border-radius: 14px;
   box-shadow: 0 4px 0 #a85a10, 0 8px 14px rgba(0,0,0,.25), inset 0 2px 3px rgba(255,255,255,.8);
-  padding: 14px 12px 12px;
+  padding: 10px 7px 11px;
 }
 .skin-card.equipped { border-color: #ff9d2e; background: linear-gradient(#fff6dd, #ffedc2); }
-.skin-card.equipped button:disabled { filter: grayscale(1); }
 .skin-card.locked { border-color: #987756; background: linear-gradient(#fff8eb, #f2dfc4); }
 .skin-card canvas { width: 72px; height: 72px; }
 .skin-name { font: 800 15px "Segoe UI", sans-serif; color: #5b3c10; text-align: center; }
 .skin-state { font: 600 12px "Segoe UI", sans-serif; color: rgba(91,60,16,.7); text-align: center; min-height: 16px; }
+.cosmetic-actions {
+  display: flex; justify-content: center; flex-wrap: wrap; gap: 5px;
+  margin-top: auto; padding-bottom: 3px;
+}
+.cosmetic-actions .menu-button { min-height: 32px; padding: 4px 6px; }
+#menu[data-theme="night-flight"] {
+  background: linear-gradient(#142344, #6876a7);
+}
+#menu[data-theme="golden-hour"] {
+  background: linear-gradient(#745186, #ffc48d);
+}
+#menu[data-theme="night-flight"] #menu-content > section > .menu-heading h2,
+#menu[data-theme="night-flight"] .byline {
+  color: #fff3d3; text-shadow: 0 1px 4px #142344;
+}
 
 /* ---------- admin menu ---------- */
 #admin {

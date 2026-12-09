@@ -225,6 +225,7 @@ public static class Protocol
         public int NextRoundInMs { get; set; }
         public int? ForfeitedPlayerId { get; set; }
         public HeadToHead? RankedRecord { get; set; }
+        public long? CoinsGained { get; set; }
     }
     public class ErrorMsg : Message
     {
