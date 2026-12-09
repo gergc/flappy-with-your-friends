@@ -45,6 +45,7 @@ let myReady = false;
 // True while I'm in the spectator slot: watching the round live, no ready-up,
 // "Join next game" is my play path. Travels with the lobby snapshot.
 let mySpectating = false;
+let adminObserverId = null;
 const ghosts = new Map();
 let round = null;
 let clock = null;
@@ -434,7 +435,7 @@ async function renderSkins() {
 let adminOrigin = 'menu';
 const openAdmin = initAdmin({
   showAdmin: () => {
-    adminOrigin = screen;
+    if (titleViews.has(screen)) adminOrigin = screen;
     show('admin');
     $('btn-admin-back').focus();
   },
@@ -443,8 +444,14 @@ const openAdmin = initAdmin({
     $('btn-admin').focus({ preventScroll: true });
   },
   accountEdited: name => { if (accountName === name) refreshAccount(); },
+  spectate: game => {
+    if (!myAdmin || !accountName) return;
+    audio.init().then(() => { audio.resume(); applyVolumes(); });
+    myName = accountName;
+    startMP(game.ranked, null, game.id);
+  },
 });
-$('btn-admin').addEventListener('click', openAdmin);
+$('btn-admin').addEventListener('click', () => openAdmin());
 
 // ---------- leaderboard ----------
 const leaderboardButtons = [...$('lb-categories').querySelectorAll('button')];
@@ -569,7 +576,8 @@ let profileOpener;
 async function openProfile(name) {
   name = (name || '').trim();
   if (!name) return;
-  profileOrigin = titleViews.has(screen) ? screen : 'menu';
+  profileOrigin = adminObserverId ? 'admin-games' : titleViews.has(screen) ? screen : 'menu';
+  if (adminObserverId) closeGame();
   profileOpener = document.activeElement;
   show('profile');
   $('btn-profile-back').focus();
@@ -645,7 +653,8 @@ function renderProfile(d) {
   }
 }
 $('btn-profile-back').addEventListener('click', () => {
-  restoreTitleView(profileOrigin);
+  if (profileOrigin === 'admin-games') returnToAdminGames();
+  else restoreTitleView(profileOrigin);
   if (profileOpener?.isConnected && !$('menu').hidden) profileOpener.focus({ preventScroll: true });
 });
 
@@ -855,9 +864,10 @@ function startSP(difficulty = 'easy') {
   audio.setGameplay(level);
 }
 
-function startMP(ranked = false, lobby = null) {
+function startMP(ranked = false, lobby = null, observerId = null) {
   mp = true;
   rankedTrack = ranked;
+  adminObserverId = observerId;
   round = null;
   myPlayerId = null;
   clock = new ServerClock();
@@ -865,17 +875,17 @@ function startMP(ranked = false, lobby = null) {
   nextPingAt = 0;
   roundStarted = false;
   myReady = false;
-  mySpectating = false;
+  mySpectating = !!adminObserverId;
   ghosts.clear();
   lastLobbyPlayers = [];
   lobbyMode = null;
   lobbyHost = null;
   lobbyMinPlayers = 2;
   rosterDirty = false;
-  searchingMatch = rankedTrack;   // competitive: the matchmaker places me; overlay rides until then
+  searchingMatch = rankedTrack && !adminObserverId;
   compRoundOver = false;
-  $('matchmaking').hidden = !rankedTrack;
-  if (rankedTrack) {
+  $('matchmaking').hidden = !searchingMatch;
+  if (searchingMatch) {
     $('matchmaking-hint').textContent = 'Searching for opponents near your rating…';
     $('matchmaking-detail').textContent = '';
   }
@@ -895,8 +905,9 @@ function startMP(ranked = false, lobby = null) {
 function connect(lobby) {
   ws?.close();
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-  const track = rankedTrack ? '?track=ranked' : '';
-  const socket = ws = new WebSocket(proto + location.host + '/ws' + track);
+  const path = adminObserverId ? '/ws/admin/spectate?' + new URLSearchParams({ id: adminObserverId })
+    : rankedTrack ? '/ws?track=ranked' : '/ws';
+  const socket = ws = new WebSocket(proto + location.host + path);
   const requestedId = lobby?.id;
   socket.onopen = () => {
     if (ws !== socket) return;
@@ -913,11 +924,15 @@ function connect(lobby) {
     // (the lobby is over). The results screen is the exit — don't paint this
     // as a lost connection.
     if (compRoundOver) return;
-    returnToMultiplayer('Connection lost. Rejoin the lobby to play again.');
+    returnToMultiplayer(adminObserverId ? 'That lobby closed or could not be reached.'
+      : 'Connection lost. Rejoin the lobby to play again.');
   };
 }
 
-function send(obj) { if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj)); }
+function send(obj) {
+  if (adminObserverId && obj.type !== 'join' && obj.type !== 'ping') return;
+  if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(obj));
+}
 
 function handleMessage(m, requestedId) {
   const now = performance.now();
@@ -957,7 +972,7 @@ function handleMessage(m, requestedId) {
         myAdmin = mine.admin;
         applyAccountUI();
       }
-      mySpectating = !!mine?.spectator;
+      mySpectating = !!adminObserverId || !!mine?.spectator;
       myReady = !!mine?.ready;
       renderPlayerList($('roster'), mergeLiveScores(m.players.filter(p => !p.spectator)));
       if ($('sidebar').hidden && screen === 'game') {
@@ -1020,7 +1035,7 @@ function handleMessage(m, requestedId) {
       refreshCrew();
       break;
     case 'flapSound':
-      if (round?.id === m.roundId && !round.finished) audio.quack();
+      if (round?.id === m.roundId && !round.finished) audio.quack(true);
       break;
     case 'pong': {
       const sent = pendingPings.get(m.t);
@@ -1039,7 +1054,7 @@ function handleMessage(m, requestedId) {
       renderResults(m.standings);
       refreshModeControls();
       refreshCrew();
-      creditRoundXp();
+      if (!adminObserverId) creditRoundXp();
       break;
     case 'error':
       returnToMultiplayer(m.reason || 'Server error.',
@@ -1186,11 +1201,11 @@ function refreshReadyup() {
   // toggle for a same-shaped "Join next game" button in the same slot.
   $('btn-readyup').hidden = mySpectating;
   $('btn-spectate').hidden = mySpectating;
-  $('btn-join-next-ru').hidden = !mySpectating;
+  $('btn-join-next-ru').hidden = !mySpectating || !!adminObserverId;
   // Admins keep the red Force Start button whatever their slot: pressing it
   // pulls them into the round and starts it for everyone.
-  $('btn-force-start-ru').hidden = !myAdmin;
-  $('readyup-hint').textContent = mySpectating
+  $('btn-force-start-ru').hidden = !myAdmin || !!adminObserverId;
+  $('readyup-hint').textContent = adminObserverId ? 'Watching this lobby. The round will appear when it starts.' : mySpectating
     ? 'You’re spectating — hit “Join next game” to fly the next round.'
     : myReady ? waitingForPlayers(eligiblePlayers().length) || 'Waiting for other players to ready up.'
     : rankedTrack ? 'Competitive race: every round moves your bird rating (Glicko 2).'
@@ -1209,7 +1224,7 @@ function refreshModeControls() {
     // The Competitive track has exactly one mode (Race) — the picker would
     // only confuse, so the whole Mode control steps aside there.
     const label = picker.closest('label');
-    if (label) label.hidden = rankedTrack;
+    if (label) label.hidden = rankedTrack || !!adminObserverId;
     picker.value = lobbyMode;
     picker.disabled = rankedTrack || lobbyHost !== myPlayerId || !!round && !round.finished;
   }
@@ -1217,6 +1232,11 @@ function refreshModeControls() {
 
 function refreshModeLabel() {
   const label = $('game-mode');
+  const exit = adminObserverId ? 'Back to Active Games' : 'Main Menu';
+  $('btn-menu').textContent = adminObserverId ? exit : 'Menu';
+  $('btn-menu').title = adminObserverId ? exit : 'Back to menu';
+  $('btn-readyup-menu').textContent = exit;
+  $('btn-results-menu').textContent = exit;
   if (!mp) {
     label.textContent = sim.hardSolo ? 'Single - Hard' : 'Single - Easy';
     return;
@@ -1225,7 +1245,8 @@ function refreshModeLabel() {
   const text = rankedTrack ? 'Competitive - Race'
     : mode === ENDURANCE ? 'Unranked - Endurance Co-op'
     : mode === 'race' ? 'Unranked - Race' : '';
-  if (label.textContent !== text) label.textContent = text;
+  const display = adminObserverId ? ['Spectating', text].filter(Boolean).join(' · ') : text;
+  if (label.textContent !== display) label.textContent = display;
 }
 
 function refreshCrew() {
@@ -1344,25 +1365,31 @@ function renderResults(standings) {
 // waiting for whom, like the ready-up screen always has.
 function stampResultsReady() {
   if ($('results').hidden) return;
-  if (rankedTrack) {
+  if (rankedTrack || adminObserverId) {
     // Competitive: the round is over and the lobby is being dissolved (the
     // server closes the sockets). The ready-up/spectate controls make no
     // sense here — the results screen becomes the two exits instead.
     $('btn-ready').hidden = true;
     $('btn-spectate-rs').hidden = true;
     $('btn-join-next-rs').hidden = true;
-    $('btn-settings-rs').hidden = true;
+    $('btn-settings-rs').hidden = !adminObserverId;
     $('btn-force-start-rs').hidden = true;
-    $('btn-results-menu').hidden = true;
-    $('btn-comp-requeue').hidden = false;
-    $('btn-comp-menu').hidden = false;
-    $('results-hint').textContent = 'This lobby is over — requeue to search for a new opponent, or head back to the menu.';
+    $('btn-results-menu').hidden = !adminObserverId;
+    $('btn-comp-requeue').hidden = !!adminObserverId;
+    $('btn-comp-menu').hidden = !!adminObserverId;
+    $('results-hint').textContent = adminObserverId
+      ? rankedTrack ? 'This ranked lobby has ended.' : 'Watching this lobby. The next round will appear here.'
+      : 'This lobby is over — requeue to search for a new opponent, or head back to the menu.';
     for (const li of $('standings').children) {
       const st = li.querySelector('.ru-status');
       if (st) st.hidden = true;   // no ready state exists in a finished lobby
     }
     return;
   }
+  $('btn-settings-rs').hidden = false;
+  $('btn-results-menu').hidden = false;
+  $('btn-comp-requeue').hidden = true;
+  $('btn-comp-menu').hidden = true;
   updateReadyButtons();
   $('btn-ready').hidden = mySpectating;
   $('btn-spectate-rs').hidden = mySpectating;
@@ -1471,18 +1498,34 @@ function submitSpScore() {
 function closeGame() {
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
   searchingMatch = false;
+  adminObserverId = null;
   mp = false; sim = null; round = null;
 }
 
 function leaveToMenu() {
+  if (adminObserverId) {
+    returnToAdminGames();
+    return;
+  }
   closeGame();
   show('menu');
   if (audio.ctx) audio.setTrack('title');
 }
 
 function returnToMultiplayer(message = '', retryLobby = null) {
+  if (adminObserverId) {
+    returnToAdminGames(message);
+    return;
+  }
   closeGame();
   openMultiplayer(message, retryLobby);
+}
+
+function returnToAdminGames(message = '') {
+  closeGame();
+  openAdmin('games', message);
+  $('btn-admin-games').focus({ preventScroll: true });
+  if (audio.ctx) audio.setTrack('title');
 }
 
 // ---------- input ----------
@@ -1720,7 +1763,7 @@ function loop(now) {
   }
   else if (mp && watching && $('results').hidden) {
     const who = leader ? `Spectating ${leader.name}… ` : '';
-    overlay = mySpectating
+    overlay = adminObserverId ? who.trim() : mySpectating
       ? who + 'hit “Join next game” to fly the next round'
       : who + (!round.spectating ? '(tap or SPACE to ready up)' : '');
   }
@@ -1730,7 +1773,7 @@ function loop(now) {
   // The spectator's live-round control: the centered float. It stands in for
   // the ready-up / results overlays' own copies, so it hides whenever either
   // overlay is up (that copy is the visible one). Players never see it.
-  $('btn-join-next').hidden = !mp || !mySpectating || !$('readyup').hidden || !$('results').hidden;
+  $('btn-join-next').hidden = !mp || !mySpectating || !!adminObserverId || !$('readyup').hidden || !$('results').hidden;
   sim.hideBird = round?.endurance ? !shared : mp && (round?.spectating ?? mySpectating);
 
   const s = cv.width / viewW;
@@ -1826,7 +1869,6 @@ $('btn-skins').addEventListener('click', () => {
   } else openAuth();
 });
 $('btn-lb').addEventListener('click', () => showLeaderboard('all'));
-$('btn-rank-lb').addEventListener('click', () => showLeaderboard('competitive'));
 for (const id of ['btn-sp-back', 'btn-mp-back', 'btn-skins-back', 'btn-lb-back'])
   $(id).addEventListener('click', backToMainMenu);
 
@@ -1982,16 +2024,34 @@ applyLiveSetting();
 // Silences just the flap quack — music and the other sfx keep playing.
 // Persisted like the FPS setting; the gate lives in AudioEngine.quack().
 const FLAP_KEY = 'fwyf-flap-sounds';
+const OTHER_FLAP_KEY = 'fwyf-other-flap-sounds';
 let flapSoundsEnabled = true;
 try { flapSoundsEnabled = localStorage.getItem(FLAP_KEY) !== '0'; } catch { }
+function loadOtherFlapSetting() {
+  try {
+    const stored = localStorage.getItem(OTHER_FLAP_KEY);
+    if (stored !== null) return stored !== '0';
+  } catch { }
+  return flapSoundsEnabled;   // Older clients used one toggle for both sounds.
+}
+let otherFlapSoundsEnabled = loadOtherFlapSetting();
 function applyFlapSetting() {
   $('flap-toggle').textContent = flapSoundsEnabled ? 'On' : 'Off';
   $('flap-toggle').setAttribute('aria-pressed', String(flapSoundsEnabled));
+  $('other-flap-toggle').textContent = otherFlapSoundsEnabled ? 'On' : 'Off';
+  $('other-flap-toggle').setAttribute('aria-pressed', String(otherFlapSoundsEnabled));
   audio.setFlapMuted(!flapSoundsEnabled);
+  audio.setOtherFlapMuted(!otherFlapSoundsEnabled);
 }
 $('flap-toggle').addEventListener('click', () => {
   flapSoundsEnabled = !flapSoundsEnabled;
-  try { localStorage.setItem(FLAP_KEY, flapSoundsEnabled ? '1' : '0'); } catch { }
+  persistLocalSettings();
+  applyFlapSetting();
+  pushSettings();
+});
+$('other-flap-toggle').addEventListener('click', () => {
+  otherFlapSoundsEnabled = !otherFlapSoundsEnabled;
+  persistLocalSettings();
   applyFlapSetting();
   pushSettings();
 });
@@ -2008,7 +2068,7 @@ function currentSettings() {
   return {
     music: vols.music, sfx: vols.sfx,
     fps: fpsEnabled, liveScores: liveScoreEnabled,
-    flapSounds: flapSoundsEnabled, muted,
+    flapSounds: flapSoundsEnabled, otherFlapSounds: otherFlapSoundsEnabled, muted,
   };
 }
 function persistLocalSettings() {
@@ -2017,6 +2077,7 @@ function persistLocalSettings() {
     localStorage.setItem(FPS_KEY, fpsEnabled ? '1' : '0');
     localStorage.setItem(LIVE_KEY, liveScoreEnabled ? '1' : '0');
     localStorage.setItem(FLAP_KEY, flapSoundsEnabled ? '1' : '0');
+    localStorage.setItem(OTHER_FLAP_KEY, otherFlapSoundsEnabled ? '1' : '0');
     localStorage.setItem(MUTE_KEY, muted ? '1' : '0');
   } catch { }
 }
@@ -2042,6 +2103,7 @@ function applyRemoteSettings(d) {
   fpsEnabled = d.fps !== false;
   liveScoreEnabled = d.liveScores !== false;
   flapSoundsEnabled = d.flapSounds !== false;
+  otherFlapSoundsEnabled = typeof d.otherFlapSounds === 'boolean' ? d.otherFlapSounds : flapSoundsEnabled;
   muted = d.muted === true;
   persistLocalSettings();
   applyVolumes(); applyFpsSetting(); applyLiveSetting(); applyFlapSetting(); applyMute();
@@ -2059,6 +2121,7 @@ function restoreLocalSettings() {
   try { fpsEnabled = localStorage.getItem(FPS_KEY) !== '0'; } catch { }
   try { liveScoreEnabled = localStorage.getItem(LIVE_KEY) !== '0'; } catch { }
   try { flapSoundsEnabled = localStorage.getItem(FLAP_KEY) !== '0'; } catch { }
+  otherFlapSoundsEnabled = loadOtherFlapSetting();
   try { muted = localStorage.getItem(MUTE_KEY) === '1'; } catch { }
   applyVolumes(); applyFpsSetting(); applyLiveSetting(); applyFlapSetting(); applyMute();
 }

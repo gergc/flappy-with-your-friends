@@ -13,7 +13,7 @@ internal static class PostgresMigrationTests
         directory.Write("gameplay.json", """{"race":{"startSpeed":230}}""");
         directory.Write("leaderboard.json", """[{"Name":"Matt","Score":7}]""");
         directory.Write("ratings.json", """[{"Name":"Matt","Rating":1600,"Games":2}]""");
-        directory.Write("settings.json", """{"Matt":{"Music":40}}""");
+        directory.Write("settings.json", """{"Matt":{"Music":40,"FlapSounds":false}}""");
 
         string token;
         using (var storage = new PostgresStorage(connectionString))
@@ -60,7 +60,9 @@ internal static class PostgresMigrationTests
             ratings.ApplyRound("Matt", [(Glicko2State.Fresh, 1)]);
 
             var settings = new Settings(storage.Open("Settings", "settings.json"));
-            check(settings.Get("Matt") is { Music: 40, Fps: true }, "PostgreSQL imports settings with legacy defaults");
+            check(settings.Get("Matt") is { Music: 40, Fps: true, FlapSounds: false, OtherFlapSounds: false },
+                "PostgreSQL imports the old flap preference for both sound controls");
+            settings.Set("Matt", new Settings.Profile { Music = 40, FlapSounds = false, OtherFlapSounds = true });
         }
 
         using (var storage = new PostgresStorage(connectionString))
@@ -78,7 +80,7 @@ internal static class PostgresMigrationTests
                 "PostgreSQL reloads scores by mode");
             check(new Ratings(storage.Open("Ratings", "ratings.json")).Games("Matt") == 3,
                 "PostgreSQL reloads Competitive round results");
-            check(new Settings(storage.Open("Settings", "settings.json")).Get("Matt")?.Music == 40,
+            check(new Settings(storage.Open("Settings", "settings.json")).Get("Matt") is { Music: 40, FlapSounds: false, OtherFlapSounds: true },
                 "PostgreSQL reloads settings");
         }
     }

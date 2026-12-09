@@ -191,6 +191,9 @@ internal sealed class PostgresStorage : IDisposable
             player text PRIMARY KEY, "Music" integer NOT NULL, "Sfx" integer NOT NULL, "Fps" boolean NOT NULL,
             "LiveScores" boolean NOT NULL, "FlapSounds" boolean NOT NULL, "Muted" boolean NOT NULL
         );
+        ALTER TABLE flappy_settings ADD COLUMN IF NOT EXISTS "OtherFlapSounds" boolean;
+        UPDATE flappy_settings SET "OtherFlapSounds" = "FlapSounds" WHERE "OtherFlapSounds" IS NULL;
+        ALTER TABLE flappy_settings ALTER COLUMN "OtherFlapSounds" SET NOT NULL;
         CREATE TABLE IF NOT EXISTS flappy_gameplay (
             mode text PRIMARY KEY, "startSpeed" double precision NOT NULL, "maxSpeed" double precision NOT NULL,
             "speedGain" double precision NOT NULL, "pipesPerLevel" integer NOT NULL,

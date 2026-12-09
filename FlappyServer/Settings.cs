@@ -3,7 +3,8 @@ using System.Text.Json;
 namespace FlappyServer;
 
 /// <summary>
-/// Signed-in players can access their settings across devices through PostgreSQL.
+/// PostgreSQL stores signed-in players' settings, including separate controls
+/// for their own flap sounds and other players' flap sounds.
 /// </summary>
 public class Settings
 {
@@ -19,7 +20,15 @@ public class Settings
         public bool Fps { get; set; } = true;
         public bool LiveScores { get; set; } = true;
         public bool FlapSounds { get; set; } = true;
+        private bool? _otherFlapSounds;
+        public bool OtherFlapSounds
+        {
+            get => _otherFlapSounds ?? FlapSounds;
+            set => _otherFlapSounds = value;
+        }
         public bool Muted { get; set; }
+
+        internal void PreserveOtherFlapSounds(Profile previous) => _otherFlapSounds ??= previous._otherFlapSounds;
 
         /// <summary>Keep stored volumes inside the 0-100 the sliders allow.</summary>
         public Profile Clamped()
@@ -44,7 +53,7 @@ public class Settings
     }
 
     /// <summary>The account's settings; an account that never saved anything
-    /// gets fresh defaults (not stored — the file only holds real changes).</summary>
+    /// gets fresh defaults.</summary>
     public Profile Get(string name)
     {
         lock (_lock)
@@ -58,6 +67,8 @@ public class Settings
         var saved = (profile ?? new Profile()).Clamped();
         lock (_lock)
         {
+            if (profile is not null && _byName.TryGetValue(name, out var previous))
+                saved.PreserveOtherFlapSounds(previous);
             _byName[name] = saved;
             Save();
         }
@@ -71,6 +82,7 @@ public class Settings
         Fps = p.Fps,
         LiveScores = p.LiveScores,
         FlapSounds = p.FlapSounds,
+        OtherFlapSounds = p.OtherFlapSounds,
         Muted = p.Muted,
     };
 

@@ -22,6 +22,8 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
 
     private readonly object _gate = new();
     private readonly List<Client> _clients = new();
+    // Admin observers are subscribers only. They never enter the player collection.
+    private readonly List<GameOutbox> _observers = new();
     private readonly CrewRecords _records = records ?? new();
     private readonly Stats? _stats = stats;
     private readonly Ratings? _ratings = ratings;
@@ -134,10 +136,22 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     public int PlayerCount() { lock (_gate) return _clients.Count; }
 
     public sealed record LobbyStatus(string? Host, string Mode, int Players, bool InProgress, GameplayTuning Settings);
+    public sealed record AdminPlayer(string Name, bool Spectator);
+    public sealed record AdminGame(string Id, string Mode, bool Ranked, bool Private, bool InProgress, AdminPlayer[] Players);
 
     public LobbyStatus GetLobbyStatus()
     {
         lock (_gate) return new(Host()?.Name, _mode, _clients.Count, _round is not null, _round?.Tuning ?? CurrentTuning());
+    }
+
+    public AdminGame? DescribeForAdmin(string id, bool isPrivate = false)
+    {
+        lock (_gate)
+        {
+            if (_lobbyOver || _clients.Count == 0) return null;
+            return new(id, _mode, _ranked, isPrivate, _round is not null,
+                _clients.Select(client => new AdminPlayer(client.Name, client.Spectator)).ToArray());
+        }
     }
 
     private GameplayTuning CurrentTuning()
@@ -224,7 +238,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                     BroadcastLobby(client);
                     if (_round is { } round)
                     {
-                        SendStart(client, round);
+                        SendStart(outbox, round, client);
                         outbox.Publish(Protocol.Serialize(Capture(round)));
                     }
                 }
@@ -297,11 +311,82 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                     _clients.Remove(client);
                     if (_round is { } round) RemoveFromRound(round, client);
                     BroadcastLobby();
+                    if (_clients.Count == 0 && !_lobbyOver)
+                    {
+                        var closed = Protocol.Serialize(new Protocol.ErrorMsg { Reason = "That lobby has closed." });
+                        foreach (var observer in _observers)
+                        {
+                            observer.Control(closed, roundBoundary: true);
+                            observer.RequestClose();
+                        }
+                    }
                     TryStartRound();
                 }
                 log($"'{client.Name}' left. ({PlayerCount()} online)");
             }
             await writer;
+        }
+    }
+
+    public async Task ObserveAsync(WebSocket socket, string? accountName, CancellationToken requestAborted)
+    {
+        using var outbox = new GameOutbox(socket);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(requestAborted, outbox.Token);
+        Task? writer = null;
+        try
+        {
+            using var joinTimeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+            joinTimeout.CancelAfter(TimeSpan.FromSeconds(10));
+            var join = Protocol.Deserialize(await ReceiveTextAsync(socket, joinTimeout.Token) ?? "") as Protocol.JoinMsg;
+            var error = !accounts.IsAdmin(accountName) ? "Sign in as an admin."
+                : ValidateJoin(join, accountName, serverVersion, _ranked);
+            if (error is not null)
+            {
+                await SendErrorAsync(socket, error);
+                return;
+            }
+
+            bool admitted = false;
+            lock (_gate)
+            {
+                if (!_lobbyOver && _clients.Count > 0)
+                {
+                    _observers.Add(outbox);
+                    admitted = true;
+                    outbox.Control(Protocol.Serialize(new Protocol.JoinedMsg
+                    {
+                        PlayerId = 0, Version = Protocol.MultiplayerVersion,
+                    }), roundBoundary: false);
+                    outbox.Control(LobbySnapshot(), roundBoundary: false);
+                    if (_round is { } round)
+                    {
+                        SendStart(outbox, round);
+                        outbox.Publish(Protocol.Serialize(Capture(round)));
+                    }
+                }
+            }
+            if (!admitted)
+            {
+                await SendErrorAsync(socket, "That lobby has closed.");
+                return;
+            }
+
+            writer = outbox.WriteAsync();
+            while (await ReceiveTextAsync(socket, lifetime.Token) is { } line)
+            {
+                if (Protocol.Deserialize(line) is Protocol.PingMsg ping)
+                    outbox.Control(Protocol.Serialize(new Protocol.PongMsg
+                    {
+                        T = ping.T, ServerTimeMs = Environment.TickCount64,
+                    }), roundBoundary: false);
+            }
+        }
+        catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException) { }
+        finally
+        {
+            lock (_gate) _observers.Remove(outbox);
+            outbox.Stop();
+            if (writer is not null) await writer;
         }
     }
 
@@ -383,8 +468,9 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             client.Ready = false;
             client.NewBest = false;
             client.CompDelta = 0;
-            SendStart(client, round);
+            SendStart(client.Outbox, round, client);
         }
+        foreach (var observer in _observers) SendStart(observer, round);
         if (round.Shared is null)
         {
             // Race: snapshot each racer's all-time best BEFORE the round's
@@ -414,6 +500,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             foreach (var client in connected)
             {
                 client.IsAdmin = profile.Admin;
+                client.Level = profile.Level;
                 client.Skin = profile.Skin;
                 client.Accessories = profile.Accessories;
             }
@@ -437,16 +524,16 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         return new Racer(client, sim);
     }
 
-    private static void SendStart(Client client, Round round)
+    private static void SendStart(GameOutbox outbox, Round round, Client? client = null)
     {
-        round.Racers.TryGetValue(client.Id, out var racer);
-        Send(client, new Protocol.RoundStartMsg
+        var racer = client is null ? null : round.Racers.GetValueOrDefault(client.Id);
+        outbox.Control(Protocol.Serialize(new Protocol.RoundStartMsg
         {
             RoundId = round.Id, Mode = round.Mode, Tuning = round.Tuning, Seed = round.Seed, StartAtMs = round.StartAtMs,
             ServerTimeMs = Environment.TickCount64,
-            Spectating = round.Shared is null ? racer is null : !round.Team.Contains(client),
+            Spectating = client is null || (round.Shared is null ? racer is null : !round.Team.Contains(client)),
             StartYOffset = (int)((round.Shared ?? racer)?.Sim.StartYOffset ?? 0),
-        }, roundBoundary: true);
+        }), roundBoundary: true);
     }
 
     private void ReceiveFlap(Client client, Protocol.FlapMsg flap)
@@ -515,7 +602,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
 
         _round = null;
         var canceled = Protocol.Serialize(new Protocol.RoundCanceledMsg { RoundId = round.Id });
-        foreach (var peer in _clients) peer.Outbox.Control(canceled, roundBoundary: true);
+        foreach (var peer in AllOutboxes()) peer.Control(canceled, roundBoundary: true);
     }
 
     private async Task RunRoundAsync(Round round)
@@ -592,7 +679,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             {
                 State = state, Standings = standings, NextRoundInMs = 8000,
             });
-            foreach (var client in _clients) client.Outbox.Control(result, roundBoundary: true);
+            foreach (var peer in AllOutboxes()) peer.Control(result, roundBoundary: true);
             log("Round over. " + string.Join(", ", standings.Select(p => $"{p.Name}: {p.Score}")));
             _round = null;
             if (_ranked)
@@ -604,7 +691,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 // outbox flushes the result first, then closes each socket;
                 // the emptied lobby is retired by the matchmaker.
                 _lobbyOver = true;
-                foreach (var client in _clients) client.Outbox.RequestClose();
+                foreach (var peer in AllOutboxes()) peer.RequestClose();
             }
             else
             {
@@ -662,8 +749,8 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 pilot.Flaps += flaps;
                 _stats?.RecordFlaps(pilot.Name, flaps);
                 var sound = Protocol.Serialize(new Protocol.FlapSoundMsg { RoundId = round.Id });
-                foreach (var peer in _clients)
-                    if (peer.Id != pilot.Id) peer.Outbox.PlaySound(sound);
+                foreach (var peer in AllOutboxes())
+                    if (peer != pilot.Outbox) peer.PlaySound(sound);
             }
 
             racer.Sim.Step();
@@ -705,20 +792,26 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private void Publish(Round round)
     {
         var json = Protocol.Serialize(Capture(round));
-        foreach (var client in _clients) client.Outbox.Publish(json);
+        foreach (var peer in AllOutboxes()) peer.Publish(json);
     }
 
-    private void BroadcastLobby(Client? newcomer = null)
-    {
-        var json = Protocol.Serialize(new Protocol.LobbyMsg
+    // All callers enumerate this inside the hub lock.
+    private IEnumerable<GameOutbox> AllOutboxes() => _clients.Select(client => client.Outbox).Concat(_observers);
+
+    private string LobbySnapshot() => Protocol.Serialize(new Protocol.LobbyMsg
         {
             Mode = _mode, HostId = Host()?.Id, Players = _clients.Select(c => c.Info()).ToList(),
         });
+
+    private void BroadcastLobby(Client? newcomer = null)
+    {
+        var json = LobbySnapshot();
         foreach (var client in _clients)
         {
             if (client == newcomer) client.Outbox.Control(json, roundBoundary: false);
             else client.Outbox.Lobby(json);
         }
+        foreach (var observer in _observers) observer.Lobby(json);
     }
 
     private static void Send(Client client, Protocol.Message message, bool roundBoundary = false) =>

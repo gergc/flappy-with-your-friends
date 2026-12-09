@@ -76,6 +76,7 @@ public class Accounts
     // climb gets steadily longer. A run's XP grows superlinearly with the
     // score, so longer runs are worth distinctly more than several short ones.
     public const int MaxLevel = 999;
+    public const long MaxEditableXp = 9_007_199_254_740_991; // Largest integer the browser can edit exactly.
 
     /// <summary>XP needed to go from `level` to `level + 1`.</summary>
     public static long XpToNext(int level) => 100 + 50L * Math.Clamp(level, 0, MaxLevel);
@@ -270,19 +271,29 @@ public class Accounts
     public const BirdAccessory AvailableAccessories =
         BirdAccessory.DetroitCap | BirdAccessory.MagicWand | BirdAccessory.Liopleurodon;
 
-    public Profile? UpdateUser(string? name, bool grantAdmin, BirdAccessory accessories)
+    public Profile? UpdateUser(string? name, bool grantAdmin, BirdAccessory accessories, long? xp = null)
     {
         lock (_lock)
         {
             if (!_accounts.TryGetValue(CleanName(name), out var account)) return null;
             var oldAccessories = account.Accessories;
             var oldAdmin = account.Admin;
+            var oldXp = account.Xp;
+            var oldSkin = account.Skin;
             account.Accessories = accessories;
             account.Admin |= grantAdmin;
+            if (xp is { } total)
+            {
+                account.Xp = total;
+                if (Skins.Find(account.Skin) is { } skin && skin.UnlockLevel > LevelForXp(total))
+                    account.Skin = Skins.DefaultId;
+            }
             if (!Save())
             {
                 account.Accessories = oldAccessories;
                 account.Admin = oldAdmin;
+                account.Xp = oldXp;
+                account.Skin = oldSkin;
                 throw new IOException("Could not save changes to the account.");
             }
             return MakeProfile(account);
