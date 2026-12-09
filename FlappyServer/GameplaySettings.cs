@@ -12,6 +12,8 @@ public sealed class GameplaySettings
     {
         ["easy"] = GameplayTuning.Easy, ["hard"] = GameplayTuning.Hard,
         [Protocol.Race] = GameplayTuning.Race, [Protocol.Endurance] = GameplayTuning.Endurance,
+        // Competitive starts on the Race tuning; admins can diverge it.
+        [Protocol.Competitive] = GameplayTuning.Race,
     };
 
     public sealed record Field(string Key, string Label, string Group, double Min, double Max, bool Integer, bool Ramp);
@@ -75,6 +77,8 @@ public sealed class GameplaySettings
             if (tuning.MaxSpeed < tuning.StartSpeed) return "Maximum speed must be at least the starting speed.";
             if (tuning.MinGap > tuning.StartGap) return "Minimum gap must be at most the starting gap.";
             if (tuning.MinSpacing > tuning.StartSpacing) return "Minimum spacing must be at most the starting spacing.";
+            if (tuning.MinGapShift > 0 && tuning.MaxGapShift > 0 && tuning.MinGapShift > tuning.MaxGapShift)
+                return "Minimum gap center shift must not exceed the maximum gap center shift.";
         }
         if (tuning.StartGap + 2 * tuning.PipeMargin > GameSim.WorldHeight - GameSim.GroundHeight)
             return "The starting gap and both pipe margins must fit above the ground.";

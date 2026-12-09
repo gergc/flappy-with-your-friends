@@ -13,7 +13,7 @@ export const PHASE = { Ready: 0, Countdown: 1, Playing: 2, Dead: 3 };
 const MULTIPLAYER_PIPE_HISTORY = 1600;
 const DEFAULT_TUNING = Object.freeze({
   startSpeed: PIPE_SPEED, maxSpeed: PIPE_SPEED * 1.8, speedGain: 8, pipesPerLevel: 4,
-  startGap: PIPE_GAP, minGap: 110, gapReduction: 8, pipeMargin: 60, maxGapShift: 0, pipeWidth: PIPE_W,
+  startGap: PIPE_GAP, minGap: 110, gapReduction: 8, pipeMargin: 60, maxGapShift: 0, minGapShift: 0, pipeWidth: PIPE_W,
   startSpacing: PIPE_SPACING, minSpacing: 330, spacingReduction: 10, firstPipeLead: 40,
   gravity: GRAV, flapStrength: -FLAP, maxFallSpeed: TERM, birdX: BIRD_X, startY: H / 2 - 40, startYSpread: 0,
 });
@@ -182,24 +182,50 @@ export class Sim {
     this.state = PHASE.Dead;
   }
 
+  // mulberry32. Store its state so a checkpoint can resume the pipe stream.
+  nextRandom() {
+    this.rngState = (this.rngState + 0x6D2B79F5) | 0;
+    let t = Math.imul(this.rngState ^ this.rngState >>> 15, 1 | this.rngState);
+    t ^= t + Math.imul(t ^ t >>> 7, 61 | t);
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  }
+
   addPipe(x) {
     const { pipeMargin: margin, maxGapShift } = this.tuning;
     const gap = this.gapSize();
     let minY = margin;
     let maxY = H - GROUND - margin - gap;
     const previous = this.pipes.at(-1);
-    if (maxGapShift > 0 && previous) {
+    // The previous opening's center, corrected for the gap's shrinkage:
+    // the anchor both gap-shift constraints are measured against.
+    const alignedY = previous ? previous.GapY + (previous.Gap - gap) / 2 : null;
+    if (alignedY != null && maxGapShift > 0) {
       // Constrain the opening's center even when the gap shrinks.
-      const alignedY = previous.GapY + (previous.Gap - gap) / 2;
       minY = Math.max(minY, alignedY - maxGapShift);
       maxY = Math.min(maxY, alignedY + maxGapShift);
     }
-    // mulberry32. Store its state so a checkpoint can resume the pipe stream.
-    this.rngState = (this.rngState + 0x6D2B79F5) | 0;
-    let t = Math.imul(this.rngState ^ this.rngState >>> 15, 1 | this.rngState);
-    t ^= t + Math.imul(t ^ t >>> 7, 61 | t);
-    const gapY = minY + ((t ^ t >>> 14) >>> 0) / 4294967296 * (maxY - minY);
+    const gapY = this.sampleGapY(minY, maxY, alignedY);
     this.pipes.push({ X: x, GapY: gapY, Gap: gap, passed: false });
     this.spawned++;
+  }
+
+  // Mirror of FlappyCore GameSim.SampleGapY: the draw sequence is part of the
+  // shared deterministic course, so any change there must land here too.
+  sampleGapY(minY, maxY, alignedY) {
+    const minGapShift = this.tuning.minGapShift;
+    if (alignedY == null || !(minGapShift > 0))
+      return minY + this.nextRandom() * (maxY - minY);
+    // `alignedY` is the gap top whose center lands exactly on the previous
+    // pipe's center; the minimum shift excludes a band around it.
+    const aLo = minY, aHi = Math.min(maxY, alignedY - minGapShift);
+    const bLo = Math.max(minY, alignedY + minGapShift), bHi = maxY;
+    const aOk = aHi > aLo, bOk = bHi > bLo;
+    if (aOk && bOk)
+      return this.nextRandom() < 0.5
+        ? aLo + this.nextRandom() * (aHi - aLo)
+        : bLo + this.nextRandom() * (bHi - bLo);
+    if (aOk) return aLo + this.nextRandom() * (aHi - aLo);
+    if (bOk) return bLo + this.nextRandom() * (bHi - bLo);
+    return minY + this.nextRandom() * (maxY - minY);
   }
 }

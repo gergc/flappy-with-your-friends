@@ -198,6 +198,10 @@
             <button id="btn-ready" class="glossy" aria-pressed="false">Ready</button>
             <button id="btn-spectate-rs" class="glossy alt">Spectate</button>
             <button id="btn-settings-rs" class="glossy alt">Settings</button>
+            <!-- Competitive track: a finished round ends the lobby. These two
+                 replace the ready-up/spectate controls (see stampResultsReady). -->
+            <button id="btn-comp-requeue" class="glossy" hidden>Requeue</button>
+            <button id="btn-comp-menu" class="glossy alt" hidden>Return to Menu</button>
             <button id="btn-results-menu" class="glossy alt">Main Menu</button>
           </div>
         </div>
@@ -323,6 +327,7 @@
                 <option value="hard">Single Player - Hard</option>
                 <option value="race">Unranked - Race</option>
                 <option value="endurance">Unranked - Endurance Co-op</option>
+                <option value="competitive">Ranked 1v1</option>
               </select>
             </label>
             <p id="admin-gameplay-hint">Changes apply to new runs.</p>
@@ -413,7 +418,7 @@
         <button id="btn-auth-login" class="glossy">Log in</button>
         <button id="btn-auth-signup" class="glossy alt">Sign up</button>
       </div>
-      <button id="btn-auth-back" class="auth-back">Back</button>
+      <button id="btn-auth-back" class="glossy alt menu-button auth-back">Back</button>
     </div>
   </div>
 

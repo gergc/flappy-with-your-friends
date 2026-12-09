@@ -9,9 +9,14 @@ public static class Protocol
     public const int MaxPlayers = 8;
     public const int MinPlayers = 2;
     public const int CompetitivePlayers = 2;
-    public const int MultiplayerVersion = 7;
+    // v8: the Competitive tuning profile (minGapShift + the "competitive"
+    // gameplay mode) changes course generation, so stale bundles must reload.
+    public const int MultiplayerVersion = 8;
     public const string Race = "race";
     public const string Endurance = "endurance";
+    /// <summary>The Competitive track's own gameplay-tuning profile: rated
+    /// rounds fly this mode's settings, separate from the Unranked Race ones.</summary>
+    public const string Competitive = "competitive";
 
     public static readonly JsonSerializerOptions Json = new()
     {

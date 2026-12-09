@@ -123,6 +123,36 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 }
 
 {
+    // Min gap center shift: every consecutive pair of openings must move at
+    // least the configured distance apart (measured center to center), and
+    // together with MaxGapShift the course stays inside both bounds. Spectate
+    // keeps the pipe history so consecutive pairs can be inspected.
+    var minShifted = new GameSim(4242, GameplayTuning.Race with { MinGapShift = 60 }) { Spectate = true };
+    minShifted.Flap();
+    for (int i = 0; i < 240 * 20; i++) minShifted.Step();
+    bool respectsMin = minShifted.Pipes.Count >= 3;
+    for (int i = 1; i < minShifted.Pipes.Count && respectsMin; i++)
+    {
+        var prev = minShifted.Pipes[i - 1]; var pipe = minShifted.Pipes[i];
+        double move = Math.Abs((pipe.GapY + pipe.Gap / 2) - (prev.GapY + prev.Gap / 2));
+        if (move < 60 - 1e-9) respectsMin = false;
+    }
+    Check(respectsMin, "min gap center shift keeps consecutive openings at least that far apart");
+
+    var bothShifted = new GameSim(777, GameplayTuning.Race with { MaxGapShift = 120, MinGapShift = 50 }) { Spectate = true };
+    bothShifted.Flap();
+    for (int i = 0; i < 240 * 20; i++) bothShifted.Step();
+    bool respectsBoth = bothShifted.Pipes.Count >= 3;
+    for (int i = 1; i < bothShifted.Pipes.Count && respectsBoth; i++)
+    {
+        var prev = bothShifted.Pipes[i - 1]; var pipe = bothShifted.Pipes[i];
+        double move = Math.Abs((pipe.GapY + pipe.Gap / 2) - (prev.GapY + prev.Gap / 2));
+        if (move < 50 - 1e-9 || move > 120 + 1e-9) respectsBoth = false;
+    }
+    Check(respectsBoth, "min and max gap center shifts hold together on the same course");
+}
+
+{
     var s = new GameSim(1);
     var spawned = typeof(GameSim).GetField("_spawned", BindingFlags.NonPublic | BindingFlags.Instance)!;
     spawned.SetValue(s, 20);
@@ -1000,15 +1030,21 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var hard = GameplayTuning.Hard with { StartGap = 174 };
     var race = GameplayTuning.Race with { StartSpeed = 225, PipeWidth = 56, MaxGapShift = 70 };
     var endurance = GameplayTuning.Endurance with { StartSpeed = 185, StartSpacing = 475, StartGap = 180 };
+    var competitive = GameplayTuning.Race with { StartSpeed = 240, MinGapShift = 40 };
     Check((await admin.PutAsJsonAsync("/api/admin/gameplay/race", race with { StartSpeed = 500, MaxSpeed = 430 }))
         .StatusCode == HttpStatusCode.BadRequest, "gameplay settings validate related speed limits");
     Check((await admin.PutAsJsonAsync("/api/admin/gameplay/race", race with { PipeWidth = 120.1 }))
         .StatusCode == HttpStatusCode.BadRequest, "gameplay settings reject fractional values beyond field bounds");
-    foreach (var (mode, tuning) in new[] { ("easy", easy), ("hard", hard), (Protocol.Race, race), (Protocol.Endurance, endurance) })
+    Check((await admin.PutAsJsonAsync("/api/admin/gameplay/competitive",
+            competitive with { MaxGapShift = 20 }))
+        .StatusCode == HttpStatusCode.BadRequest,
+        "gameplay settings reject a minimum gap center shift above the maximum");
+    foreach (var (mode, tuning) in new[] { ("easy", easy), ("hard", hard), (Protocol.Race, race), (Protocol.Endurance, endurance), (Protocol.Competitive, competitive) })
         Check((await admin.PutAsJsonAsync("/api/admin/gameplay/" + mode, tuning)).IsSuccessStatusCode, $"admin can tune {mode}");
     var reloaded = new GameplaySettings(TestFile("gameplay.json")).Snapshot();
     Check(reloaded["easy"] == easy && reloaded["hard"] == hard && reloaded[Protocol.Race] == race &&
-        reloaded[Protocol.Endurance] == endurance, "all four tuning profiles persist independently");
+        reloaded[Protocol.Endurance] == endurance && reloaded[Protocol.Competitive] == competitive,
+        "all five tuning profiles persist independently");
 
     chat.Post("Matt", "keep me");
     var duplicateOne = chat.Post("Matt", "same message")!;

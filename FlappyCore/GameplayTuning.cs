@@ -24,6 +24,8 @@ public sealed record GameplayTuning
     public double PipeMargin { get; init; } = 60;
     [Display(Name = "Max gap center shift (0 = any)", GroupName = "Pipes"), Range(0.0, 420.0)]
     public double MaxGapShift { get; init; }
+    [Display(Name = "Min gap center shift (0 = off)", GroupName = "Pipes"), Range(0.0, 420.0)]
+    public double MinGapShift { get; init; }
     [Display(Name = "Pipe width", GroupName = "Pipes"), Range(28.0, 120.0)]
     public double PipeWidth { get; init; } = GameSim.PipeWidth;
 

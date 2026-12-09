@@ -333,6 +333,15 @@ internal static class MultiplayerTimingTests
                 && aliceRow.GetProperty("rank").GetString() != null,
                 "the winner climbs the ladder and the loser falls");
 
+            // Competitive rounds are one-shot: once the standings land, the hub
+            // closes both sockets and drops both players — the client's results
+            // screen offers Return to Menu / Requeue instead of a rematch in
+            // the same lobby.
+            var kicked = await WaitUntilAsync(
+                () => alice.CloseCalls > 0 && bob.CloseCalls > 0 && hub.PlayerCount() == 0,
+                timeout.Token);
+            check(kicked, "the competitive hub kicks both players out of the lobby when the round ends");
+
             // The movement is persisted and reloads with a fresh store.
             var reloaded = new Ratings(ratingsPath);
             var aliceState = reloaded.Get("alice");   // case-insensitive, like every other store
@@ -412,6 +421,18 @@ internal static class MultiplayerTimingTests
     }
 
     private static int Frame(JsonElement state) => state.GetProperty("frame").GetInt32();
+
+    /// <summary>Polls a condition until it holds or the window expires.</summary>
+    private static async Task<bool> WaitUntilAsync(Func<bool> condition, CancellationToken token, int timeoutMs = 3000)
+    {
+        long until = Environment.TickCount64 + timeoutMs;
+        while (Environment.TickCount64 < until)
+        {
+            if (condition()) return true;
+            await Task.Delay(25, token);
+        }
+        return condition();
+    }
     private static int Epoch(JsonElement state) => state.GetProperty("team").GetProperty("controlEpoch").GetInt32();
     private static int Pilot(JsonElement state) => state.GetProperty("team").GetProperty("pilotId").GetInt32();
 
@@ -432,7 +453,11 @@ internal static class MultiplayerTimingTests
         private readonly Channel<string> _outgoing = Channel.CreateUnbounded<string>();
         private readonly Dictionary<string, SendBlock> _blocks = new();
         private int _soundsSent;
+        private int _closeCalls;
         public int SoundsSent => Volatile.Read(ref _soundsSent);
+        /// <summary>How many times the server closed this socket normally —
+        /// the Competitive track's end-of-round kick.</summary>
+        public int CloseCalls => Volatile.Read(ref _closeCalls);
 
         public SendBlock BlockNext(string type)
         {
@@ -485,7 +510,12 @@ internal static class MultiplayerTimingTests
         public override string? SubProtocol => null;
         public override WebSocketCloseStatus? CloseStatus => null;
         public override string? CloseStatusDescription => null;
-        public override Task CloseAsync(WebSocketCloseStatus status, string? description, CancellationToken token) => Task.CompletedTask;
+        public override Task CloseAsync(WebSocketCloseStatus status, string? description, CancellationToken token)
+        {
+            Interlocked.Increment(ref _closeCalls);
+            _incoming.Writer.TryComplete();   // the server hung up: the session's reader unwinds
+            return Task.CompletedTask;
+        }
         public override Task CloseOutputAsync(WebSocketCloseStatus status, string? description, CancellationToken token) => Task.CompletedTask;
         public override void Abort() => Dispose();
         public override void Dispose() => _incoming.Writer.TryComplete();

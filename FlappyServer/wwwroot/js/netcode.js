@@ -1,6 +1,7 @@
 import { Sim, PHASE, TICK, COUNTDOWN } from './sim.js';
 
-export const MULTIPLAYER_VERSION = 7;
+// Keep in sync with Protocol.MultiplayerVersion (FlappyCore/Protocol.cs).
+export const MULTIPLAYER_VERSION = 8;
 export const ENDURANCE = 'endurance';
 const TICKS_PER_MS = TICK / 1000;
 const SNAPSHOT_MS = 50;

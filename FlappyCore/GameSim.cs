@@ -271,14 +271,45 @@ public class GameSim
     {
         double gap = GapSize;
         double minY = Tuning.PipeMargin, maxY = WorldHeight - GroundHeight - Tuning.PipeMargin - gap;
-        if (previous is not null && Tuning.MaxGapShift > 0)
+        // The previous opening's center, corrected for the gap's shrinkage:
+        // the anchor both gap-shift constraints are measured against.
+        double? alignedY = previous is null ? null : previous.GapY + (previous.Gap - gap) / 2;
+        if (alignedY is { } center && Tuning.MaxGapShift > 0)
         {
-            double alignedY = previous.GapY + (previous.Gap - gap) / 2;
-            minY = Math.Max(minY, alignedY - Tuning.MaxGapShift);
-            maxY = Math.Min(maxY, alignedY + Tuning.MaxGapShift);
+            minY = Math.Max(minY, center - Tuning.MaxGapShift);
+            maxY = Math.Min(maxY, center + Tuning.MaxGapShift);
         }
-        double gapY = minY + NextDouble() * (maxY - minY);
+        double gapY = SampleGapY(minY, maxY, alignedY);
         _pipes.Add(new Pipe { X = x, GapY = gapY, Gap = gap });
         _spawned++;
+    }
+
+    /// <summary>
+    /// Picks this pipe's gap top inside [minY, maxY]. With MinGapShift &gt; 0
+    /// the opening's center must also move at least that far from the previous
+    /// pipe's center, so the course can't drift in a near-straight line: the
+    /// allowed band is split around the excluded zone and one side is chosen
+    /// at random (both bands empty — the minimum exceeds what the playfield
+    /// allows — falls back to the unconstrained sample). The draw sequence is
+    /// part of the shared deterministic course: wwwroot/js/sim.js mirrors it
+    /// exactly, and the RNG state is checkpointed, so any change here must be
+    /// mirrored there too.
+    /// </summary>
+    private double SampleGapY(double minY, double maxY, double? alignedY)
+    {
+        if (alignedY is not { } anchor || Tuning.MinGapShift <= 0)
+            return minY + NextDouble() * (maxY - minY);
+        // `anchor` is the gap top whose center lands exactly on the previous
+        // pipe's center; the minimum shift excludes a band around it.
+        double aLo = minY, aHi = Math.Min(maxY, anchor - Tuning.MinGapShift);
+        double bLo = Math.Max(minY, anchor + Tuning.MinGapShift), bHi = maxY;
+        bool aOk = aHi > aLo, bOk = bHi > bLo;
+        if (aOk && bOk)
+            return NextDouble() < 0.5
+                ? aLo + NextDouble() * (aHi - aLo)
+                : bLo + NextDouble() * (bHi - bLo);
+        if (aOk) return aLo + NextDouble() * (aHi - aLo);
+        if (bOk) return bLo + NextDouble() * (bHi - bLo);
+        return minY + NextDouble() * (maxY - minY);
     }
 }

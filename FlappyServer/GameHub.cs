@@ -32,6 +32,11 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private Round? _round;
     private bool _startScheduled;
     private string _mode = initialMode;
+    /// <summary>Competitive track: set when the lobby's round has ended and
+    /// its sockets are being closed. The hub is dissolving — late joins (a
+    /// requeue racing the lobby's retirement) are refused instead of landing
+    /// in a dead lobby.</summary>
+    private bool _lobbyOver;
 
     private sealed class Client(int id, string name, string? accountName, GameOutbox outbox)
     {
@@ -135,8 +140,14 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         lock (_gate) return new(Host()?.Name, _mode, _clients.Count, _round is not null, _round?.Tuning ?? CurrentTuning());
     }
 
-    private GameplayTuning CurrentTuning() => gameplay?.ForMode(_mode)
-        ?? (_mode == Protocol.Endurance ? GameplayTuning.Endurance : GameplayTuning.Race);
+    private GameplayTuning CurrentTuning()
+    {
+        // The Competitive track has its own tuning profile (admin-tunable),
+        // independent of the Unranked Race settings.
+        if (_ranked) return gameplay?.ForMode(Protocol.Competitive) ?? GameplayTuning.Race;
+        return gameplay?.ForMode(_mode)
+            ?? (_mode == Protocol.Endurance ? GameplayTuning.Endurance : GameplayTuning.Race);
+    }
 
     /// <summary>
     /// The join gate, shared by the lobby and the Competitive matchmaker:
@@ -194,7 +205,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             if (name.Length > 16) name = name[..16];
             lock (_gate)
             {
-                if (_clients.Count < (_ranked ? Protocol.CompetitivePlayers : Protocol.MaxPlayers))
+                if (!_lobbyOver && _clients.Count < (_ranked ? Protocol.CompetitivePlayers : Protocol.MaxPlayers))
                 {
                     var profile = accounts.GetProfile(accountName);
                     client = new Client(++_nextPlayerId, name, accountName, outbox)
@@ -584,8 +595,22 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             foreach (var client in _clients) client.Outbox.Control(result, roundBoundary: true);
             log("Round over. " + string.Join(", ", standings.Select(p => $"{p.Name}: {p.Score}")));
             _round = null;
-            BroadcastLobby();
-            TryStartRound();
+            if (_ranked)
+            {
+                // Competitive rounds are one-shot: after the standings land,
+                // everyone is kicked out of the lobby. The client's results
+                // screen offers Return to Menu / Requeue (a fresh search) —
+                // nobody waits in a dead lobby for a rematch in place. The
+                // outbox flushes the result first, then closes each socket;
+                // the emptied lobby is retired by the matchmaker.
+                _lobbyOver = true;
+                foreach (var client in _clients) client.Outbox.RequestClose();
+            }
+            else
+            {
+                BroadcastLobby();
+                TryStartRound();
+            }
         }
     }
 

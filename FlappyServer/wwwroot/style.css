@@ -364,13 +364,10 @@ body { background: #123; }
 .auth-err { color: #a12626; font: 600 13px "Segoe UI", sans-serif; text-align: center; min-height: 16px; }
 .auth-buttons { display: flex; gap: 10px; justify-content: center; }
 .auth-buttons .glossy { padding: 10px 22px; font-size: 16px; border-radius: 12px; }
-.auth-back {
-  align-self: center;
-  font: 600 13px "Segoe UI", sans-serif; color: rgba(223,239,242,.6);
-  background: none; border: none; cursor: pointer; padding: 4px 10px;
-  text-decoration: underline;
-}
-.auth-back:hover { color: #dfeff2; }
+/* The exit from the account overlay (logging in OR signing up): a real,
+   visible button — it used to be near-invisible light text on the cream
+   card, so players could get stuck with no obvious way out. */
+.auth-back { align-self: center; min-width: 130px; margin-top: 2px; }
 
 /* ---------- level / XP plate (main menu, signed-in only) ---------- */
 /* Same cream-and-gold arcade language as the name plate: level badge,

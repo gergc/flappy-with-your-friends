@@ -27,6 +27,11 @@ let rankedTrack = false;      // this lobby is the Competitive track (Glicko-2 r
 // in a lobby (the FINDING MATCH overlay is up). Taps/SPACE do nothing while
 // searching — there is no lobby to ready up in yet.
 let searchingMatch = false;
+// Competitive track: true once the ranked round has ended. The lobby is
+// finished — the server kicks everyone out — so the results screen offers
+// Return to Menu / Requeue instead of the ready-up controls, and taps/SPACE
+// can no longer ready anyone up for a rematch in place.
+let compRoundOver = false;
 let sim = null;
 let ws = null;
 let myName = '';
@@ -847,6 +852,7 @@ function startMP(ranked = false, lobby = null) {
   lobbyMinPlayers = 2;
   rosterDirty = false;
   searchingMatch = rankedTrack;   // competitive: the matchmaker places me; overlay rides until then
+  compRoundOver = false;
   $('matchmaking').hidden = !rankedTrack;
   if (rankedTrack) {
     $('matchmaking-hint').textContent = 'Searching for opponents near your rating…';
@@ -881,9 +887,12 @@ function connect(lobby) {
     if (ws === socket) handleMessage(JSON.parse(e.data), requestedId);
   };
   socket.onclose = () => {
-    if (ws === socket && screen === 'game' && mp) {
-      returnToMultiplayer('Connection lost. Rejoin the lobby to play again.');
-    }
+    if (ws !== socket || screen !== 'game' || !mp) return;
+    // Competitive: the server deliberately closes the socket after the round
+    // (the lobby is over). The results screen is the exit — don't paint this
+    // as a lost connection.
+    if (compRoundOver) return;
+    returnToMultiplayer('Connection lost. Rejoin the lobby to play again.');
   };
 }
 
@@ -1005,6 +1014,7 @@ function handleMessage(m, requestedId) {
       updateGhosts(ghosts, m.state);
       rosterDirty = true;
       $('readyup').hidden = true;
+      if (rankedTrack) compRoundOver = true;   // the lobby is over: server kicks everyone out
       renderResults(m.standings);
       refreshModeControls();
       refreshCrew();
@@ -1313,6 +1323,25 @@ function renderResults(standings) {
 // waiting for whom, like the ready-up screen always has.
 function stampResultsReady() {
   if ($('results').hidden) return;
+  if (rankedTrack) {
+    // Competitive: the round is over and the lobby is being dissolved (the
+    // server closes the sockets). The ready-up/spectate controls make no
+    // sense here — the results screen becomes the two exits instead.
+    $('btn-ready').hidden = true;
+    $('btn-spectate-rs').hidden = true;
+    $('btn-join-next-rs').hidden = true;
+    $('btn-settings-rs').hidden = true;
+    $('btn-force-start-rs').hidden = true;
+    $('btn-results-menu').hidden = true;
+    $('btn-comp-requeue').hidden = false;
+    $('btn-comp-menu').hidden = false;
+    $('results-hint').textContent = 'This lobby is over — requeue to search for a new opponent, or head back to the menu.';
+    for (const li of $('standings').children) {
+      const st = li.querySelector('.ru-status');
+      if (st) st.hidden = true;   // no ready state exists in a finished lobby
+    }
+    return;
+  }
   updateReadyButtons();
   $('btn-ready').hidden = mySpectating;
   $('btn-spectate-rs').hidden = mySpectating;
@@ -1443,6 +1472,7 @@ function flapInput() {
   if (mp) {
     if (mySpectating) return;
     if (searchingMatch) return;   // matchmaker is still placing me: nothing to ready up in
+    if (rankedTrack && compRoundOver) return;   // lobby over: the two results-screen buttons are the only way out
     if (!round || round.finished) {
       myReady = !myReady;
       send({ type: 'ready', ready: myReady, spectate: false });
@@ -1479,6 +1509,13 @@ window.addEventListener('keydown', e => {
   // preventDefault on Space made it impossible to type spaces in chat.
   const t = e.target;
   if (gameSettings.open) return;
+  // Escape backs out of the account overlay (the exit from login AND sign
+  // up — the visible Back button does the same).
+  if (e.code === 'Escape' && !$('auth').hidden) {
+    e.preventDefault();
+    $('auth').hidden = true;
+    return;
+  }
   const editing = t instanceof HTMLElement && (t.matches('input, textarea, select') || t.isContentEditable);
   if (e.code === 'KeyP' && !editing && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey
     && screen === 'game' && passControl()) {
@@ -1494,7 +1531,15 @@ window.addEventListener('keydown', e => {
     backToMainMenu();
   }
 });
-cv.addEventListener('pointerdown', e => { e.preventDefault(); flapInput(); });
+// Only the primary (left) mouse button flies — right/middle clicks do
+// nothing in the game, and the browser context menu is suppressed on the
+// whole game screen (see below), so right-click can't be used at all.
+cv.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  e.preventDefault();
+  flapInput();
+});
+$('game').addEventListener('contextmenu', e => e.preventDefault());
 soloResults.addEventListener('click', e => {
   if (!e.target.closest('button')) flapInput();
 });
@@ -1509,6 +1554,11 @@ $('btn-results-menu').addEventListener('click', () => leaveToMenu());
 $('btn-readyup').addEventListener('click', () => flapInput());
 $('btn-readyup-menu').addEventListener('click', () => leaveToMenu());
 $('btn-matchmaking-menu').addEventListener('click', () => returnToMultiplayer());
+// Competitive round over: the lobby is dissolved (the server already closed
+// the socket after the standings). Requeue starts a fresh ranked search;
+// Return to Menu exits. Both leave the finished lobby for good.
+$('btn-comp-requeue').addEventListener('click', () => { closeGame(); startMP(true); });
+$('btn-comp-menu').addEventListener('click', () => leaveToMenu());
 // Spectator slot: "Spectate" takes it (no ready-up, watches the round live);
 // "Join next game" leaves it and readies up for the round about to start.
 // Three copies exist — the centered float over a live round and one inside

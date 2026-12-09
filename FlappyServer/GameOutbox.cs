@@ -15,6 +15,7 @@ internal sealed class GameOutbox(WebSocket socket) : IDisposable
     private readonly Queue<(string Json, long ExpiresAt)> _sounds = new();
     private string? _snapshot;
     private string? _lobby;
+    private bool _closeRequested;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Channel<byte> _wake = Channel.CreateBounded<byte>(1);
     public CancellationToken Token => _lifetime.Token;
@@ -60,8 +61,22 @@ internal sealed class GameOutbox(WebSocket socket) : IDisposable
         _wake.Writer.TryWrite(0);
     }
 
+    /// <summary>
+    /// Ask the writer to close the socket normally once every queued message
+    /// has been flushed. The Competitive track uses this when a round ends:
+    /// the standings must reach the player first, and the lobby dissolves
+    /// after — the client's results screen then offers Return to Menu /
+    /// Requeue instead of keeping anyone in the finished lobby.
+    /// </summary>
+    public void RequestClose()
+    {
+        lock (_gate) _closeRequested = true;
+        _wake.Writer.TryWrite(0);
+    }
+
     public async Task WriteAsync()
     {
+        bool closeRequested = false;
         try
         {
             while (await _wake.Reader.WaitToReadAsync(Token))
@@ -74,11 +89,27 @@ internal sealed class GameOutbox(WebSocket socket) : IDisposable
                     await socket.SendAsync(Encoding.UTF8.GetBytes(json).AsMemory(),
                         WebSocketMessageType.Text, true, timeout.Token);
                 }
+                lock (_gate) closeRequested = _closeRequested;
+                if (closeRequested) break;
             }
         }
         catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException)
         {
             Stop();
+        }
+        if (closeRequested)
+        {
+            // Normal closure AFTER the flush, so the peer receives everything
+            // (the round's standings) before the close frame.
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                await socket.CloseAsync(WebSocketCloseStatus.NormalClosure, "Round over", timeout.Token);
+            }
+            catch
+            {
+                try { socket.Abort(); } catch { /* the socket is already gone */ }
+            }
         }
     }
 
