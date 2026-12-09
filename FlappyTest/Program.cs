@@ -1050,7 +1050,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     });
     Check(xpEdit.IsSuccessStatusCode && await xpEdit.Content.ReadFromJsonAsync<Accounts.Profile>() is
         { Level: 10, Xp: var total } && total == newTotal &&
-        new Accounts(TestFile("accounts.json")).GetProfile(editedUser)?.Xp == newTotal,
+        new Accounts(new TestSnapshot(TestFile("accounts.json"))).GetProfile(editedUser)?.Xp == newTotal,
         "admin XP edits recalculate the level and persist");
     Check(accounts.SetSkin(editedUser, "pigeon") && (await admin.PutAsJsonAsync("/api/admin/users", new
     {
@@ -1647,10 +1647,10 @@ await UnrankedLobbyTests.Check(Check);
     Check(new Settings(new TestSnapshot(settingsPath)).Get("Flyer") is { Music: 40, Sfx: 100, Fps: false, Muted: true },
         "settings survive a server restart");
     var flapSettings = await http.PostAsJsonAsync("/api/settings/me", new { flapSounds = true, otherFlapSounds = false });
-    Check(flapSettings.IsSuccessStatusCode && new Settings(settingsPath).Get("Flyer") is
+    Check(flapSettings.IsSuccessStatusCode && new Settings(new TestSnapshot(settingsPath)).Get("Flyer") is
         { FlapSounds: true, OtherFlapSounds: false }, "local and other-player flap settings persist independently");
     var legacySettings = await http.PostAsJsonAsync("/api/settings/me", new { flapSounds = true });
-    Check(legacySettings.IsSuccessStatusCode && !new Settings(settingsPath).Get("Flyer").OtherFlapSounds,
+    Check(legacySettings.IsSuccessStatusCode && !new Settings(new TestSnapshot(settingsPath)).Get("Flyer").OtherFlapSounds,
         "a settings save from an older client preserves the other-player flap preference");
 
     await app.StopAsync();

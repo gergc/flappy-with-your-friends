@@ -5,14 +5,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>FlappyServer</AssemblyName>
     <RootNamespace>FlappyServer</RootNamespace>
-    <Version>2.0.1</Version>
-    <FileVersion>2.0.1</FileVersion>
-    <AssemblyVersion>2.0.1</AssemblyVersion>
+    <Version>2.1.0</Version>
+    <FileVersion>2.1.0</FileVersion>
+    <AssemblyVersion>2.1.0</AssemblyVersion>
     <!-- The name players see (main-menu badge, release titles). Hotfix
          releases bump this too, so players can tell the fixed build apart
          from the one it replaces; the numeric assembly version stays a
          clean semver for tooling. -->
-    <InformationalVersion>2.0.1</InformationalVersion>
+    <InformationalVersion>2.1.0</InformationalVersion>
     <Product>Flappy With Your Friends Server</Product>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
