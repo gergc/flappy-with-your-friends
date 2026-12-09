@@ -394,12 +394,15 @@
           </div>
         </div>
         <section class="admin-card admin-edit" aria-label="Edit user">
-          <p id="admin-select-hint">Select a user to edit their XP, access, accessories, and leaderboard scores.</p>
+          <p id="admin-select-hint">Select a user to edit their name, XP, access, accessories, and leaderboard scores.</p>
           <form id="admin-user-form" hidden>
             <div class="admin-user-preview">
               <canvas id="admin-bird-preview" width="176" height="144" aria-hidden="true"></canvas>
               <div><h2 id="admin-edit-name"></h2><p id="admin-edit-summary"></p></div>
             </div>
+            <label class="admin-control">Username
+              <input id="admin-user-newname" type="text" maxlength="16" spellcheck="false" autocomplete="off">
+            </label>
             <label class="admin-control">Total XP
               <input id="admin-user-xp" type="number" min="0" step="1" required>
             </label>

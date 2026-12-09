@@ -545,9 +545,30 @@ public static class Bootstrap
                 return Results.BadRequest(new { error = "Choose accessories from the available options." });
             if (edit.Xp is < 0 or > Accounts.MaxEditableXp)
                 return Results.BadRequest(new { error = "Enter a whole XP total between 0 and 9,007,199,254,740,991." });
+            // A changed username renames the account first, then carries its
+            // history across the name-keyed stores (scores, counters,
+            // settings, ratings + duel rows, chat). Each store saves
+            // best-effort, so a failed migration never blocks the edit; the
+            // account rename itself is all-or-nothing.
+            var name = edit.Name;
+            if (edit.NewName is { } requested && !string.Equals(requested.Trim(), (name ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
+            {
+                var (renamed, error) = accounts.RenameUser(name, requested);
+                if (renamed is null) return Results.BadRequest(new { error = error ?? "Could not rename that account." });
+                var from = name!;
+                name = renamed.Name;
+                if (!string.Equals(from, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    leaderboard.Rename(from, name);
+                    chat.RenameAuthor(from, name);
+                    settings.Rename(from, name);
+                    ratings.Rename(from, name);
+                    stats.RenameUser(from, name);
+                }
+            }
             try
             {
-                var updated = accounts.UpdateUser(edit.Name, edit.GrantAdmin, accessories, edit.Xp);
+                var updated = accounts.UpdateUser(name, edit.GrantAdmin, accessories, edit.Xp);
                 if (updated is null) return Results.NotFound();
                 unranked.RefreshAppearance(updated.Name);
                 matchmaker.RefreshAppearance(updated.Name);
@@ -770,7 +791,7 @@ public static class Bootstrap
     private sealed record AuthPost(string? Name, string? Password);
     private sealed record SkinPost(string? Skin);
     private sealed record AdminPost(string? Name);
-    private sealed record UserEdit(string? Name, bool GrantAdmin, BirdAccessory? Accessories, long? Xp = null);
+    private sealed record UserEdit(string? Name, bool GrantAdmin, BirdAccessory? Accessories, long? Xp = null, string? NewName = null);
     private sealed record ScoreEdit(string? Name, int? Easy, int? Hard, int? Race);
     private sealed record BanPost(string? Name, bool Banned);
 }

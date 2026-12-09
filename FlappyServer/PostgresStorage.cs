@@ -131,6 +131,23 @@ internal sealed class PostgresStorage : IDisposable
 
         public override bool TryWriteDuel(string snapshot, Ratings.Duel duel) => Write(snapshot, duel);
 
+        // Admin rename: the duel rows keep their identity, only the player
+        // names inside them follow the account to its new name.
+        public override void RenameDuelPlayer(string oldName, string newName)
+        {
+            lock (database._gate)
+            {
+                foreach (var column in new[] { "PlayerOne", "PlayerTwo" })
+                {
+                    using var command = new NpgsqlCommand(
+                        $"UPDATE flappy_ranked_duels SET \"{column}\" = $2 WHERE \"{column}\" = $1", database._lease);
+                    command.Parameters.Add(new NpgsqlParameter { Value = oldName });
+                    command.Parameters.Add(new NpgsqlParameter { Value = newName });
+                    command.ExecuteNonQuery();
+                }
+            }
+        }
+
         private bool Write(string snapshot, Ratings.Duel? duel)
         {
             // Use the session holding the lock for every write. If this

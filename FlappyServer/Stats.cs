@@ -123,6 +123,25 @@ public sealed class Stats : IDisposable
         Interlocked.Increment(ref _userRevision);
     }
 
+    /// <summary>Move one player's counters to a new name (admin rename);
+    /// counters already stored under the new name absorb the old ones.</summary>
+    public void RenameUser(string oldName, string newName)
+    {
+        oldName = (oldName ?? "").Trim();
+        newName = (newName ?? "").Trim();
+        if (oldName.Length == 0 || newName.Length == 0) return;
+        if (string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase)) return;
+        if (_users.TryRemove(oldName, out var counters))
+        {
+            var target = _users.GetOrAdd(newName, _ => new UserCounters());
+            Interlocked.Add(ref target.Flaps, Interlocked.Read(ref counters.Flaps));
+            Interlocked.Add(ref target.Rounds, Volatile.Read(ref counters.Rounds));
+            Interlocked.Add(ref target.Wins, Volatile.Read(ref counters.Wins));
+            Interlocked.Add(ref target.Pipes, Interlocked.Read(ref counters.Pipes));
+            Interlocked.Increment(ref _userRevision);
+        }
+    }
+
     /// <summary>Snapshot of one player's counters, or null when unknown.</summary>
     public UserStats? GetUser(string? name)
     {

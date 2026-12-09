@@ -328,6 +328,43 @@ public class Accounts
     }
 
     /// <summary>
+    /// Change an account's username (the Admin menu's rename). Sessions ride
+    /// with the account, so a signed-in browser stays signed in under the new
+    /// name. The new name must be free and pass the same checks as signup.
+    /// Returns the updated profile, or an error message when the rename is
+    /// rejected (a no-op rename — same name, different case — succeeds).
+    /// </summary>
+    public (Profile? Profile, string? Error) RenameUser(string? name, string? newName)
+    {
+        var from = CleanName(name);
+        var to = CleanName(newName);
+        if (to.Length == 0) return (null, "Pick a username.");
+        if (ProfanityFilter.IsProfaneUsername(to))
+            return (null, "Choose a username without profanity.");
+        lock (_lock)
+        {
+            if (!_accounts.TryGetValue(from, out var account))
+                return (null, $"No account named '{name}' yet — they need to sign up first.");
+            if (string.Equals(account.Name, to, StringComparison.OrdinalIgnoreCase))
+                return (MakeProfile(account), null);
+            if (_accounts.ContainsKey(to))
+                return (null, "That username is taken.");
+            var oldName = account.Name;
+            _accounts.Remove(oldName);
+            account.Name = to;
+            _accounts[to] = account;
+            if (!Save())
+            {
+                _accounts.Remove(to);
+                account.Name = oldName;
+                _accounts[oldName] = account;
+                throw new IOException("Could not save changes to the account.");
+            }
+            return (MakeProfile(account), null);
+        }
+    }
+
+    /// <summary>
     /// Promote an existing account to admin (the Admin menu's "add admin").
     /// The target must already have an account — you can't promote a name
     /// nobody has signed up with yet.

@@ -106,6 +106,28 @@ public class Chat
         }
     }
 
+    /// <summary>Rename the author of stored messages (admin rename) so the
+    /// transcript keeps resolving level/admin/rank against the account. Bumps
+    /// the version so every live stream repaints with the new name.</summary>
+    public void RenameAuthor(string oldName, string newName)
+    {
+        lock (_lock)
+        {
+            var changed = false;
+            foreach (var msg in _messages)
+                if (string.Equals(msg.Name, oldName, StringComparison.OrdinalIgnoreCase))
+                {
+                    msg.Name = newName;
+                    changed = true;
+                }
+            if (changed)
+            {
+                Version++;
+                Save();
+            }
+        }
+    }
+
     /// <summary>Drop the entire transcript (admin-only moderation). The
     /// version still bumps so every live stream repaints to the empty log.</summary>
     public void Clear()

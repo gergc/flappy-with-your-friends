@@ -79,6 +79,21 @@ public class Settings
         return saved;
     }
 
+    /// <summary>Move one account's settings to a new name (admin rename).
+    /// A profile already stored under the new name wins — settings are
+    /// per-account, and the rename target is a fresh identity.</summary>
+    internal void Rename(string oldName, string newName)
+    {
+        if (string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase)) return;
+        lock (_lock)
+        {
+            if (!_byName.TryGetValue(oldName, out var profile)) return;
+            _byName.Remove(oldName);
+            if (!_byName.ContainsKey(newName)) _byName[newName] = profile;
+            Save();
+        }
+    }
+
     internal void SetRankedHistoryPrivacy(string name, bool hidden)
     {
         lock (_lock)

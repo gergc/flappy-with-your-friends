@@ -1120,13 +1120,45 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         hardBoard.GetProperty("entries")[0].GetProperty("score").GetInt32() == 340,
         "edited scores surface on the public leaderboard");
 
+    // ---- admin rename ----
+    // A rename moves the account AND its history: the session keeps working,
+    // scores, settings, ratings and chat follow the new name, and taken or
+    // invalid targets are rejected without touching anything.
+    Check((await admin.PutAsJsonAsync("/api/admin/users", new { name = editedUser, newName = "example/USER", grantAdmin = true, accessories = Accounts.AvailableAccessories }))
+        .IsSuccessStatusCode, "a same-name rename (any case) succeeds as a no-op");
+    Check((await admin.PutAsJsonAsync("/api/admin/users", new { name = editedUser, newName = "Player00", grantAdmin = true, accessories = Accounts.AvailableAccessories }))
+        .StatusCode == HttpStatusCode.BadRequest, "renaming onto a taken username is rejected");
+    await member.PostAsJsonAsync("/api/chat", new { text = "rename me" });
+    var renameRes = await admin.PutAsJsonAsync("/api/admin/users", new { name = editedUser, newName = "Renamed/User", grantAdmin = true, accessories = Accounts.AvailableAccessories });
+    Check(renameRes.IsSuccessStatusCode && await renameRes.Content.ReadFromJsonAsync<Accounts.Profile>() is { Name: "Renamed/User" },
+        "admin renames an account");
+    Check((await member.GetAsync("/api/auth/me")).IsSuccessStatusCode &&
+        (await member.GetFromJsonAsync<JsonElement>("/api/auth/me")).GetProperty("name").GetString() == "Renamed/User",
+        "a renamed account keeps its session under the new name");
+    using (var anonymous = new HttpClient { BaseAddress = uri })
+        Check((await anonymous.GetAsync("/api/profile?name=Example%2FUser")).StatusCode == HttpStatusCode.NotFound &&
+            (await anonymous.GetAsync("/api/profile?name=Renamed%2FUser")).IsSuccessStatusCode,
+            "profiles resolve under the new name only");
+    Check((await admin.GetFromJsonAsync<JsonElement>(scoreRoute + "?name=Renamed%2FUser")).GetProperty("hard").GetInt32() == 340,
+        "leaderboard bests follow the rename");
+    Check(new Settings(preferencesStore).Get("Renamed/User") is { Music: 50 },
+        "saved settings follow the rename");
+    Check(ranked.History("Renamed/User", 1).Matches.Any(m => m.Opponent == "Matt"),
+        "ranked history follows the rename");
+    Check((await admin.GetFromJsonAsync<JsonElement>("/api/chat")).GetProperty("messages").EnumerateArray()
+        .Any(m => m.GetProperty("text").GetString() == "rename me" && m.GetProperty("name").GetString() == "Renamed/User"),
+        "chat history follows the rename");
+    Check(new Accounts(new TestSnapshot(TestFile("accounts.json"))).GetProfile("Example/User") is null &&
+        new Accounts(new TestSnapshot(TestFile("accounts.json"))).GetProfile("Renamed/User") is { Admin: true },
+        "the rename persists and the old name is free");
+
     // ---- admin bans ----
     const string banRoute = "/api/admin/users/ban";
     Check((await rando.PostAsJsonAsync(banRoute, new { name = "Player00", banned = true })).StatusCode == HttpStatusCode.Forbidden,
         "non-admins cannot ban");
     Check((await admin.PostAsJsonAsync(banRoute, new { name = "Matt", banned = true })).StatusCode == HttpStatusCode.BadRequest,
         "default admins cannot be banned");
-    Check((await member.PostAsJsonAsync(banRoute, new { name = "Example/User", banned = true })).StatusCode == HttpStatusCode.BadRequest,
+    Check((await member.PostAsJsonAsync(banRoute, new { name = "Renamed/User", banned = true })).StatusCode == HttpStatusCode.BadRequest,
         "admins cannot ban their own account");
     using (var target = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri })
     {
