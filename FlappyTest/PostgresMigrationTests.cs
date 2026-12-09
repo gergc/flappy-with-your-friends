@@ -84,6 +84,22 @@ internal static class PostgresMigrationTests
                 "PostgreSQL imports the old flap preference for both sound controls");
             settings.Set("Matt", new Settings.Profile { Music = 40, FlapSounds = false, OtherFlapSounds = true });
             settings.SetRankedHistoryPrivacy("Matt", true);
+            var changelog = new Changelog(storage.Open("Changelog", "changelog.json"));
+            var published = changelog.Publish("Fixture update", "Migration rehearsal");
+            settings.MarkChangelogRead("Matt", published.Id);
+        }
+
+        // The previous image's snapshot writer inserts the populated row as-is.
+        using (var legacy = new NpgsqlConnection(connectionString))
+        {
+            legacy.Open();
+            using var write = new NpgsqlCommand("""
+                INSERT INTO flappy_settings
+                SELECT * FROM jsonb_populate_record(NULL::flappy_settings,
+                    '{"player":"LegacyWriter","Music":40,"Sfx":100,"Fps":true,"LiveScores":true,
+                      "FlapSounds":true,"Muted":false,"OtherFlapSounds":true,"HideRankedHistory":false}'::jsonb)
+                """, legacy);
+            check(write.ExecuteNonQuery() == 1, "PostgreSQL still accepts settings snapshots from the previous image");
         }
 
         using (var storage = new PostgresStorage(connectionString))
@@ -111,9 +127,14 @@ internal static class PostgresMigrationTests
             check(duplicate is null && ratings.Games("Matt") == 4 && ratings.Games("TestFlyer") == 2
                 && ratings.Get("Matt").Rating == mattRating && ratings.Get("TestFlyer").Rating == flyerRating,
                 "PostgreSQL rejects duplicate finalization after restart and reloads both ratings");
-            check(new Settings(storage.Open("Settings", "settings.json")).Get("Matt") is
-                { Music: 40, FlapSounds: false, OtherFlapSounds: true, HideRankedHistory: true },
-                "PostgreSQL reloads settings including ranked history privacy");
+            var settings = new Settings(storage.Open("Settings", "settings.json"));
+            check(settings.Get("Matt") is
+                { Music: 40, FlapSounds: false, OtherFlapSounds: true, HideRankedHistory: true, ChangelogReadId: 1 },
+                "PostgreSQL reloads settings including ranked history privacy and the changelog read marker");
+            check(settings.Get("LegacyWriter") is { Music: 40, ChangelogReadId: 0 },
+                "PostgreSQL loads settings saved by the previous image with the default changelog read marker");
+            check(new Changelog(storage.Open("Changelog", "changelog.json")).Entries.Single() is
+                { Id: 1, Title: "Fixture update" }, "PostgreSQL reloads changelog entries after restart");
             var history = ratings.History("Matt", 1);
             check(history.Matches.Count == 2
                 && history.Matches.Any(match => match is { Result: "Loss", Forfeit: true })

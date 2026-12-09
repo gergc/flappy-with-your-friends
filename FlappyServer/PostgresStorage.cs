@@ -193,8 +193,8 @@ internal sealed class PostgresStorage : IDisposable
         $"SELECT coalesce(json_agg(t ORDER BY {order}), '[]')::text FROM {table} t",
         $"DELETE FROM {table}; INSERT INTO {table} SELECT * FROM json_populate_recordset(NULL::{table}, @snapshot::json)");
 
-    private static Table Map(string table, string key) => new(
-        $"SELECT coalesce(json_object_agg(t.{key}, row_to_json(t)::jsonb - '{key}'), '{{}}')::text FROM {table} t",
+    private static Table Map(string table, string key, string snapshot = "to_jsonb(t)") => new(
+        $"SELECT coalesce(json_object_agg(t.{key}, ({snapshot}) - '{key}'), '{{}}')::text FROM {table} t",
         $"""
         DELETE FROM {table};
         INSERT INTO {table}
@@ -208,7 +208,8 @@ internal sealed class PostgresStorage : IDisposable
         ["Ratings"] = List("flappy_ratings", """ "Name" """),
         ["Chat"] = List("flappy_chat", """ "Id" """),
         ["Changelog"] = List("flappy_changelog", """ "Id" DESC """),
-        ["Settings"] = Map("flappy_settings", "player"),
+        ["Settings"] = Map("flappy_settings", "player",
+            """to_jsonb(t) || jsonb_build_object('ChangelogReadId', coalesce(t."ChangelogReadId", 0))"""),
         ["CrewRecords"] = Map("flappy_crews", "crew"),
         ["Gameplay"] = Map("flappy_gameplay", "mode"),
         ["Accounts"] = new(
@@ -294,7 +295,9 @@ internal sealed class PostgresStorage : IDisposable
         UPDATE flappy_settings SET "OtherFlapSounds" = "FlapSounds" WHERE "OtherFlapSounds" IS NULL;
         ALTER TABLE flappy_settings ALTER COLUMN "OtherFlapSounds" SET NOT NULL;
         ALTER TABLE flappy_settings ADD COLUMN IF NOT EXISTS "HideRankedHistory" boolean NOT NULL DEFAULT false;
-        ALTER TABLE flappy_settings ADD COLUMN IF NOT EXISTS "ChangelogReadId" bigint NOT NULL DEFAULT 0;
+        -- Older containers omit this field when rewriting their settings snapshot.
+        ALTER TABLE flappy_settings ADD COLUMN IF NOT EXISTS "ChangelogReadId" bigint DEFAULT 0;
+        ALTER TABLE flappy_settings ALTER COLUMN "ChangelogReadId" DROP NOT NULL;
         CREATE TABLE IF NOT EXISTS flappy_gameplay (
             mode text PRIMARY KEY, "startSpeed" double precision NOT NULL, "maxSpeed" double precision NOT NULL,
             "speedGain" double precision NOT NULL, "pipesPerLevel" integer NOT NULL,
