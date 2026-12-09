@@ -578,7 +578,12 @@ button.stat-plate:disabled { cursor: default; }
   background: #fffbe8; color: #3a2a10; overflow-wrap: anywhere;
 }
 .ranked-history li > span { font-size: 13px; font-variant-numeric: tabular-nums; }
-#ranked-privacy { margin-top: 12px; padding: 12px; }
+/* the hide-history row lives inside the settings grid like every other
+   toggle; the wrapper is display:contents so its children become grid
+   items, and hidden removes it (and its status line) from the grid */
+#ranked-privacy { display: contents; }
+#ranked-privacy[hidden] { display: none; }
+#ranked-privacy-status { grid-column: 1 / -1; margin: 0; font-size: 13px; font-weight: 600; }
 #ranked-privacy-status:empty { display: none; }
 #ranked-record { margin: 0 0 8px; font-weight: 700; }
 

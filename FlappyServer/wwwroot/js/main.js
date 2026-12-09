@@ -2148,6 +2148,12 @@ applyFlapSetting();
 // localStorage.
 const rankedPrivacy = $('hide-ranked-history');
 const rankedPrivacyStatus = $('ranked-privacy-status');
+// same On/Off toggle presentation as the other settings rows: the label
+// text and aria-pressed carry the state (pressed = history hidden)
+const setRankedPrivacy = hidden => {
+  rankedPrivacy.textContent = hidden ? 'On' : 'Off';
+  rankedPrivacy.setAttribute('aria-pressed', String(hidden));
+};
 let rankedPrivacyRequest = 0;
 async function loadRankedPrivacy() {
   const request = ++rankedPrivacyRequest;
@@ -2161,16 +2167,17 @@ async function loadRankedPrivacy() {
     if (!res.ok) throw new Error();
     const settings = await res.json();
     if (accountName !== name || request !== rankedPrivacyRequest) return;
-    rankedPrivacy.checked = settings.hideRankedHistory;
+    setRankedPrivacy(!!settings.hideRankedHistory);
     rankedPrivacy.disabled = false;
     rankedPrivacyStatus.textContent = '';
   } catch {
     if (request === rankedPrivacyRequest) rankedPrivacyStatus.textContent = 'Could not load history visibility.';
   }
 }
-rankedPrivacy.addEventListener('change', async () => {
+rankedPrivacy.addEventListener('click', async () => {
   const request = ++rankedPrivacyRequest;
-  const hidden = rankedPrivacy.checked;
+  const hidden = rankedPrivacy.getAttribute('aria-pressed') !== 'true';
+  setRankedPrivacy(hidden);
   rankedPrivacy.disabled = true;
   rankedPrivacyStatus.textContent = 'Saving…';
   try {
@@ -2183,7 +2190,7 @@ rankedPrivacy.addEventListener('change', async () => {
     if (request === rankedPrivacyRequest) rankedPrivacyStatus.textContent = hidden ? 'History hidden.' : 'History visible.';
   } catch {
     if (request === rankedPrivacyRequest) {
-      rankedPrivacy.checked = !hidden;
+      setRankedPrivacy(!hidden);
       rankedPrivacyStatus.textContent = 'Could not save history visibility.';
     }
   } finally {

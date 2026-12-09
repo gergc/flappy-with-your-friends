@@ -161,10 +161,15 @@
 
           <label for="other-flap-toggle" id="other-flap-label">Other players’ flap sounds</label>
           <button id="other-flap-toggle" class="glossy alt menu-button" aria-labelledby="other-flap-label" type="button">On</button>
-        </div>
-        <div id="ranked-privacy" class="menu-card" hidden>
-          <label><input id="hide-ranked-history" type="checkbox" disabled> Hide Ranked 1v1 history from other players</label>
-          <p id="ranked-privacy-status" role="status"></p>
+
+          <!-- signed-in only: same label + On/Off toggle pattern as the rows
+               above; the wrapper is display:contents so its children land in
+               the settings grid (JS toggles hidden for guests) -->
+          <div id="ranked-privacy" hidden>
+            <label for="hide-ranked-history" id="ranked-privacy-label">Hide Ranked 1v1 history from other players</label>
+            <button id="hide-ranked-history" class="glossy alt menu-button" aria-labelledby="ranked-privacy-label" type="button" disabled>Off</button>
+            <p id="ranked-privacy-status" role="status"></p>
+          </div>
         </div>
       </section>
     </main>
