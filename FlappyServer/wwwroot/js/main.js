@@ -1421,12 +1421,15 @@ function renderResults(standings, forfeitedPlayerId, rankedRecord) {
     li._playerId = s.playerId;
     if (round?.endurance) li.append(cvs, name, lvl, wins, st);
     else li.append(cvs, rank, name, lvl, wins, score, ratingRow, st);
-    // The server marks personal bests in Race standings.
+    // The server marks personal bests in Race standings: the green banner
+    // rides ABOVE the name, and the card stamps itself .has-pb so the
+    // bird/name rows shift down a line to make room (see style.css).
     if (s.newBest) {
       const pb = document.createElement('div');
       pb.className = 'ru-pb';
       pb.textContent = 'Personal Best!';
       li.prepend(pb);
+      li.classList.add('has-pb');
     }
     ol.append(li);
   });

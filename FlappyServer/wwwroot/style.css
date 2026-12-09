@@ -743,7 +743,12 @@ body { background: #123; }
 .ru-status.ready { color: #173a21; background: #bce6a6; }
 .ru-status.wait { color: #5b3c10; background: #f3deac; }
 .ru-status.spect { color: #224652; background: #d6eaf1; }
-.ru-pb { order: 1; color: #286634; font-weight: 800; }
+/* The personal-best banner rides above the name: the card shifts the bird
+   and name down a row to make room (.has-pb is stamped by renderResults). */
+.ru-pb { grid-row: 1; color: #286634; font-weight: 800; }
+.ru-card.has-pb canvas { grid-area: 2 / 1 / span 2; }
+.ru-card.has-pb .ru-name { grid-area: 2 / 2; }
+.ru-card.has-pb .ru-level:not(.ru-rankbird, .ru-wins) { grid-area: 3 / 2; }
 @media (prefers-reduced-motion: no-preference) {
   .ru-pb { animation: pb-pulse 1.1s ease-in-out infinite; }
 }
