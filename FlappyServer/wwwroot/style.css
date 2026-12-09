@@ -922,11 +922,22 @@ button.stat-plate:disabled { cursor: default; }
   font-size: 21px;
 }
 
-/* Gold against light cards and a brighter shade on the dark game HUD. */
+/* Admin names read as gold everywhere — chat, the roster beside the MP
+   field, ready-up cards, leaderboards, profiles — not just on the bird
+   sprites in game: a bright gold fill with a thin brown outline stays
+   legible on the cream cards and chat bubbles. The dark game HUD keeps its
+   own unoutlined shade. */
 #coop-target option:not(.admin-name) { color: #132c35; }
+/* Dropdown options ignore text-shadow, so an admin option keeps the old
+   darker gold instead of the outlined bright fill (unreadable on white). */
+#coop-target option.admin-name { color: #866000; text-shadow: none; }
 .admin-name, .name-link.admin-name, #account-name.admin-name, #profile-name.admin-name {
-  color: #866000;
+  color: #ffd76b;
+  text-shadow:
+    1px 0 0 #6d4a00, -1px 0 0 #6d4a00, 0 1px 0 #6d4a00, 0 -1px 0 #6d4a00,
+    1px 1px 0 #6d4a00, -1px -1px 0 #6d4a00, 1px -1px 0 #6d4a00, -1px 1px 0 #6d4a00;
 }
 #coop-status .admin-name {
   color: #ffd76b;
+  text-shadow: none;
 }
