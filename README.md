@@ -106,5 +106,7 @@ WebSocket upgrade support — ready-made Caddy/nginx configs are in
   to a connection string for a fresh disposable PostgreSQL database and run
   `node --test FlappyTest/netcode.test.mjs` after a Debug build. Set
   `FLAPPY_TEST_POSTGRES_MIGRATION` to a separate fresh disposable PostgreSQL
-  database when running the .NET suite to test all eight legacy imports.
+  database when running the .NET suite to test all nine legacy imports and concurrent writes.
 - `Dockerfile` — multi-stage build; `PORT` env overrides 8080.
+
+See the [database development and operator guide](docs/database.md) for local setup, migrations, and rollback.

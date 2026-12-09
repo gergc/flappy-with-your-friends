@@ -1,3 +1,5 @@
+using FlappyServer.Persistence;
+using FlappyServer.Persistence.Entities;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -143,7 +145,11 @@ public class Accounts
             var token = NewToken();
             acc.Sessions.Add(new Session { TokenHash = HashToken(token), CreatedUtc = DateTime.UtcNow });
             _accounts[name] = acc;
-            Save();
+            if (!Save(acc, sessionsChanged: true))
+            {
+                _accounts.Remove(name);
+                return new AuthResult(null, "", "Could not save the account.");
+            }
             return new AuthResult(acc.Name, token, null);
         }
     }
@@ -164,9 +170,22 @@ public class Accounts
             // cannot be used to probe which accounts exist or are banned.
             if (acc.Banned) return new AuthResult(null, "", "This account has been banned.");
             var token = NewToken();
+            if (_store is RelationalStore rows)
+            {
+                var sessions = rows.Query(db => SessionWrites.Open(db,acc.Name,HashToken(token),DateTime.UtcNow));
+                if (sessions == null) return new AuthResult(null,"","Could not open the session.");
+                rows.Sessions.ReplaceGroup(s => s.Account == acc.Name, sessions);
+                acc.Sessions = sessions.Select(s => new Session { TokenHash = s.TokenHash, CreatedUtc = s.CreatedUtc }).ToList();
+                return new AuthResult(acc.Name,token,null);
+            }
+            var previous = acc.Sessions.ToList();
             acc.Sessions.Add(new Session { TokenHash = HashToken(token), CreatedUtc = DateTime.UtcNow });
             TrimSessions(acc);
-            Save();
+            if (!Save(acc))
+            {
+                acc.Sessions = previous;
+                return new AuthResult(null, "", "Could not save the session.");
+            }
             return new AuthResult(acc.Name, token, null);
         }
     }
@@ -208,7 +227,7 @@ public class Accounts
             {
                 if (acc.Sessions.RemoveAll(s => s.TokenHash == hash) > 0)
                 {
-                    Save();
+                    Save(acc, sessionsChanged: true);
                     return;
                 }
             }
@@ -315,7 +334,7 @@ public class Accounts
             // A special skin's accessory is its key: when the edit takes the
             // accessory away, the equipped bird falls back to the default.
             account.Skin = ResolveSkin(account.Skin, accessories);
-            if (!Save())
+            if (!Save(account))
             {
                 account.Accessories = oldAccessories;
                 account.Admin = oldAdmin;
@@ -353,7 +372,7 @@ public class Accounts
             _accounts.Remove(oldName);
             account.Name = to;
             _accounts[to] = account;
-            if (!Save())
+            if (!Save(account, oldName, sessionsChanged: true))
             {
                 _accounts.Remove(to);
                 account.Name = oldName;
@@ -380,7 +399,7 @@ public class Accounts
             if (acc.Admin)
                 return (false, acc.Name, $"{acc.Name} is already an admin.");
             acc.Admin = true;
-            Save();
+            Save(acc);
             return (true, acc.Name, null);
         }
     }
@@ -404,7 +423,7 @@ public class Accounts
                 return (false, $"No account named '{name}' yet — they need to sign up first.");
             var wasBanned = acc.Banned;
             acc.Banned = banned;
-            if (!Save())
+            if (!Save(acc))
             {
                 acc.Banned = wasBanned;
                 throw new IOException("Could not save changes to the account.");
@@ -428,7 +447,7 @@ public class Accounts
             var gained = XpForRun(score);
             acc.Xp = Math.Min(long.MaxValue / 2, acc.Xp + gained);   // absurd cap: never overflow
             var after = LevelForXp(acc.Xp);
-            Save();
+            Save(acc);
             return new XpAward(score, gained, before, after, acc.Xp, acc.Xp - XpForLevel(after),
                 after >= MaxLevel ? 0 : XpToNext(after));
         }
@@ -451,7 +470,7 @@ public class Accounts
                 return false;
             if (LevelForXp(acc.Xp) < skin.UnlockLevel) return false;
             acc.Skin = skin.Id;
-            Save();
+            Save(acc);
             return true;
         }
     }
@@ -521,10 +540,34 @@ public class Accounts
         catch { return false; }
     }
 
+    internal GameDatabase? Database => (_store as RelationalStore)?.Database;
+    internal object SyncRoot => _lock;
+    internal void ReloadAfterRollback()
+    {
+        _accounts.Clear();
+        if (_store is RelationalStore store) store.ResetMarker();
+        Load();
+    }
+
     private void Load()
     {
         try
         {
+            if (_store is RelationalStore rows)
+            {
+                var sessions = rows.Query(rows.Sessions.Load).OrderBy(s => s.Position).ToLookup(s => s.Account);
+                foreach (var a in rows.Query(rows.Accounts.Load))
+                {
+                    var accessories = (BirdAccessory)a.Accessories & AvailableAccessories;
+                    _accounts.Add(a.Name, new Account
+                    {
+                        Name = a.Name, PasswordHash = a.PasswordHash, Xp = a.Xp, Admin = a.Admin || IsDefaultAdmin(a.Name),
+                        Banned = a.Banned ?? false, Accessories = accessories, Skin = ResolveSkin(a.Skin, accessories),
+                        Sessions = sessions[a.Name].Select(s => new Session { TokenHash = s.TokenHash, CreatedUtc = s.CreatedUtc }).ToList()
+                    });
+                }
+                return;
+            }
             if (_store.Read() is not { } snapshot) return;
             var list = JsonSerializer.Deserialize<List<Account>>(snapshot);
             if (list is null) return;
@@ -558,11 +601,33 @@ public class Accounts
         catch when (_store.IsFixture) { /* corrupt or unreadable fixture: start fresh rather than crash */ }
     }
 
-    private bool Save()
+    private bool Save(Account? changed = null, string? oldName = null, bool sessionsChanged = false)
     {
         try
         {
-            _store.Write(JsonSerializer.Serialize(_accounts.Values.ToList()));
+            if (_store is RelationalStore rows && changed != null)
+            {
+                var account = new FlappyAccount
+                {
+                    Name = changed.Name, PasswordHash = changed.PasswordHash, Xp = changed.Xp, Skin = changed.Skin,
+                    Admin = changed.Admin, Accessories = (int)changed.Accessories, Banned = changed.Banned
+                };
+                var sessions = changed.Sessions.Select((session, index) => new FlappySession
+                {
+                    Account = changed.Name, Position = index + 1, TokenHash = session.TokenHash, CreatedUtc = session.CreatedUtc
+                }).ToList();
+                rows.Save(db =>
+                {
+                    var accounts = rows.Accounts.StageChanges(db,[account],oldName == null ? [] : [oldName]);
+                    if (!sessionsChanged) return accounts;
+                    var removed = db.FlappySessions.Where(s => s.Account == changed.Name || s.Account == oldName)
+                        .Select(s => new { s.Account, s.Position }).AsEnumerable().Select(s => (s.Account, s.Position))
+                        .Except(sessions.Select(s => (s.Account,s.Position)));
+                    var tokens = rows.Sessions.StageChanges(db,sessions,removed);
+                    return () => { accounts(); tokens(); };
+                });
+            }
+            else _store.Write(JsonSerializer.Serialize(_accounts.Values.ToList()));
             return true;
         }
         catch { return false; }

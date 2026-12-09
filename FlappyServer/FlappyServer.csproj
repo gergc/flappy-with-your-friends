@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>FlappyServer</AssemblyName>
@@ -20,8 +20,12 @@
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="Persistence/Sql/*.sql" CopyToPublishDirectory="PreserveNewest" />
+    <EmbeddedResource Include="Persistence/GenesisCatalog.sql;Persistence/GenesisCatalog.txt" />
     <InternalsVisibleTo Include="FlappyTest" />
-    <PackageReference Include="Npgsql" Version="9.0.5" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" PrivateAssets="all" />
     <ProjectReference Include="..\FlappyCore\FlappyCore.csproj" />
   </ItemGroup>
 </Project>

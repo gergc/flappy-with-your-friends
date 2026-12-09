@@ -1,3 +1,5 @@
+using FlappyServer.Persistence;
+using FlappyServer.Persistence.Entities;
 using System.Text.Json;
 using FlappyCore;
 
@@ -116,14 +118,22 @@ public class Ratings
     {
         lock (_lock)
         {
+            if (_store is RelationalStore rows)
+            {
+                var result = rows.Query(db => RoundWrites.Duel(db,id,playerOne,playerTwo,outcome));
+                if (result == null) return null;
+                foreach (var r in new[] { result.First, result.Second })
+                {
+                    rows.RatingsRows.Remember(r);
+                    _entries[r.Name] = new Entry { Name = r.Name, Rating = r.Rating, Rd = r.Rd, Vol = r.Vol, Games = r.Games };
+                }
+                if (result.One.RankBefore != result.One.RankAfter || result.Two.RankBefore != result.Two.RankAfter)
+                    Interlocked.Increment(ref _rankVersion);
+                return (result.One,result.Two);
+            }
             var oneBefore = Get(playerOne);
             var twoBefore = Get(playerTwo);
-            double score = outcome switch
-            {
-                DuelOutcome.Draw => 0.5,
-                DuelOutcome.PlayerOneWin or DuelOutcome.PlayerTwoForfeit => 1,
-                _ => 0,
-            };
+            double score = ScoreFor(outcome);
             var one = Calculate(oneBefore, twoBefore, score);
             var two = Calculate(twoBefore, oneBefore, 1 - score);
             var oneEntry = ToEntry(playerOne, one.After);
@@ -135,7 +145,8 @@ public class Ratings
             };
             var duel = new Duel(id, DateTime.UtcNow, playerOne, playerTwo, outcome,
                 one.Before.Rating, one.After.Rating, two.Before.Rating, two.After.Rating);
-            if (!_store.TryWriteDuel(JsonSerializer.Serialize(entries.Values.ToList()), duel)) return null;
+            bool added = _store.TryWriteDuel(JsonSerializer.Serialize(entries.Values.ToList()), duel);
+            if (!added) return null;
 
             _entries[playerOne] = oneEntry;
             _entries[playerTwo] = twoEntry;
@@ -150,7 +161,14 @@ public class Ratings
         Name = name, Rating = state.Rating, Rd = state.Rd, Vol = state.Vol, Games = Games(name) + 1,
     };
 
-    private static Update Calculate(Glicko2State before, Glicko2State opponent, double score)
+    internal static double ScoreFor(DuelOutcome outcome) => outcome switch
+            {
+                DuelOutcome.Draw => 0.5,
+                DuelOutcome.PlayerOneWin or DuelOutcome.PlayerTwoForfeit => 1,
+                _ => 0,
+            };
+
+    internal static Update Calculate(Glicko2State before, Glicko2State opponent, double score)
     {
         var after = before.Update([(opponent, score)]);
         after = after with { Rating = Math.Round(after.Rating, 1) };
@@ -232,10 +250,27 @@ public class Ratings
         return s.Length > MaxNameLength ? s[..MaxNameLength] : s;
     }
 
+    private static bool SaveRatings(RelationalStore rows, IEnumerable<Entry> entries) =>
+        rows.Save(db => rows.RatingsRows.Stage(db, entries.Select(r => new FlappyRating { Name = r.Name, Rating = r.Rating, Rd = r.Rd, Vol = r.Vol, Games = r.Games })));
+
+    internal object SyncRoot => _lock;
+    internal void ReloadAfterRollback()
+    {
+        _entries.Clear();
+        if (_store is RelationalStore store) store.ResetMarker();
+        Load();
+    }
+
     private void Load()
     {
         try
         {
+            if (_store is RelationalStore rows)
+            {
+                foreach (var r in rows.Query(rows.RatingsRows.Load))
+                    _entries.Add(r.Name,new Entry { Name = r.Name, Rating = r.Rating, Rd = r.Rd, Vol = r.Vol, Games = r.Games });
+                return;
+            }
             if (_store.Read() is not { } snapshot) return;
             var list = JsonSerializer.Deserialize<List<Entry>>(snapshot);
             if (list is null) return;
@@ -258,7 +293,9 @@ public class Ratings
     {
         try
         {
-            _store.Write(JsonSerializer.Serialize(_entries.Values.ToList()));
+            if (_store is RelationalStore rows)
+                SaveRatings(rows, _entries.Values);
+            else _store.Write(JsonSerializer.Serialize(_entries.Values.ToList()));
         }
         catch { /* a failed save costs the round's rating movement, never the server */ }
     }

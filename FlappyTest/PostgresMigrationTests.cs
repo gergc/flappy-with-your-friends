@@ -1,3 +1,4 @@
+using FlappyServer.Persistence;
 using FlappyCore;
 using FlappyServer;
 using Npgsql;
@@ -16,6 +17,23 @@ internal static class PostgresMigrationTests
         directory.Write("ratings.json", """[{"Name":"Matt","Rating":1600,"Games":2}]""");
         directory.Write("settings.json", """{"Matt":{"Music":40,"FlapSounds":false}}""");
 
+        directory.Write("changelog.json","[]");
+        // A late invalid store must roll back earlier account/session writes.
+        directory.Write("leaderboard.json", """[{"Name":"","Score":7}]""");
+        try
+        {
+            LegacyImport.Run(connectionString, directory.DirectoryPath);
+            throw new Exception("Expected invalid legacy score to fail verification");
+        }
+        catch (InvalidDataException) { }
+        directory.Write("leaderboard.json", """[{"Name":"Matt","Score":7}]""");
+        LegacyImport.Run(connectionString, directory.DirectoryPath);
+        LegacyImport.Run(connectionString, directory.DirectoryPath);
+        directory.Write("keep.txt","retained");
+        LegacyImport.Run(connectionString, directory.DirectoryPath, cleanup: true);
+        check(Directory.GetFiles(directory.DirectoryPath).Select(Path.GetFileName).SequenceEqual(["keep.txt"]),
+            "Cleanup removes only verified legacy data files");
+        DatabaseMigration.Run(connectionString, null);
         string token;
         string bannedToken;
         var completedId = Guid.NewGuid();
@@ -23,11 +41,11 @@ internal static class PostgresMigrationTests
         const BirdAccessory accessories = BirdAccessory.DetroitCap | BirdAccessory.Bacon | BirdAccessory.Coffee;
         double mattRating;
         double flyerRating;
-        using (var storage = new PostgresStorage(connectionString))
+        using (var storage = new GameDatabase(connectionString))
         {
             try
             {
-                using var duplicate = new PostgresStorage(connectionString);
+                using var duplicate = new GameDatabase(connectionString);
                 check(false, "PostgreSQL rejects a second writer");
             }
             catch (InvalidOperationException ex) when (ex.Message.StartsWith("Another Flappy server"))
@@ -35,7 +53,7 @@ internal static class PostgresMigrationTests
                 check(true, "PostgreSQL rejects a second writer");
             }
 
-            var accounts = new Accounts(storage.Open("Accounts", "accounts.json"));
+            var accounts = new Accounts(new RelationalStore(storage, "Accounts"));
             check(accounts.GetProfile("matt") is { Admin: true, Xp: 12 }, "PostgreSQL imports legacy account data");
             var signup = accounts.Signup("TestFlyer", "test-secret");
             check(signup.Error is null, "PostgreSQL saves new accounts");
@@ -47,28 +65,28 @@ internal static class PostgresMigrationTests
             check(accounts.UpdateUser("Matt", false, accessories)?.Accessories == accessories,
                 "PostgreSQL accepts bacon and coffee alongside an existing accessory");
 
-            var chat = new Chat(storage.Open("Chat", "chat.json"));
+            var chat = new Chat(new RelationalStore(storage, "Chat"));
             check(chat.History().Single() is { Id: > 0, Text: "legacy chat" }, "PostgreSQL assigns numeric IDs to legacy chat");
             chat.Clear();
 
-            var crews = new CrewRecords(storage.Open("CrewRecords", "endurance.json"));
+            var crews = new CrewRecords(new RelationalStore(storage, "CrewRecords"));
             check(crews.Best("crew") == 4, "PostgreSQL imports score-only crew records");
             crews.Submit("crew", 5, ["Matt", "TestFlyer"]);
 
-            using var stats = new Stats(storage.Open("Stats", "flaps.json"));
+            using var stats = new Stats(new RelationalStore(storage, "Stats"));
             check(stats.Flaps == 23 && stats.GetUser("Matt")?.Rounds == 3, "PostgreSQL imports global and player statistics");
             stats.RecordFlaps("Matt", 2);
             stats.Flush();
 
-            var gameplay = new GameplaySettings(storage.Open("Gameplay", "gameplay.json"));
+            var gameplay = new GameplaySettings(new RelationalStore(storage, "Gameplay"));
             check(gameplay.ForMode("race").StartSpeed == 230, "PostgreSQL imports gameplay tuning");
             gameplay.Save("race", gameplay.ForMode("race") with { StartSpeed = 240 });
 
-            var leaderboard = new Leaderboard(storage.Open("Leaderboard", "leaderboard.json"));
+            var leaderboard = new Leaderboard(new RelationalStore(storage, "Leaderboard"));
             check(leaderboard.Best("Matt", Leaderboard.ScoreMode.Legacy)?.Score == 7, "PostgreSQL imports untagged scores");
             leaderboard.Submit("Matt", 8, Leaderboard.ScoreMode.Multiplayer);
 
-            var ratings = new Ratings(storage.Open("Ratings", "ratings.json"));
+            var ratings = new Ratings(new RelationalStore(storage, "Ratings"));
             check(ratings.Games("Matt") == 2 && ratings.Get("Matt").Rating == 1600,
                 "PostgreSQL imports existing competitive ratings before the first duel");
             var completed = ratings.ApplyDuel(completedId, "Matt", "TestFlyer", Ratings.DuelOutcome.PlayerOneWin);
@@ -79,12 +97,12 @@ internal static class PostgresMigrationTests
             mattRating = ratings.Get("Matt").Rating;
             flyerRating = ratings.Get("TestFlyer").Rating;
 
-            var settings = new Settings(storage.Open("Settings", "settings.json"));
+            var settings = new Settings(new RelationalStore(storage, "Settings"));
             check(settings.Get("Matt") is { Music: 40, Fps: true, FlapSounds: false, OtherFlapSounds: false },
                 "PostgreSQL imports the old flap preference for both sound controls");
             settings.Set("Matt", new Settings.Profile { Music = 40, FlapSounds = false, OtherFlapSounds = true });
             settings.SetRankedHistoryPrivacy("Matt", true);
-            var changelog = new Changelog(storage.Open("Changelog", "changelog.json"));
+            var changelog = new Changelog(new RelationalStore(storage, "Changelog"));
             var published = changelog.Publish("Fixture update", "Migration rehearsal");
             settings.MarkChangelogRead("Matt", published.Id);
         }
@@ -102,9 +120,9 @@ internal static class PostgresMigrationTests
             check(write.ExecuteNonQuery() == 1, "PostgreSQL still accepts settings snapshots from the previous image");
         }
 
-        using (var storage = new PostgresStorage(connectionString))
+        using (var storage = new GameDatabase(connectionString))
         {
-            var accounts = new Accounts(storage.Open("Accounts", "accounts.json"));
+            var accounts = new Accounts(new RelationalStore(storage, "Accounts"));
             check(accounts.ResolveSession(token) == "TestFlyer", "PostgreSQL reloads session hashes after restart");
             check(accounts.GetProfile("ModeratedFlyer") is { Banned: true }
                 && accounts.ResolveSession(bannedToken) is null
@@ -113,27 +131,27 @@ internal static class PostgresMigrationTests
             check(accounts.GetProfile("Matt") is
                 { Admin: true, Accessories: accessories },
                 "PostgreSQL reloads both new accessories and preserves admin status");
-            check(new Chat(storage.Open("Chat", "chat.json")).History().Count == 0, "PostgreSQL does not reimport cleared chat");
-            check(new CrewRecords(storage.Open("CrewRecords", "endurance.json")).Top(1).Single().Score == 5,
+            check(new Chat(new RelationalStore(storage, "Chat")).History().Count == 0, "PostgreSQL does not reimport cleared chat");
+            check(new CrewRecords(new RelationalStore(storage, "CrewRecords")).Top(1).Single().Score == 5,
                 "PostgreSQL reloads crew members and scores");
-            using var stats = new Stats(storage.Open("Stats", "flaps.json"));
+            using var stats = new Stats(new RelationalStore(storage, "Stats"));
             check(stats.Flaps == 25 && stats.GetUser("Matt")?.Flaps == 14, "PostgreSQL reloads flushed counters");
-            check(new GameplaySettings(storage.Open("Gameplay", "gameplay.json")).ForMode("race").StartSpeed == 240,
+            check(new GameplaySettings(new RelationalStore(storage, "Gameplay")).ForMode("race").StartSpeed == 240,
                 "PostgreSQL reloads tuning changes");
-            check(new Leaderboard(storage.Open("Leaderboard", "leaderboard.json")).Best("Matt", Leaderboard.ScoreMode.Multiplayer)?.Score == 8,
+            check(new Leaderboard(new RelationalStore(storage, "Leaderboard")).Best("Matt", Leaderboard.ScoreMode.Multiplayer)?.Score == 8,
                 "PostgreSQL reloads scores by mode");
-            var ratings = new Ratings(storage.Open("Ratings", "ratings.json"));
+            var ratings = new Ratings(new RelationalStore(storage, "Ratings"));
             var duplicate = ratings.ApplyDuel(forfeitedId, "Matt", "TestFlyer", Ratings.DuelOutcome.PlayerTwoForfeit);
             check(duplicate is null && ratings.Games("Matt") == 4 && ratings.Games("TestFlyer") == 2
                 && ratings.Get("Matt").Rating == mattRating && ratings.Get("TestFlyer").Rating == flyerRating,
                 "PostgreSQL rejects duplicate finalization after restart and reloads both ratings");
-            var settings = new Settings(storage.Open("Settings", "settings.json"));
+            var settings = new Settings(new RelationalStore(storage, "Settings"));
             check(settings.Get("Matt") is
                 { Music: 40, FlapSounds: false, OtherFlapSounds: true, HideRankedHistory: true, ChangelogReadId: 1 },
                 "PostgreSQL reloads settings including ranked history privacy and the changelog read marker");
             check(settings.Get("LegacyWriter") is { Music: 40, ChangelogReadId: 0 },
                 "PostgreSQL loads settings saved by the previous image with the default changelog read marker");
-            check(new Changelog(storage.Open("Changelog", "changelog.json")).Entries.Single() is
+            check(new Changelog(new RelationalStore(storage, "Changelog")).Entries.Single() is
                 { Id: 1, Title: "Fixture update" }, "PostgreSQL reloads changelog entries after restart");
             var history = ratings.History("Matt", 1);
             check(history.Matches.Count == 2
@@ -143,6 +161,7 @@ internal static class PostgresMigrationTests
                 "PostgreSQL reads stored ranked matches and head-to-head after restart");
         }
 
+        ConcurrentStorageTests.Run(connectionString,check);
         using var connection = new NpgsqlConnection(connectionString);
         connection.Open();
         using var command = new NpgsqlCommand("""
@@ -170,6 +189,7 @@ internal static class PostgresMigrationTests
         private readonly string _path = Directory.CreateTempSubdirectory("flappy-import-").FullName;
         private readonly string? _previous = Environment.GetEnvironmentVariable("FLAPPY_IMPORT_DIR");
 
+        public string DirectoryPath => _path;
         public ImportDirectory() => Environment.SetEnvironmentVariable("FLAPPY_IMPORT_DIR", _path);
         public void Write(string file, string json) => File.WriteAllText(Path.Combine(_path, file), json);
 

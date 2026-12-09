@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -847,7 +847,7 @@ test('browser predictor matches a live C# server through asymmetric latency and 
   { skip: !process.env.FLAPPY_TEST_POSTGRES, timeout: 25000 }, async t => {
     const project = fileURLToPath(new URL('../FlappyServer/', import.meta.url));
     const configuration = process.env.FLAPPY_TEST_BUILD_CONFIGURATION ?? 'Debug';
-    const dll = join(project, 'bin', configuration, 'net8.0', 'FlappyServer.dll');
+    const dll = join(project, 'bin', configuration, 'net10.0', 'FlappyServer.dll');
     const data = await mkdtemp(join(tmpdir(), 'flappy-netcode-'));
     const customRace = {
       ...new Sim(0).tuning, startSpeed: 217, maxSpeed: 350, speedGain: 5.5, startGap: 169,
@@ -856,12 +856,13 @@ test('browser predictor matches a live C# server through asymmetric latency and 
     };
     const gameplayFile = join(data, 'gameplay.json');
     await writeFile(gameplayFile, JSON.stringify({ race: customRace }));
+    const databaseEnv = { ...process.env, FLAPPY_POSTGRES: process.env.FLAPPY_TEST_POSTGRES };
+    execFileSync('dotnet', [dll, '--import-json', data], { cwd: project, env: databaseEnv });
     const port = await localPort();
     const child = spawn('dotnet', [dll], {
       cwd: project,
       stdio: 'ignore',
-      env: { ...process.env, PORT: String(port), FLAPPY_POSTGRES: process.env.FLAPPY_TEST_POSTGRES,
-        FLAPPY_IMPORT_DIR: data },
+      env: { ...databaseEnv, PORT: String(port) },
     });
     const exited = once(child, 'exit');
     const sockets = [];

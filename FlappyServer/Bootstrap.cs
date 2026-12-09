@@ -583,25 +583,51 @@ public static class Bootstrap
                 return Results.BadRequest(new { error = "Choose accessories from the available options." });
             if (edit.Xp is < 0 or > Accounts.MaxEditableXp)
                 return Results.BadRequest(new { error = "Enter a whole XP total between 0 and 9,007,199,254,740,991." });
-            // A changed username renames the account first, then carries its
-            // history across the name-keyed stores (scores, counters,
-            // settings, ratings + duel rows, chat). Each store saves
-            // best-effort, so a failed migration never blocks the edit; the
-            // account rename itself is all-or-nothing.
             var name = edit.Name;
             if (edit.NewName is { } requested && !string.Equals(requested.Trim(), (name ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
             {
-                var (renamed, error) = accounts.RenameUser(name, requested);
-                if (renamed is null) return Results.BadRequest(new { error = error ?? "Could not rename that account." });
-                var from = name!;
-                name = renamed.Name;
-                if (!string.Equals(from, name, StringComparison.OrdinalIgnoreCase))
+                var original = accounts.GetProfile(name)?.Name ?? name;
+                (Accounts.Profile? Profile, string? Error) Rename()
                 {
-                    leaderboard.Rename(from, name);
-                    chat.RenameAuthor(from, name);
-                    settings.Rename(from, name);
-                    ratings.Rename(from, name);
-                    stats.RenameUser(from, name);
+                    var result = accounts.RenameUser(original, requested);
+                    if (result.Profile is not { } profile || string.Equals(original, profile.Name, StringComparison.OrdinalIgnoreCase))
+                        return result;
+                    leaderboard.Rename(original!, profile.Name);
+                    chat.RenameAuthor(original!, profile.Name);
+                    settings.Rename(original!, profile.Name);
+                    ratings.Rename(original!, profile.Name);
+                    stats.RenameUser(original!, profile.Name);
+                    stats.Flush(requireSuccess: true);
+                    return result;
+                }
+
+                // Leaderboard filters can acquire the account lock. Keep that ordering here.
+                lock (leaderboard.SyncRoot)
+                lock (chat.SyncRoot)
+                lock (settings.SyncRoot)
+                lock (ratings.SyncRoot)
+                lock (stats.SyncRoot)
+                lock (stats.CounterGate)
+                lock (accounts.SyncRoot)
+                {
+                    var database = accounts.Database;
+                    if (database != null) stats.Flush(requireSuccess: true);
+                    try
+                    {
+                        var renamed = database == null ? Rename() : database.Atomic(Rename);
+                        if (renamed.Profile == null) return Results.BadRequest(new { error = renamed.Error });
+                        name = renamed.Profile.Name;
+                    }
+                    catch when (database != null)
+                    {
+                        accounts.ReloadAfterRollback();
+                        leaderboard.ReloadAfterRollback();
+                        chat.ReloadAfterRollback();
+                        settings.ReloadAfterRollback();
+                        ratings.ReloadAfterRollback();
+                        stats.ReloadAfterRollback();
+                        return Results.Problem("Could not commit the account rename.");
+                    }
                 }
             }
             try

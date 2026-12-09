@@ -1,4 +1,6 @@
+using Microsoft.EntityFrameworkCore;
 using FlappyServer;
+using FlappyServer.Persistence;
 
 // Build-time mode: render the web client's audio assets and exit.
 if (args.Length >= 2 && args[0] == "--render-assets")
@@ -12,15 +14,38 @@ if (args.Length >= 2 && args[0] == "--render-assets")
 // proxy (nginx/SWAG/Caddy) terminates TLS for your domain and forwards here.
 var connectionString = Environment.GetEnvironmentVariable("FLAPPY_POSTGRES")
     ?? throw new InvalidOperationException("Set FLAPPY_POSTGRES to the Flappy PostgreSQL connection string.");
-using var storage = new PostgresStorage(connectionString);
-var leaderboard = new Leaderboard(storage.Open("Leaderboard", "leaderboard.json"));
-var chat = new Chat(storage.Open("Chat", "chat.json"));
-var accounts = new Accounts(storage.Open("Accounts", "accounts.json"));
-var records = new CrewRecords(storage.Open("CrewRecords", "endurance.json"));
-var settings = new Settings(storage.Open("Settings", "settings.json"));
-var gameplay = new GameplaySettings(storage.Open("Gameplay", "gameplay.json"));
-var ratings = new Ratings(storage.Open("Ratings", "ratings.json"));
-var changelog = new Changelog(storage.Open("Changelog", "changelog.json"));
-using var stats = new Stats(storage.Open("Stats", "flaps.json"));
-Bootstrap.Create(leaderboard: leaderboard, chat: chat, accounts: accounts, records: records,
-    stats: stats, settings: settings, gameplay: gameplay, ratings: ratings, changelog: changelog).Run();
+if (args is ["--migrate"] or ["--migrate-to", _])
+{
+    DatabaseMigration.Run(connectionString, args.Length == 2 ? args[1] : null);
+    return;
+}
+if (args is ["--import-json" or "--cleanup-import", var directory])
+{
+    LegacyImport.Run(connectionString, directory, args[0] == "--cleanup-import");
+    return;
+}
+if (args.Length != 0) throw new ArgumentException("Unknown Flappy command.");
+using var storage = new GameDatabase(connectionString);
+RelationalStore Store(string name) => new(storage, name);
+var leaderboard = new Leaderboard(Store("Leaderboard"));
+var chat = new Chat(Store("Chat"));
+var accounts = new Accounts(Store("Accounts"));
+var records = new CrewRecords(Store("CrewRecords"));
+var settings = new Settings(Store("Settings"));
+var gameplay = new GameplaySettings(Store("Gameplay"));
+var ratings = new Ratings(Store("Ratings"));
+var changelog = new Changelog(Store("Changelog"));
+using var stats = new Stats(Store("Stats"));
+var app = Bootstrap.Create(leaderboard: leaderboard, chat: chat, accounts: accounts, records: records,
+    stats: stats, settings: settings, gameplay: gameplay, ratings: ratings, changelog: changelog);
+new GuestPreferences(storage).Map(app, changelog);
+app.MapGet("/ready", () =>
+{
+    try
+    {
+        var ready = storage.Read(db => db.Database.GetMigrations().SequenceEqual(db.Database.GetAppliedMigrations()));
+        return ready ? Results.Ok() : Results.StatusCode(503);
+    }
+    catch { return Results.StatusCode(503); }
+});
+app.Run();
