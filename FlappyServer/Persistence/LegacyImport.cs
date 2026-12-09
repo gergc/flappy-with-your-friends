@@ -28,14 +28,39 @@ internal static class LegacyImport
         return "LegacyImport:" + Path.GetFileName(path) + ":" + Convert.ToHexString(SHA256.HashData(stream));
     }
 
+    // Only the active legacy data mount participates in automatic cleanup.
+    // Recovery backups may still be mounted separately for an import-only run.
+    internal static void Migrate(string connectionString, string? workingDirectory = null)
+    {
+        var source = Path.GetFullPath(workingDirectory ?? "/app/data");
+        if (workingDirectory != null && !Directory.Exists(source)) throw new DirectoryNotFoundException(source);
+        DatabaseMigration.Run(connectionString, null);
+        if (Directory.Exists(source))
+            Process(connectionString, source, import: true, removeVerified: true);
+    }
+
     internal static void Run(string connectionString, string directory, bool cleanup = false)
     {
         var source = Path.GetFullPath(directory);
         if (!Directory.Exists(source)) throw new DirectoryNotFoundException(source);
+        if (!cleanup) DatabaseMigration.Run(connectionString, null);
+        Process(connectionString, source, import: !cleanup, removeVerified: cleanup);
+    }
+
+    private static void Process(string connectionString, string source, bool import, bool removeVerified)
+    {
         var files = Files.Where(name => File.Exists(Path.Combine(source, name))).ToArray();
-        if (files.Length == 0 && cleanup) return;
+        if (files.Length == 0 && removeVerified) return;
         if (files.Length == 0) throw new InvalidOperationException("No recognized legacy files.");
         var receipts = files.ToDictionary(name => name, name => Receipt(Path.Combine(source, name)));
+        using var storage = new LegacyDatabase(connectionString, source);
+        var verified = receipts.Values.Count(storage.HasReceipt);
+        if (verified == files.Length)
+        {
+            if (removeVerified) DeleteVerifiedFiles(source, receipts);
+            return;
+        }
+        if (!import || verified > 0) throw new InvalidDataException("Source differs from the verified import.");
         var checks = new List<(string Sql, long Expected, bool Minimum)>();
         foreach (var name in files)
         {
@@ -56,20 +81,6 @@ internal static class LegacyImport
                 checks.Add(("SELECT count(*) FROM flappy_player_stats", value.TryGetProperty("users", out var users) ? users.EnumerateObject().Count() : 0, false));
             }
         }
-        DatabaseMigration.Run(connectionString, null);
-        using var storage = new LegacyDatabase(connectionString, source);
-        if (cleanup || receipts.Values.All(storage.HasReceipt))
-        {
-            if (!receipts.Values.All(storage.HasReceipt)) throw new InvalidDataException("Source differs from the verified import.");
-            if (cleanup)
-                foreach (var (name, receipt) in receipts)
-                {
-                    var path = Path.Combine(source, name);
-                    if (Receipt(path) != receipt) throw new InvalidDataException("Legacy source changed: " + name);
-                    File.Delete(path);
-                }
-            return;
-        }
         storage.BeginImport();
         _ = new Accounts(storage.Open("Accounts", "accounts.json"));
         _ = new Settings(storage.Open("Settings", "settings.json"));
@@ -88,5 +99,17 @@ internal static class LegacyImport
         }
         storage.CommitImport();
         Console.WriteLine($"Imported {files.Length} legacy files in one transaction.");
+        if (removeVerified) DeleteVerifiedFiles(source, receipts);
+    }
+
+    private static void DeleteVerifiedFiles(string source, Dictionary<string, string> receipts)
+    {
+        foreach (var (name, receipt) in receipts)
+        {
+            var path = Path.Combine(source, name);
+            if (Receipt(path) != receipt) throw new InvalidDataException("Legacy source changed: " + name);
+            File.Delete(path);
+        }
+        Console.WriteLine($"Removed {receipts.Count} verified legacy files from {source}.");
     }
 }
