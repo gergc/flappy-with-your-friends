@@ -276,19 +276,25 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate }) {
       const toolbar = document.createElement('div');
       toolbar.className = 'admin-toolbar';
       const title = document.createElement('h3');
-      title.textContent = game.ranked ? 'Ranked 1v1' : game.mode === 'endurance' ? 'Endurance Co-op' : 'Unranked Race';
-      const button = document.createElement('button');
-      button.className = 'admin-button admin-primary';
-      button.type = 'button';
-      button.textContent = 'Spectate';
-      button.dataset.gameId = game.id;
-      button.setAttribute('aria-label', `Spectate ${title.textContent} with ${game.players.map(p => p.name).join(', ')}`);
-      button.addEventListener('click', () => spectate(game));
-      toolbar.append(title, button);
+      const solo = game.mode === 'easy' || game.mode === 'hard';
+      title.textContent = solo ? (game.mode === 'hard' ? 'Solo Hard' : 'Solo Easy')
+        : game.ranked ? 'Ranked 1v1' : game.mode === 'endurance' ? 'Endurance Co-op' : 'Unranked Race';
+      toolbar.append(title);
+      if (!solo) {
+        const button = document.createElement('button');
+        button.className = 'admin-button admin-primary';
+        button.type = 'button';
+        button.textContent = 'Spectate';
+        button.dataset.gameId = game.id;
+        button.setAttribute('aria-label', `Spectate ${title.textContent} with ${game.players.map(p => p.name).join(', ')}`);
+        button.addEventListener('click', () => spectate(game));
+        toolbar.append(button);
+      }
 
       const details = document.createElement('p');
-      details.textContent = [game.inProgress ? 'In progress' : 'Waiting for a round', game.private ? 'Private lobby' : '',
-        `${game.players.length} in lobby`].filter(Boolean).join(' · ');
+      details.textContent = solo ? 'In progress' :
+        [game.inProgress ? 'In progress' : 'Waiting for a round', game.private ? 'Private lobby' : '',
+          `${game.players.length} in lobby`].filter(Boolean).join(' · ');
       const names = document.createElement('ul');
       names.className = 'admin-game-players';
       for (const player of game.players) {
@@ -312,7 +318,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate }) {
       const { games } = await adminRequest('/api/admin/games', { cache: 'no-store' });
       if ($('admin').hidden || gamesPanel.hidden) return;
       renderGames(games);
-      note.textContent = games.length ? '' : 'No multiplayer games or lobbies are active.';
+      note.textContent = games.length ? '' : 'No games or lobbies are active.';
     } catch (error) {
       displayedGames = '';
       gamesList.replaceChildren();

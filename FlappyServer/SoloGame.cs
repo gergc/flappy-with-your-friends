@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.WebSockets;
 using System.Text.Json;
 using FlappyCore;
@@ -10,6 +11,9 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
 {
     private const int SnapshotMs = 50;
     private int _nextRunId;
+    private readonly ConcurrentDictionary<int, GameHub.AdminGame> _activeRuns = new();
+
+    public GameHub.AdminGame[] ActiveGames() => _activeRuns.Values.ToArray();
 
     public async Task PlayAsync(WebSocket socket, string? account, CancellationToken requestAborted)
     {
@@ -17,6 +21,7 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
         using var joinTimeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         joinTimeout.CancelAfter(TimeSpan.FromSeconds(10));
         Task<string?>? input = null;
+        int? activeRunId = null;
         try
         {
             var line = await GameHub.ReceiveTextAsync(socket, joinTimeout.Token);
@@ -56,6 +61,9 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
             var recent = new Queue<int>();
             FlapRate.TryAccept(recent, 0);
             sim.Flap();
+            activeRunId = roundId;
+            _activeRuns[roundId] = new($"solo-{roundId}", join.Difficulty, Ranked: false, Private: false,
+                InProgress: true, Players: [new(name ?? "Guest", Spectator: false, Admin: accounts.IsAdmin(account))]);
 
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(8));
             var tick = timer.WaitForNextTickAsync(lifetime.Token).AsTask();
@@ -77,6 +85,7 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
                 while (sim.Frame < target && sim.State == GameSim.Phase.Playing) sim.Step();
                 if (sim.State == GameSim.Phase.Dead)
                 {
+                    _activeRuns.TryRemove(roundId, out _);
                     // Only this loop can commit, and it exits after the terminal
                     // state. Sending the result is independent of saving it.
                     if (lifetime.IsCancellationRequested || (input.IsCompleted && await input is null)) return;
@@ -124,6 +133,7 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
         }
         finally
         {
+            if (activeRunId is int id) _activeRuns.TryRemove(id, out _);
             lifetime.Cancel();
             if (input is not null)
             {

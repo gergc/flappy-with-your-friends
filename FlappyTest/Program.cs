@@ -1884,6 +1884,12 @@ await UnrankedLobbyTests.Check(Check);
     string cookie = $"{Accounts.CookieName}={signup.Token}";
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
 
+    using var adminHttp = new HttpClient { BaseAddress = new Uri(url) };
+    var admin = accounts.Signup("Matt", "pw12345");
+    adminHttp.DefaultRequestHeaders.Add("Cookie", $"{Accounts.CookieName}={admin.Token}");
+    async Task<JsonElement> ActiveGames() =>
+        (await adminHttp.GetFromJsonAsync<JsonElement>("/api/admin/games")).GetProperty("games");
+
     async Task<int> Join(WsClient client, string difficulty, string? session = null)
     {
         if (session is null) await client.Connect(wsUrl);
@@ -1903,8 +1909,15 @@ await UnrankedLobbyTests.Check(Check);
     using (var disconnected = new WsClient())
     {
         int id = interruptedId = await Join(disconnected, "easy", cookie);
+        Check((await ActiveGames()).GetArrayLength() == 0, "solo waiting for the first flap stays off Active Games");
         await disconnected.Send(new Protocol.FlapMsg { RoundId = id, Seq = 1 });
         await disconnected.RecvType("soloState");
+        var easyGame = (await ActiveGames())[0];
+        Check(easyGame.GetProperty("id").GetString() == $"solo-{id}"
+            && easyGame.GetProperty("mode").GetString() == "easy"
+            && easyGame.GetProperty("inProgress").GetBoolean()
+            && easyGame.GetProperty("players")[0].GetProperty("name").GetString() == "SoloPilot",
+            "an active Easy run shows its mode and authenticated player on Active Games");
         await disconnected.CloseOutput(timeout.Token);
     }
 
@@ -1912,7 +1925,13 @@ await UnrankedLobbyTests.Check(Check);
     {
         int id = await Join(guest, "hard");
         await guest.Send(new Protocol.FlapMsg { RoundId = id, Seq = 1 });
+        await guest.RecvType("soloState");
+        var hardGame = (await ActiveGames()).EnumerateArray().Single(game => game.GetProperty("id").GetString() == $"solo-{id}");
+        Check(hardGame.GetProperty("mode").GetString() == "hard"
+            && hardGame.GetProperty("players")[0].GetProperty("name").GetString() == "Bird12345",
+            "an active Hard run shows its mode and guest player on Active Games");
         var result = (await guest.RecvType("soloResult")).GetProperty("result");
+        Check((await ActiveGames()).GetArrayLength() == 0, "solo runs disappear from Active Games after death or disconnect");
         await guest.CloseOutput(timeout.Token);
         Check(result.GetProperty("score").GetInt32() == 0 && result.GetProperty("flaps").GetInt32() == 1
             && !result.TryGetProperty("progress", out _) && stats.GetUser("Bird12345")?.Flaps == 1

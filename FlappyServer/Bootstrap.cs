@@ -491,7 +491,7 @@ public static class Bootstrap
         {
             if (RequireAdmin(ctx, accounts) is { } denied) return denied;
             ctx.Response.Headers.CacheControl = "no-store";
-            var games = unranked.ActiveGames().Concat(matchmaker.ActiveGames())
+            var games = unranked.ActiveGames().Concat(matchmaker.ActiveGames()).Concat(solo.ActiveGames())
                 .OrderByDescending(game => game.InProgress).ThenBy(game => game.Id).ToArray();
             return Results.Json(new { games });
         });
