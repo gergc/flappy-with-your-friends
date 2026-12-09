@@ -27,10 +27,10 @@ export class ScoreFeedback {
   }
 }
 
-export function drawOverlay(ctx, sim, overlay, ghosts, fps, width, scoreFeedback, crash) {
+export function drawOverlay(ctx, sim, overlay, ghosts, fps, width, scoreFeedback, crashes = []) {
   ctx.clearRect(0, 0, width, H);
   for (const ghost of ghosts) drawGhostLabel(ctx, ghost);
-  if (crash) drawImpact(ctx, crash);
+  for (const crash of crashes) drawImpact(ctx, crash);
   drawHud(ctx, sim, overlay, fps, width, scoreFeedback);
 }
 
