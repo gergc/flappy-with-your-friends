@@ -213,7 +213,8 @@ internal sealed class PostgresStorage : IDisposable
         ["Gameplay"] = Map("flappy_gameplay", "mode"),
         ["Accounts"] = new(
             """
-            SELECT coalesce(json_agg(to_jsonb(a) || jsonb_build_object('Sessions',
+            SELECT coalesce(json_agg(to_jsonb(a) || jsonb_build_object(
+                'Banned', coalesce(a."Banned", false), 'Sessions',
                 (SELECT coalesce(json_agg(json_build_object('TokenHash', s."TokenHash", 'CreatedUtc', s."CreatedUtc")
                     ORDER BY s.position), '[]') FROM flappy_sessions s WHERE s.account = a."Name"))), '[]')::text
             FROM flappy_accounts a
@@ -249,6 +250,8 @@ internal sealed class PostgresStorage : IDisposable
             "Name" text PRIMARY KEY, "PasswordHash" text NOT NULL, "Xp" bigint NOT NULL,
             "Skin" text NOT NULL, "Accessories" integer NOT NULL, "Admin" boolean NOT NULL
         );
+        -- Older builds omit the ban flag when saving accounts. Treat those rows as unbanned.
+        ALTER TABLE flappy_accounts ADD COLUMN IF NOT EXISTS "Banned" boolean;
         CREATE TABLE IF NOT EXISTS flappy_sessions (
             account text REFERENCES flappy_accounts ("Name") ON DELETE CASCADE, position bigint,
             "TokenHash" text NOT NULL, "CreatedUtc" timestamptz NOT NULL,

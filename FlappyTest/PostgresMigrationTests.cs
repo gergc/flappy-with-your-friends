@@ -17,6 +17,7 @@ internal static class PostgresMigrationTests
         directory.Write("settings.json", """{"Matt":{"Music":40,"FlapSounds":false}}""");
 
         string token;
+        string bannedToken;
         var completedId = Guid.NewGuid();
         var forfeitedId = Guid.NewGuid();
         const BirdAccessory accessories = BirdAccessory.DetroitCap | BirdAccessory.Bacon | BirdAccessory.Coffee;
@@ -39,6 +40,10 @@ internal static class PostgresMigrationTests
             var signup = accounts.Signup("TestFlyer", "test-secret");
             check(signup.Error is null, "PostgreSQL saves new accounts");
             token = signup.Token;
+            var banned = accounts.Signup("ModeratedFlyer", "fixture-password");
+            bannedToken = banned.Token;
+            check(banned.Error is null && accounts.SetBan("ModeratedFlyer", true, "Matt").Ok,
+                "PostgreSQL saves an account ban");
             check(accounts.UpdateUser("Matt", false, accessories)?.Accessories == accessories,
                 "PostgreSQL accepts bacon and coffee alongside an existing accessory");
 
@@ -85,6 +90,10 @@ internal static class PostgresMigrationTests
         {
             var accounts = new Accounts(storage.Open("Accounts", "accounts.json"));
             check(accounts.ResolveSession(token) == "TestFlyer", "PostgreSQL reloads session hashes after restart");
+            check(accounts.GetProfile("ModeratedFlyer") is { Banned: true }
+                && accounts.ResolveSession(bannedToken) is null
+                && accounts.Login("ModeratedFlyer", "fixture-password").Error == "This account has been banned.",
+                "PostgreSQL keeps bans and session restrictions after restart");
             check(accounts.GetProfile("Matt") is
                 { Admin: true, Accessories: accessories },
                 "PostgreSQL reloads both new accessories and preserves admin status");
