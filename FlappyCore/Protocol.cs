@@ -212,6 +212,7 @@ public static class Protocol
         public required RoundStateMsg State { get; set; }
         public List<PlayerInfo> Standings { get; set; } = new();
         public int NextRoundInMs { get; set; }
+        public int? ForfeitedPlayerId { get; set; }
     }
     public class ErrorMsg : Message
     {

@@ -92,6 +92,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private sealed class Round(int id, long seed, long startAtMs, string mode, GameplayTuning tuning)
     {
         public int Id { get; } = id;
+        public Guid DuelId { get; } = Guid.NewGuid();
         public long Seed { get; } = seed;
         public long StartAtMs { get; } = startAtMs;
         public string Mode { get; } = mode;
@@ -134,6 +135,8 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     }
 
     public int PlayerCount() { lock (_gate) return _clients.Count; }
+
+    internal bool CanTopUp { get { lock (_gate) return !_lobbyOver && _round is null; } }
 
     public sealed record LobbyStatus(string? Host, string Mode, int Players, bool InProgress, GameplayTuning Settings);
     public sealed record AdminPlayer(string Name, bool Spectator);
@@ -587,6 +590,20 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
 
     private void RemoveFromRound(Round round, Client client)
     {
+        if (_ranked && round.Racers.ContainsKey(client.Id))
+        {
+            // Once both runs end, their scores decide the result even if a
+            // socket closes during the results delay or pending score writes.
+            if (round.ResultsFrame is not null) return;
+            long playAt = round.StartAtMs + GameSim.CountdownTicks * 1000 / GameSim.TickRate;
+            if (Environment.TickCount64 >= playAt)
+            {
+                FinishRound(round, client);
+                return;
+            }
+            CancelRound(round);
+            return;
+        }
         if (round.Shared is { } shared)
         {
             if (!round.Team.Remove(client)) return;
@@ -600,6 +617,11 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         }
         else if (!round.Racers.Remove(client.Id) || round.Racers.Count > 0) return;
 
+        CancelRound(round);
+    }
+
+    private void CancelRound(Round round)
+    {
         _round = null;
         var canceled = Protocol.Serialize(new Protocol.RoundCanceledMsg { RoundId = round.Id });
         foreach (var peer in AllOutboxes()) peer.Control(canceled, roundBoundary: true);
@@ -640,91 +662,102 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         }
 
         await Task.WhenAll(scoreWrites);
-        lock (_gate)
+        lock (_gate) FinishRound(round);
+    }
+
+    // Both normal completion and departures hold _gate. Only the active
+    // round can be finalized, and its duel ID also guards the database write.
+    private void FinishRound(Round round, Client? quitter = null)
+    {
+        if (_round != round) return;
+        var state = Capture(round);
+        if (quitter is not null)
         {
-            if (_round != round) return;
-            var state = Capture(round);
-            if (round.Shared is null)
+            foreach (var racer in round.Racers.Values)
             {
-                // Race: credit XP, then the profile counters — rounds +1, the
-                // run's pipes, and a win for whoever topped the board (ties
-                // all count; a 0-0 round awards none).
-                var top = round.Racers.Values.Count > 0 ? round.Racers.Values.Max(r => r.Sim.Score) : 0;
-                foreach (var racer in round.Racers.Values)
-                {
-                    var client = racer.Client;
-                    var award = accounts.AwardXp(client.AccountName, racer.Sim.Score);
-                    if (award is not null) client.Level = award.LevelAfter;
-                    _stats?.RecordRound(client.Name, racer.Sim.Score, top > 0 && racer.Sim.Score == top);
-                    if (client.AccountName is not null && racer.Sim.Score > client.PrevBest)
-                        client.NewBest = true;
-                }
-                if (_ranked) UpdateCompetitiveRatings(round);
+                racer.Client.Score = racer.Sim.Score;
+                racer.Client.Finished = true;
             }
-            else
+        }
+        else if (round.Shared is null)
+        {
+            // Race: credit XP, then the profile counters — rounds +1, the
+            // run's pipes, and a win for whoever topped the board (ties
+            // all count; a 0-0 round awards none).
+            var top = round.Racers.Values.Count > 0 ? round.Racers.Values.Max(r => r.Sim.Score) : 0;
+            foreach (var racer in round.Racers.Values)
             {
-                // Endurance: the crew shares one run — everyone gets the round,
-                // nobody gets pipes or a win from it.
-                foreach (var member in round.Team) _stats?.RecordRound(member.Name, 0, false);
+                var client = racer.Client;
+                var award = accounts.AwardXp(client.AccountName, racer.Sim.Score);
+                if (award is not null) client.Level = award.LevelAfter;
+                _stats?.RecordRound(client.Name, racer.Sim.Score, top > 0 && racer.Sim.Score == top);
+                if (client.AccountName is not null && racer.Sim.Score > client.PrevBest)
+                    client.NewBest = true;
             }
+        }
+        else
+        {
+            // Endurance: the crew shares one run — everyone gets the round,
+            // nobody gets pipes or a win from it.
+            foreach (var member in round.Team) _stats?.RecordRound(member.Name, 0, false);
+        }
 
-            // Wins just changed for whoever topped the board: refresh every
-            // player's mirrored counter so the standings and the next lobby
-            // snapshot carry the new totals.
-            foreach (var player in _clients)
-                player.Wins = _stats?.GetUser(player.Name)?.Wins ?? player.Wins;
+        if (_ranked) UpdateCompetitiveRatings(round, quitter);
 
-            var standings = round.Participants.Select(c => c.Info()).OrderByDescending(p => p.Score).ToList();
-            var result = Protocol.Serialize(new Protocol.RoundResultMsg
-            {
-                State = state, Standings = standings, NextRoundInMs = 8000,
-            });
-            foreach (var peer in AllOutboxes()) peer.Control(result, roundBoundary: true);
-            log("Round over. " + string.Join(", ", standings.Select(p => $"{p.Name}: {p.Score}")));
-            _round = null;
-            if (_ranked)
-            {
-                // Competitive rounds are one-shot: after the standings land,
-                // everyone is kicked out of the lobby. The client's results
-                // screen offers Return to Menu / Requeue (a fresh search) —
-                // nobody waits in a dead lobby for a rematch in place. The
-                // outbox flushes the result first, then closes each socket;
-                // the emptied lobby is retired by the matchmaker.
-                _lobbyOver = true;
-                foreach (var peer in AllOutboxes()) peer.RequestClose();
-            }
-            else
-            {
-                BroadcastLobby();
-                TryStartRound();
-            }
+        // Wins just changed for whoever topped the board: refresh every
+        // player's mirrored counter so the standings and the next lobby
+        // snapshot carry the new totals.
+        foreach (var player in _clients)
+            player.Wins = _stats?.GetUser(player.Name)?.Wins ?? player.Wins;
+
+        var standings = round.Participants.Select(c => c.Info())
+            .OrderBy(p => p.PlayerId == quitter?.Id).ThenByDescending(p => p.Score).ToList();
+        var result = Protocol.Serialize(new Protocol.RoundResultMsg
+        {
+            State = state, Standings = standings, NextRoundInMs = 8000, ForfeitedPlayerId = quitter?.Id,
+        });
+        foreach (var peer in AllOutboxes()) peer.Control(result, roundBoundary: true);
+        log("Round over. " + string.Join(", ", standings.Select(p => $"{p.Name}: {p.Score}")));
+        _round = null;
+        if (_ranked)
+        {
+            // Competitive rounds are one-shot: after the standings land,
+            // everyone is kicked out of the lobby. The client's results
+            // screen offers Return to Menu / Requeue (a fresh search) —
+            // nobody waits in a dead lobby for a rematch in place. The
+            // outbox flushes the result first, then closes each socket;
+            // the emptied lobby is retired by the matchmaker.
+            _lobbyOver = true;
+            foreach (var peer in AllOutboxes()) peer.RequestClose();
+        }
+        else
+        {
+            BroadcastLobby();
+            TryStartRound();
         }
     }
 
-    /// <summary>
-    /// Competitive track: move every signed-in racer's Glicko-2 rating after
-    /// a Race round. Each player faces the round's other participants
-    /// pairwise — a higher score wins (1), an equal score draws (0.5) — with
-    /// everyone evaluated against the SAME pre-round snapshot, so update
-    /// order cannot leak one player's movement into another's result. A solo
-    /// round (admin force-start) has no opponents and moves nothing.
-    /// </summary>
-    private void UpdateCompetitiveRatings(Round round)
+    private void UpdateCompetitiveRatings(Round round, Client? quitter)
     {
-        if (_ratings is null) return;
-        var racers = round.Racers.Values.Where(r => r.Client.AccountName is not null).ToArray();
-        if (racers.Length < 2) return;
-        var states = racers.ToDictionary(r => r, r => _ratings.Get(r.Client.AccountName));
-        foreach (var racer in racers)
+        var racers = round.Racers.Values.ToArray();
+        var one = racers[0].Client;
+        var two = racers[1].Client;
+        var outcome = quitter == one ? Ratings.DuelOutcome.PlayerOneForfeit
+            : quitter == two ? Ratings.DuelOutcome.PlayerTwoForfeit
+            : one.Score > two.Score ? Ratings.DuelOutcome.PlayerOneWin
+            : one.Score < two.Score ? Ratings.DuelOutcome.PlayerTwoWin
+            : Ratings.DuelOutcome.Draw;
+        try
         {
-            var matches = racers.Where(other => !ReferenceEquals(other, racer))
-                .Select(other => (states[other],
-                    racer.Sim.Score > other.Sim.Score ? 1.0
-                    : racer.Sim.Score == other.Sim.Score ? 0.5 : 0.0))
-                .ToArray();
-            var update = _ratings.ApplyRound(racer.Client.AccountName, matches);
-            racer.Client.CompRating = update.After.Rating;
-            racer.Client.CompDelta = update.Delta;
+            if (_ratings!.ApplyDuel(round.DuelId, one.AccountName!, two.AccountName!, outcome) is not { } updates) return;
+            one.CompRating = updates.One.After.Rating;
+            one.CompDelta = updates.One.Delta;
+            two.CompRating = updates.Two.After.Rating;
+            two.CompDelta = updates.Two.Delta;
+        }
+        catch (IOException ex)
+        {
+            log($"Could not save ranked duel {round.DuelId}: {ex.Message}");
         }
     }
 

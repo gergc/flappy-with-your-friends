@@ -23,8 +23,8 @@ namespace FlappyServer;
 public sealed class Matchmaker : IDisposable
 {
     /// <summary>Two ratings this many points apart still count as a close
-    /// match — roughly one and a half steps on the bird-rank ladder.</summary>
-    public const double MatchWindow = 150;
+    /// match.</summary>
+    public const double MatchWindow = 300;
 
     /// <summary>How long a player waits for a close match before the search
     /// widens to any rating.</summary>
@@ -294,7 +294,7 @@ public sealed class Matchmaker : IDisposable
                 //    purer match).
                 foreach (var lobby in _lobbies.ToArray())
                 {
-                    if (lobby.Seats != 1) continue;
+                    if (lobby.Seats != 1 || !lobby.Hub.CanTopUp) continue;
                     var pick = _queue.OrderBy(t => Math.Abs(t.Rating - lobby.CenterRating))
                         .ThenBy(t => t.EnqueuedAtMs)
                         .FirstOrDefault();

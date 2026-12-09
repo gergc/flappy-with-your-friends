@@ -1,4 +1,5 @@
 using Npgsql;
+using System.Text.Json;
 
 namespace FlappyServer;
 
@@ -78,7 +79,11 @@ internal sealed class PostgresStorage : IDisposable
             ServerLog.Info($"Imported {legacyFile} into PostgreSQL.");
         }
 
-        public override void Write(string snapshot)
+        public override void Write(string snapshot) => Write(snapshot, null);
+
+        public override bool TryWriteDuel(string snapshot, Ratings.Duel duel) => Write(snapshot, duel);
+
+        private bool Write(string snapshot, Ratings.Duel? duel)
         {
             // Use the session holding the lock for every write. If this
             // connection is lost, an older process cannot overwrite a new writer.
@@ -88,6 +93,16 @@ internal sealed class PostgresStorage : IDisposable
                 {
                     var connection = database._lease;
                     using var transaction = connection.BeginTransaction();
+                    if (duel is not null)
+                    {
+                        using var insert = new NpgsqlCommand("""
+                            INSERT INTO flappy_ranked_duels
+                            SELECT * FROM json_populate_record(NULL::flappy_ranked_duels, $1::json)
+                            ON CONFLICT ("Id") DO NOTHING
+                            """, connection, transaction);
+                        insert.Parameters.Add(new NpgsqlParameter { Value = JsonSerializer.Serialize(duel) });
+                        if (insert.ExecuteNonQuery() == 0) return false;
+                    }
                     using var command = new NpgsqlCommand(_table.WriteSql, connection, transaction);
                     command.Parameters.Add(new NpgsqlParameter("snapshot", snapshot));
                     command.ExecuteNonQuery();
@@ -96,6 +111,7 @@ internal sealed class PostgresStorage : IDisposable
                     mark.Parameters.Add(new NpgsqlParameter { Value = name });
                     mark.ExecuteNonQuery();
                     transaction.Commit();
+                    return true;
                 }
                 catch (Exception ex) when (ex is NpgsqlException or InvalidOperationException)
                 {
@@ -183,6 +199,13 @@ internal sealed class PostgresStorage : IDisposable
         CREATE TABLE IF NOT EXISTS flappy_ratings (
             "Name" text PRIMARY KEY, "Rating" double precision NOT NULL,
             "Rd" double precision NOT NULL, "Vol" double precision NOT NULL, "Games" integer NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS flappy_ranked_duels (
+            "Id" uuid PRIMARY KEY, "WhenUtc" timestamptz NOT NULL,
+            "PlayerOne" text NOT NULL, "PlayerTwo" text NOT NULL,
+            "Outcome" integer NOT NULL CHECK ("Outcome" BETWEEN 0 AND 4),
+            "PlayerOneBefore" double precision NOT NULL, "PlayerOneAfter" double precision NOT NULL,
+            "PlayerTwoBefore" double precision NOT NULL, "PlayerTwoAfter" double precision NOT NULL
         );
         CREATE TABLE IF NOT EXISTS flappy_crews (
             crew text PRIMARY KEY, "Score" integer NOT NULL, "Members" text[], "WhenUtc" timestamptz

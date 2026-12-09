@@ -22,13 +22,16 @@ internal static class MatchmakingTests
         await QueueCancellationReleasesAccount(check);
         await ShortHandedLobbyIsToppedUp(check);
         await EmptyLobbiesAreRetired(check);
+        await DuelResult(check, forfeit: true);
+        await DuelResult(check, forfeit: false);
+        await CountdownDeparture(check);
     }
 
     // ---- 1. two nearby ratings fly together right away ----
     private static async Task CloseRatingsMatchWithoutWaiting(Action<bool, string> check)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var store = Store(("Alice", 1500), ("Bob", 1520));
+        var store = Store(("Alice", 1500), ("Bob", 1800));
         // Widen far beyond the test: if they match at all, it was the close
         // match that did it, not the give-up path.
         using var mm = NewMatchmaker(store, widenAfter: TimeSpan.FromSeconds(30));
@@ -49,7 +52,7 @@ internal static class MatchmakingTests
             var roster = await alice.Receive("lobby", timeout.Token,
                 m => m.GetProperty("players").GetArrayLength() == 2);
             check(Names(roster).SetEquals(new[] { "Alice", "Bob" }),
-                "nearby ratings (1500 vs 1520) match into one lobby without waiting for the widen");
+                "ratings exactly 300 Elo apart match before the search widens");
         }
         finally { await CleanUpAsync(mm, store, timeout.Token, [alice, bob], sessions); }
     }
@@ -58,7 +61,7 @@ internal static class MatchmakingTests
     private static async Task FarRatingsWaitThenWiden(Action<bool, string> check)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var store = Store(("Alice", 1500), ("Bob", 2100));
+        var store = Store(("Alice", 1500), ("Bob", 1800.1));
         using var mm = NewMatchmaker(store, widenAfter: TimeSpan.FromMilliseconds(800));
         using var alice = new MultiplayerTimingTests.TestSocket();
         using var bob = new MultiplayerTimingTests.TestSocket();
@@ -71,14 +74,15 @@ internal static class MatchmakingTests
             alice.Input(Join("Alice"));
             bob.Input(Join("Bob"));
 
-            // 600 rating points apart is no close match: nobody is placed yet.
+            // Just outside the window, nobody is placed yet.
             bool placedEarly;
             using (var early = new CancellationTokenSource(TimeSpan.FromMilliseconds(500)))
             {
                 try { await alice.Receive("joined", early.Token); placedEarly = true; }
                 catch (OperationCanceledException) when (early.IsCancellationRequested) { placedEarly = false; }
             }
-            check(!placedEarly, "far-apart ratings are NOT matched while the close-match window still applies");
+            check(!placedEarly && Matchmaker.DefaultWidenAfter == TimeSpan.FromSeconds(30),
+                "ratings over 300 Elo apart wait for the 30-second widening rule");
 
             // The queued player is told the search is running — and that it
             // widened once the wait ran out.
@@ -281,6 +285,116 @@ internal static class MatchmakingTests
                 "a lobby whose last player left is retired, keeping the lobby count at zero while idle");
         }
         finally { await CleanUpAsync(mm, store, timeout.Token, [alice, bob], sessions); }
+    }
+
+    private static async Task DuelResult(Action<bool, string> check, bool forfeit)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var token = timeout.Token;
+        var store = new DuelSnapshot();
+        var ratings = new Ratings(store);
+        var hub = new GameHub(_ => { }, new Leaderboard(), new Accounts(), ratings: ratings);
+        using var alice = new MultiplayerTimingTests.TestSocket();
+        using var bob = new MultiplayerTimingTests.TestSocket();
+        var a = hub.HandleAsync(alice, "Alice");
+        var b = hub.HandleAsync(bob, "Bob");
+        try
+        {
+            int quitterId = await ReadyPair(alice, bob, token);
+            await bob.Receive("roundState", token, m => forfeit
+                ? m.GetProperty("frame").GetInt32() >= GameSim.CountdownTicks
+                : m.GetProperty("players").EnumerateArray().All(p =>
+                    p.TryGetProperty("deathFrame", out var death) && death.ValueKind == JsonValueKind.Number));
+            // For normal completion, disconnect after both runs died but
+            // before the delayed results. Their scores still decide the duel.
+            alice.Dispose();
+            var result = await bob.Receive("roundResult", token);
+            await Task.WhenAll(a, b).WaitAsync(token);
+            var duel = store.Duels.Single();
+            var standings = result.GetProperty("standings");
+            if (forfeit)
+            {
+                check(result.GetProperty("forfeitedPlayerId").GetInt32() == quitterId
+                    && standings[0].GetProperty("name").GetString() == "Bob"
+                    && duel.Outcome == Ratings.DuelOutcome.PlayerOneForfeit
+                    && ratings.Get("Alice").Rating < 1500 && ratings.Get("Bob").Rating > 1500,
+                    "in-progress departure awards a rated win to the remaining player and sends the result");
+            }
+            else
+            {
+                check(duel.Outcome == Ratings.DuelOutcome.Draw && standings.GetArrayLength() == 2,
+                    "a disconnect during the results delay preserves the completed duel's score-based draw");
+            }
+            check(duel.PlayerOne == "Alice" && duel.PlayerTwo == "Bob" && duel.WhenUtc.Kind == DateTimeKind.Utc
+                && duel.PlayerOneBefore == 1500 && duel.PlayerTwoBefore == 1500
+                && duel.PlayerOneAfter == ratings.Get("Alice").Rating
+                && duel.PlayerTwoAfter == ratings.Get("Bob").Rating,
+                "duel record carries stable account names, UTC timestamp and both Elo changes");
+            var duplicate = ratings.ApplyDuel(duel.Id, "Alice", "Bob", Ratings.DuelOutcome.PlayerOneWin);
+            check(duplicate is null && store.Duels.Count == 1 && ratings.Games("Alice") == 1 && ratings.Games("Bob") == 1,
+                "duplicate finalization leaves both ratings and the original duel record intact");
+        }
+        finally
+        {
+            alice.Dispose();
+            bob.Dispose();
+            await Task.WhenAll(a, b).WaitAsync(token);
+        }
+    }
+
+    private static async Task CountdownDeparture(Action<bool, string> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        var store = new DuelSnapshot();
+        var ratings = new Ratings(store);
+        var hub = new GameHub(_ => { }, new Leaderboard(), new Accounts(), ratings: ratings);
+        using var alice = new MultiplayerTimingTests.TestSocket();
+        using var bob = new MultiplayerTimingTests.TestSocket();
+        var a = hub.HandleAsync(alice, "Alice");
+        var b = hub.HandleAsync(bob, "Bob");
+        try
+        {
+            await ReadyPair(alice, bob, token);
+            alice.Dispose();
+            await bob.Receive("roundCanceled", token);
+            check(hub.CanTopUp && store.Duels.Count == 0 && ratings.Games("Alice") == 0 && ratings.Games("Bob") == 0,
+                "a ranked countdown departure leaves an open seat and does not change ratings");
+        }
+        finally
+        {
+            alice.Dispose();
+            bob.Dispose();
+            await Task.WhenAll(a, b).WaitAsync(token);
+        }
+    }
+
+    private static async Task<int> ReadyPair(MultiplayerTimingTests.TestSocket alice,
+        MultiplayerTimingTests.TestSocket bob, CancellationToken token)
+    {
+        alice.Input(Join("Alice"));
+        var joined = await alice.Receive("joined", token);
+        bob.Input(Join("Bob"));
+        await bob.Receive("joined", token);
+        alice.Input(new Protocol.ReadyMsg { Ready = true });
+        bob.Input(new Protocol.ReadyMsg { Ready = true });
+        await bob.Receive("roundStart", token);
+        return joined.GetProperty("playerId").GetInt32();
+    }
+
+    private sealed class DuelSnapshot : SnapshotStore
+    {
+        public List<Ratings.Duel> Duels { get; } = [];
+        public override bool IsFixture => true;
+        public override string? Read() => null;
+        public override void Write(string snapshot) { }
+
+        public override bool TryWriteDuel(string snapshot, Ratings.Duel duel)
+        {
+            if (!base.TryWriteDuel(snapshot, duel)) return false;
+            Duels.Add(duel);
+            return true;
+        }
     }
 
     // ---- helpers ----

@@ -894,6 +894,7 @@ function startMP(ranked = false, lobby = null, observerId = null) {
   lobbyMinPlayers = 2;
   rosterDirty = false;
   searchingMatch = rankedTrack && !adminObserverId;
+  if (searchingMatch) audio.resume();
   compRoundOver = false;
   $('matchmaking').hidden = !searchingMatch;
   if (searchingMatch) {
@@ -974,6 +975,10 @@ function handleMessage(m, requestedId) {
       break;
     }
     case 'lobby': {
+      if (rankedTrack && !adminObserverId && myPlayerId != null && m.players.length === 2) {
+        const opponent = m.players.find(p => p.playerId !== myPlayerId);
+        if (!lastLobbyPlayers.some(p => p.playerId === opponent?.playerId)) audio.matchFound();
+      }
       lastLobbyPlayers = m.players;
       lobbyMode = m.mode;
       lobbyHost = m.hostId;
@@ -1059,7 +1064,7 @@ function handleMessage(m, requestedId) {
       rosterDirty = true;
       $('readyup').hidden = true;
       if (rankedTrack) compRoundOver = true;   // the lobby is over: server kicks everyone out
-      renderResults(m.standings);
+      renderResults(m.standings, m.forfeitedPlayerId);
       refreshModeControls();
       refreshCrew();
       if (!adminObserverId) creditRoundXp();
@@ -1292,7 +1297,7 @@ $('btn-pass-control').addEventListener('click', passControl);
 // End-of-round standings use the SAME player cards as the ready-up screen —
 // bird sprite, name, level — plus rank and score. The old plain text rows
 // read as a colder, unrelated screen.
-function renderResults(standings) {
+function renderResults(standings, forfeitedPlayerId) {
   const ol = $('standings');
   ol.textContent = '';
   const teamResult = $('team-result');
@@ -1322,7 +1327,9 @@ function renderResults(standings) {
     lvl.textContent = s.level != null ? 'Level ' + s.level : 'Guest';
     const score = document.createElement('div');
     score.className = 'ru-score';
-    score.textContent = s.score + (s.score === 1 ? ' pipe' : ' pipes');
+    score.textContent = forfeitedPlayerId == null
+      ? s.score + (s.score === 1 ? ' pipe' : ' pipes')
+      : s.playerId === forfeitedPlayerId ? 'Forfeited' : 'Won by forfeit';
     // All-time win total, refreshed by the server right before the standings.
     const wins = document.createElement('div');
     wins.className = 'ru-level ru-wins';

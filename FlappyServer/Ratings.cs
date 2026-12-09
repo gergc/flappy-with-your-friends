@@ -5,9 +5,7 @@ namespace FlappyServer;
 
 /// <summary>
 /// Competitive ratings persist in PostgreSQL as one Glicko-2 entry per account.
-/// Every Competitive round ends in one <see cref="ApplyRound"/> per signed-in
-/// participant, computed pairwise against the round's other participants.
-/// Never throws: a ratings problem must not take the game down.
+/// Both players' rating changes and their duel result are committed together.
 /// </summary>
 public class Ratings
 {
@@ -29,6 +27,17 @@ public class Ratings
 
     /// <summary>One row of the competitive leaderboard.</summary>
     public sealed record LeaderEntry(string Name, double Rating, string Rank, int Games);
+
+    internal enum DuelOutcome
+    {
+        Draw = 0,
+        PlayerOneWin = 1,
+        PlayerTwoWin = 2,
+        PlayerOneForfeit = 3,
+        PlayerTwoForfeit = 4,
+    }
+    internal sealed record Duel(Guid Id, DateTime WhenUtc, string PlayerOne, string PlayerTwo, DuelOutcome Outcome,
+        double PlayerOneBefore, double PlayerOneAfter, double PlayerTwoBefore, double PlayerTwoAfter);
 
     private const int MaxNameLength = 16;
 
@@ -65,6 +74,51 @@ public class Ratings
     {
         name = CleanName(name);
         lock (_lock) return name.Length > 0 && _entries.TryGetValue(name, out var entry) ? entry.Games : 0;
+    }
+
+    internal (Update One, Update Two)? ApplyDuel(Guid id, string playerOne, string playerTwo, DuelOutcome outcome)
+    {
+        lock (_lock)
+        {
+            var oneBefore = Get(playerOne);
+            var twoBefore = Get(playerTwo);
+            double score = outcome switch
+            {
+                DuelOutcome.Draw => 0.5,
+                DuelOutcome.PlayerOneWin or DuelOutcome.PlayerTwoForfeit => 1,
+                _ => 0,
+            };
+            var one = Calculate(oneBefore, twoBefore, score);
+            var two = Calculate(twoBefore, oneBefore, 1 - score);
+            var oneEntry = ToEntry(playerOne, one.After);
+            var twoEntry = ToEntry(playerTwo, two.After);
+            var entries = new Dictionary<string, Entry>(_entries, StringComparer.OrdinalIgnoreCase)
+            {
+                [playerOne] = oneEntry,
+                [playerTwo] = twoEntry,
+            };
+            var duel = new Duel(id, DateTime.UtcNow, playerOne, playerTwo, outcome,
+                one.Before.Rating, one.After.Rating, two.Before.Rating, two.After.Rating);
+            if (!_store.TryWriteDuel(JsonSerializer.Serialize(entries.Values.ToList()), duel)) return null;
+
+            _entries[playerOne] = oneEntry;
+            _entries[playerTwo] = twoEntry;
+            if (one.RankBefore != one.RankAfter || two.RankBefore != two.RankAfter)
+                Interlocked.Increment(ref _rankVersion);
+            return (one, two);
+        }
+    }
+
+    private Entry ToEntry(string name, Glicko2State state) => new()
+    {
+        Name = name, Rating = state.Rating, Rd = state.Rd, Vol = state.Vol, Games = Games(name) + 1,
+    };
+
+    private static Update Calculate(Glicko2State before, Glicko2State opponent, double score)
+    {
+        var after = before.Update([(opponent, score)]);
+        after = after with { Rating = Math.Round(after.Rating, 1) };
+        return new(before, after, BirdRanks.For(before.Rating), BirdRanks.For(after.Rating));
     }
 
     /// <summary>

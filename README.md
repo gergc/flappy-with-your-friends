@@ -45,15 +45,18 @@ Wren, Finch, Starling, Puffin, Toucan, Macaw, Cockatoo, Peacock, Albatross —
 starting everyone at Toucan (1500). New players carry a wide rating
 deviation, so early rounds settle your rank quickly; the results screen
 shows the round's movement and the Competitive leaderboard ranks the best
-ratings. Ratings persist server-side (`ratings.json`).
+ratings. PostgreSQL stores both rating changes and the duel result in one
+transaction. Leaving after the countdown awards the opponent a win by
+forfeit. Once both runs finish, their scores determine the result.
 
 Competitive is matched, not a single shared lobby: a matchmaking service
 queues players and runs as many duels as the queue needs. It pairs the
 longest-waiting player with the closest rating available
-(within 150 points, about a rank and a half); after 30 seconds the search
+(within 300 Elo points); after 30 seconds the search
 widens to match the nearest opponent regardless of the rating gap,
-so nobody waits forever for a perfect match. Lobbies left short-handed by a
-departure are topped up from the queue, and emptied lobbies are retired.
+so nobody waits forever for a perfect match. Both players hear a cue when
+paired, subject to their sound effects and mute settings. A departure before
+play begins leaves an open seat for a replacement from the queue.
 
 One Docker container is the whole game: an ASP.NET Core app serving the web
 client (WebGL + WebAudio) and the WebSocket lobby server on a single port.

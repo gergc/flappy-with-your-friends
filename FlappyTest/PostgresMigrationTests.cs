@@ -1,5 +1,6 @@
 using FlappyCore;
 using FlappyServer;
+using Npgsql;
 
 internal static class PostgresMigrationTests
 {
@@ -16,6 +17,10 @@ internal static class PostgresMigrationTests
         directory.Write("settings.json", """{"Matt":{"Music":40,"FlapSounds":false}}""");
 
         string token;
+        var completedId = Guid.NewGuid();
+        var forfeitedId = Guid.NewGuid();
+        double mattRating;
+        double flyerRating;
         using (var storage = new PostgresStorage(connectionString))
         {
             try
@@ -56,8 +61,15 @@ internal static class PostgresMigrationTests
             leaderboard.Submit("Matt", 8, Leaderboard.ScoreMode.Multiplayer);
 
             var ratings = new Ratings(storage.Open("Ratings", "ratings.json"));
-            check(ratings.Games("Matt") == 2, "PostgreSQL imports competitive ratings");
-            ratings.ApplyRound("Matt", [(Glicko2State.Fresh, 1)]);
+            check(ratings.Games("Matt") == 2 && ratings.Get("Matt").Rating == 1600,
+                "PostgreSQL imports existing competitive ratings before the first duel");
+            var completed = ratings.ApplyDuel(completedId, "Matt", "TestFlyer", Ratings.DuelOutcome.PlayerOneWin);
+            var forfeited = ratings.ApplyDuel(forfeitedId, "Matt", "TestFlyer", Ratings.DuelOutcome.PlayerOneForfeit);
+            check(completed.HasValue && forfeited.HasValue && completed.Value.One.After.Rating > 1600
+                && forfeited.Value.One.After.Rating < completed.Value.One.After.Rating,
+                "PostgreSQL finalizes completed and forfeited ranked duels");
+            mattRating = ratings.Get("Matt").Rating;
+            flyerRating = ratings.Get("TestFlyer").Rating;
 
             var settings = new Settings(storage.Open("Settings", "settings.json"));
             check(settings.Get("Matt") is { Music: 40, Fps: true, FlapSounds: false, OtherFlapSounds: false },
@@ -78,11 +90,35 @@ internal static class PostgresMigrationTests
                 "PostgreSQL reloads tuning changes");
             check(new Leaderboard(storage.Open("Leaderboard", "leaderboard.json")).Best("Matt", Leaderboard.ScoreMode.Multiplayer)?.Score == 8,
                 "PostgreSQL reloads scores by mode");
-            check(new Ratings(storage.Open("Ratings", "ratings.json")).Games("Matt") == 3,
-                "PostgreSQL reloads Competitive round results");
+            var ratings = new Ratings(storage.Open("Ratings", "ratings.json"));
+            var duplicate = ratings.ApplyDuel(forfeitedId, "Matt", "TestFlyer", Ratings.DuelOutcome.PlayerTwoForfeit);
+            check(duplicate is null && ratings.Games("Matt") == 4 && ratings.Games("TestFlyer") == 2
+                && ratings.Get("Matt").Rating == mattRating && ratings.Get("TestFlyer").Rating == flyerRating,
+                "PostgreSQL rejects duplicate finalization after restart and reloads both ratings");
             check(new Settings(storage.Open("Settings", "settings.json")).Get("Matt") is { Music: 40, FlapSounds: false, OtherFlapSounds: true },
                 "PostgreSQL reloads settings");
         }
+
+        using var connection = new NpgsqlConnection(connectionString);
+        connection.Open();
+        using var command = new NpgsqlCommand("""
+            SELECT "Id", "Outcome", "PlayerOneBefore", "PlayerOneAfter", "PlayerTwoBefore", "PlayerTwoAfter"
+            FROM flappy_ranked_duels
+            WHERE "PlayerOne" = 'Matt' AND "PlayerTwo" = 'TestFlyer' AND "WhenUtc" <= now()
+            """, connection);
+        using var reader = command.ExecuteReader();
+        var duels = new Dictionary<Guid, (int Outcome, double OneBefore, double OneAfter, double TwoBefore, double TwoAfter)>();
+        while (reader.Read())
+            duels.Add(reader.GetGuid(0), (reader.GetInt32(1), reader.GetDouble(2), reader.GetDouble(3),
+                reader.GetDouble(4), reader.GetDouble(5)));
+        check(duels.Count == 2 && duels.TryGetValue(completedId, out var normal)
+            && duels.TryGetValue(forfeitedId, out var forfeit)
+            && normal.Outcome == (int)Ratings.DuelOutcome.PlayerOneWin
+            && normal.OneBefore == 1600 && normal.TwoBefore == 1500
+            && forfeit.Outcome == (int)Ratings.DuelOutcome.PlayerOneForfeit
+            && forfeit.OneBefore == normal.OneAfter && forfeit.TwoBefore == normal.TwoAfter
+            && forfeit.OneAfter == mattRating && forfeit.TwoAfter == flyerRating,
+            "PostgreSQL stores one typed match record per duel with timestamps and both rating changes");
     }
 
     private sealed class ImportDirectory : IDisposable

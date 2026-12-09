@@ -21,6 +21,36 @@ const at = frame => frame * 1000 / TICK + 0.01;
 const birdSkins = ['default', 'pigeon', 'robin', 'cardinal', 'raven', 'falcon', 'goose', 'hawk', 'eagle',
   'albatross', 'cassowary', 'ostrich', 'quetzalcoatlus'];
 
+test('the ranked match cue uses the effects bus and respects mute and zero effects volume', () => {
+  const audio = new AudioEngine();
+  let started = 0;
+  const parameter = { setValueAtTime() {}, exponentialRampToValueAtTime() {} };
+  audio.sfxGain = { gain: { value: 1 } };
+  const gain = {
+    gain: parameter,
+    connect(bus) { assert.equal(bus, audio.sfxGain); },
+  };
+  audio.ctx = {
+    state: 'running',
+    currentTime: 0,
+    createGain: () => gain,
+    createOscillator: () => ({
+      frequency: parameter,
+      connect: () => gain,
+      start() { started++; },
+      stop() {},
+    }),
+  };
+  audio.matchFound();
+  assert.equal(started, 1);
+  audio.setMuted(true);
+  audio.matchFound();
+  audio.setMuted(false);
+  audio.setSfxVolume(0);
+  audio.matchFound();
+  assert.equal(started, 1);
+});
+
 function makeRound() {
   const clock = new ServerClock();
   clock.observe(5000, 0);

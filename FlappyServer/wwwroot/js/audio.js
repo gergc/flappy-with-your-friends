@@ -393,6 +393,10 @@ export class AudioEngine {
     this.playSfxTone('sine', 1175, 1120, 0.15, 0.1);
   }
 
+  matchFound() {
+    this.playSfxTone('triangle', 580, 1040, 0.32, 0.17);
+  }
+
   pipeBonk() {
     this.playSfxTone('triangle', 228, 96, 0.14, 0.22);
     this.playSfxTone('sine', 440, 180, 0.08, 0.08);
