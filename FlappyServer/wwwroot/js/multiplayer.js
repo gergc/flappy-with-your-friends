@@ -1,3 +1,4 @@
+import { playerName } from './player-name.js';
 const $ = id => document.getElementById(id);
 const modeName = mode => mode === 'endurance' ? 'Endurance Co-op' : 'Race';
 const number = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
@@ -40,7 +41,8 @@ export function initMultiplayer({ enter, play }) {
     const item = document.createElement('li');
     item.className = 'mp-lobby';
     const heading = document.createElement('h4');
-    heading.textContent = lobby.host ? `${lobby.host}’s lobby` : 'Unranked lobby';
+    if (lobby.host) heading.append(playerName(lobby.host, lobby.hostAdmin), '’s lobby');
+    else heading.textContent = 'Unranked lobby';
     const state = document.createElement('p');
     state.className = 'mp-lobby-state';
     const isFull = lobby.players >= lobby.capacity;

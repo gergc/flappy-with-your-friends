@@ -63,7 +63,7 @@ public class Accounts
     public sealed record Profile(string Name, int Level, long Xp, long XpIntoLevel, long XpForNextLevel,
         string Skin, bool Admin, BirdAccessory Accessories);
     public sealed record UserPage(IReadOnlyList<Profile> Users, int Page, int Pages, int Total);
-    public sealed record LevelEntry(string Name, int Level, long Xp);
+    public sealed record LevelEntry(string Name, int Level, long Xp, bool Admin = false);
 
     /// <summary>Result of crediting one run's XP to an account.</summary>
     public sealed record XpAward(int Score, long XpGained, int LevelBefore, int LevelAfter, long Xp, long XpIntoLevel, long XpForNextLevel)
@@ -201,7 +201,7 @@ public class Accounts
             return _accounts.Values.OrderByDescending(account => account.Xp)
                 .ThenBy(account => account.Name, StringComparer.OrdinalIgnoreCase)
                 .Take(n)
-                .Select(account => new LevelEntry(account.Name, LevelForXp(account.Xp), account.Xp))
+                .Select(account => new LevelEntry(account.Name, LevelForXp(account.Xp), account.Xp, account.Admin))
                 .ToList();
         }
     }
@@ -269,7 +269,8 @@ public class Accounts
     }
 
     public const BirdAccessory AvailableAccessories =
-        BirdAccessory.DetroitCap | BirdAccessory.MagicWand | BirdAccessory.Liopleurodon;
+        BirdAccessory.DetroitCap | BirdAccessory.MagicWand | BirdAccessory.Liopleurodon |
+        BirdAccessory.Bacon | BirdAccessory.Coffee;
 
     public Profile? UpdateUser(string? name, bool grantAdmin, BirdAccessory accessories, long? xp = null)
     {

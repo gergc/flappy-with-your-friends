@@ -1,3 +1,4 @@
+import { playerName, setPlayerName } from './player-name.js';
 import { ACCESSORY_OPTIONS, drawBirdSprite } from './birds.js';
 
 import { createRankedHistory } from './ranked-history.js';
@@ -154,7 +155,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate }) {
     $('admin-select-hint').hidden = !!user;
     userForm.hidden = !user;
     if (!user) return;
-    $('admin-edit-name').textContent = user.name;
+    setPlayerName($('admin-edit-name'), user.name, user.admin);
     $('admin-edit-summary').textContent = `Level ${user.level} · ${user.xp.toLocaleString()} XP`;
     xpInput.defaultValue = xpInput.value = String(user.xp);
     grantAdmin.disabled = grantAdmin.checked = user.admin;
@@ -187,7 +188,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate }) {
         button.type = 'button';
         button.dataset.name = user.name;
         button.setAttribute('aria-pressed', 'false');
-        name.textContent = user.name;
+        setPlayerName(name, user.name, user.admin);
         detail.textContent = `Lv ${user.level}${user.admin ? ' · Admin' : ''}`;
         button.append(name, detail);
         button.addEventListener('click', () => {
@@ -239,7 +240,10 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate }) {
       });
       users = users.map(user => user.name === name ? updated : user);
       const button = [...userList.querySelectorAll('button')].find(b => b.dataset.name === name);
-      if (button) button.lastElementChild.textContent = `Lv ${updated.level}${updated.admin ? ' · Admin' : ''}`;
+      if (button) {
+        setPlayerName(button.firstElementChild, updated.name, updated.admin);
+        button.lastElementChild.textContent = `Lv ${updated.level}${updated.admin ? ' · Admin' : ''}`;
+      }
       if (selectedUser?.name === name) selectUser(updated);
       accountEdited(name);
       status(`Saved changes for ${name}.`);
@@ -289,7 +293,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate }) {
       names.className = 'admin-game-players';
       for (const player of game.players) {
         const entry = document.createElement('li');
-        entry.textContent = player.name + (player.spectator ? ' · Spectator' : '');
+        entry.append(playerName(player.name, player.admin), player.spectator ? ' · Spectator' : '');
         names.append(entry);
       }
       item.append(toolbar, details, names);
@@ -329,11 +333,11 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate }) {
     if (!onlineVisible() || loadingOnlineUsers) return;
     loadingOnlineUsers = true;
     try {
-      const { users } = await adminRequest('/api/admin/online-users', { cache: 'no-store' });
+      const { users, admins = [] } = await adminRequest('/api/admin/online-users', { cache: 'no-store' });
       if (!onlineVisible()) return;
       onlineList.replaceChildren(...users.map(name => {
         const item = document.createElement('li');
-        item.textContent = name;
+        setPlayerName(item, name, admins.includes(name));
         return item;
       }));
       onlineStatus.textContent = users.length ? '' : 'No signed-in users are online.';

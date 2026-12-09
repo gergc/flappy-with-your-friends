@@ -21,12 +21,16 @@ const palettes = {
 
 const models = new Map(), portrait = new Map();
 const WING_POSES_PER_RADIAN = 8;
-const DETROIT_CAP = 1, MAGIC_WAND = 2;
+const DETROIT_CAP = 1, MAGIC_WAND = 2, BACON = 8, COFFEE = 16;
+const HELD_ACCESSORIES = MAGIC_WAND | BACON | COFFEE;
+const MESH_ACCESSORIES = DETROIT_CAP | HELD_ACCESSORIES;
 export const LIOPLEURODON = 4;
 export const ACCESSORY_OPTIONS = [
   { flag: DETROIT_CAP, name: 'Detroit-style baseball cap' },
   { flag: MAGIC_WAND, name: 'Magical wand' },
   { flag: LIOPLEURODON, name: 'Liopleurodon' },
+  { flag: BACON, name: 'Slice of bacon' },
+  { flag: COFFEE, name: 'Cup of coffee' },
 ];
 const crownSeats = {
   default: [6, -13], cardinal: [9, -17], goose: [9, -21],
@@ -77,6 +81,31 @@ function magicWand(m, x, y, z, grip) {
   m.oval(tipX, tipY, z, 3, 3, 1.4, '#ffa9e0', 0, 4, 8);
 }
 
+function baconSlice(m, x, y, z) {
+  const sections = [[0, 0], [3, 2], [7, 2], [10, 5], [14, 5], [17, 8]];
+  const point = (section, offset, depth) => [x + section[0], y + section[1] + offset, z + depth];
+  for (let i = 1; i < sections.length; i++) {
+    const a = sections[i - 1], b = sections[i];
+    for (const [top, bottom, color] of [[-3, -1, '#b43d2b'], [-1, 0.5, '#ffcf98'], [0.5, 3, '#de6849']]) {
+      m.triangle(point(a, top, 0.8), point(a, bottom, 0.8), point(b, top, 0.8), color);
+      m.triangle(point(a, bottom, 0.8), point(b, bottom, 0.8), point(b, top, 0.8), color);
+    }
+    m.triangle(point(a, -3, -0.8), point(b, -3, -0.8), point(a, 3, -0.8), '#a84330');
+    m.triangle(point(a, 3, -0.8), point(b, -3, -0.8), point(b, 3, -0.8), '#a84330');
+  }
+}
+
+function coffeeCup(m, x, y, z) {
+  const cupX = x + 7, cupY = y - 3;
+  const ceramic = '#6cd1c8';
+  m.box(cupX - 8, cupY - 3, z - 1, 4, 1.5, 2, ceramic);
+  m.box(cupX - 8, cupY - 2, z - 1, 1.5, 5, 2, ceramic);
+  m.box(cupX - 8, cupY + 2, z - 1, 4, 1.5, 2, ceramic);
+  m.oval(cupX, cupY, z, 5.5, 6, 4.5, ceramic);
+  m.oval(cupX, cupY - 4, z, 5.8, 2, 4.7, '#fff1d5');
+  m.oval(cupX, cupY - 4.8, z, 4.6, 1.4, 3.8, '#573222');
+}
+
 function bill(m, x, y, length, width, color, hook = 0) {
   m.wedge([x, y - 3, -width], [x, y - 3, width], [x - 1, y + 2, 0], [x + length, y + hook, 0], color);
 }
@@ -109,7 +138,7 @@ function buildBird(id, admin, accessories) {
     ? ['#286a6b', '#327d7c', '#327778', '#e9ce94'] : palettes[id];
   const hinges = [];
   const mesh = makeMesh(m => {
-    const hingedWing = (x, y, z, draw, mirror = true, holdWand = true) => {
+    const hingedWing = (x, y, z, draw, mirror = true, holdAccessory = true) => {
       const start = m.vertices.length;
       draw();
       const end = m.vertices.length;
@@ -120,9 +149,14 @@ function buildBird(id, admin, accessories) {
           v.push(v[i], v[i + 1], -v[i + 2], v[i + 3] * 0.84, v[i + 4] * 0.84, v[i + 5] * 0.84);
         hinges.push({ start: end, end: v.length, x, y, z: -z });
       }
-      if (holdWand && z > 0 && (accessories & MAGIC_WAND)) {
+      if (holdAccessory && z > 0 && (accessories & HELD_ACCESSORIES)) {
         const start = m.vertices.length;
-        magicWand(m, x + 1, y + 4, z + 8, wing);
+        const gripX = x + 1, gripY = y + 4, gripZ = z + 8;
+        if (accessories & MAGIC_WAND) magicWand(m, gripX, gripY, gripZ, wing);
+        if (accessories & BACON) baconSlice(m, gripX, gripY + 3, gripZ + 2);
+        if (accessories & COFFEE) coffeeCup(m, gripX, gripY + 1, gripZ);
+        if (accessories & (BACON | COFFEE))
+          m.oval(gripX, gripY + 2, gripZ + 2.5, 2.2, 2.2, 1.8, wing, 0, 4, 10);
         hinges.push({ start, end: m.vertices.length, x, y, z });
       }
     };
@@ -244,7 +278,7 @@ function buildBird(id, admin, accessories) {
 export function birdModel(skin, admin = false, wingAngle = 0, accessories = 0) {
   const id = accessories & LIOPLEURODON ? 'liopleurodon'
     : Object.hasOwn(palettes, skin) ? skin : 'default';
-  accessories &= DETROIT_CAP | MAGIC_WAND;
+  accessories &= MESH_ACCESSORIES;
   const key = `${id}:${Number(admin)}:${accessories}`;
   if (!models.has(key)) models.set(key, buildBird(id, admin, accessories));
   const { mesh, hinges, poses } = models.get(key);
@@ -282,7 +316,7 @@ export function drawBirdSprite(ctx, skin, admin = false, accessories = 0) {
   const { sprite, left, top, width, height } = portrait.get(mesh);
   const tallCrown = !(accessories & LIOPLEURODON) && (crownSeats[skin]?.[1] ?? 0) <= -17;
   const scale = admin && (tallCrown || (accessories & DETROIT_CAP))
-    ? 0.6 : accessories & (DETROIT_CAP | MAGIC_WAND) ? 0.72 : 0.84;
+    ? 0.6 : accessories & MESH_ACCESSORIES ? 0.72 : 0.84;
   ctx.save();
   ctx.rotate(-0.06);
   ctx.drawImage(sprite, left * scale, top * scale, width * scale, height * scale);

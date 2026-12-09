@@ -35,7 +35,7 @@ public sealed class UnrankedLobbies(Func<string, GameHub> createHub, string? ser
     }
 
     public sealed record LobbyListing(string Id, string? Host, string Mode, int Players, int Capacity,
-        bool Private, bool InProgress, GameplayTuning Settings);
+        bool Private, bool InProgress, GameplayTuning Settings, bool HostAdmin = false);
 
     public int PlayerCount()
     {
@@ -55,7 +55,7 @@ public sealed class UnrankedLobbies(Func<string, GameHub> createHub, string? ser
         {
             var state = lobby.Hub.GetLobbyStatus();
             return new LobbyListing(lobby.Id, state.Host, state.Mode, state.Players, Protocol.MaxPlayers,
-                true, state.InProgress, state.Settings);
+                true, state.InProgress, state.Settings, state.HostAdmin);
         }).Where(lobby => lobby.Players > 0).ToArray();
     }
 

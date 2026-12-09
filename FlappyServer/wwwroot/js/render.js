@@ -1,3 +1,4 @@
+import { ADMIN_NAME_GOLD } from './player-name.js';
 // Port of FlappyClient GameRenderer.cs to canvas 2D.
 import { H, GROUND, PIPE_W, PHASE, COUNTDOWN, GO_SHOW, TICK } from './sim.js';
 
@@ -72,7 +73,7 @@ function drawImpact(ctx, { impact, cameraX, progress, pipeWidth = PIPE_W }) {
 
 function drawGhostLabel(ctx, gh) {
   ctx.save();
-  ctx.fillStyle = '#f0fff8';
+  ctx.fillStyle = gh.Admin ? ADMIN_NAME_GOLD : '#f0fff8';
   ctx.shadowColor = '#183d42';
   ctx.shadowBlur = 3;
   ctx.globalAlpha = 0.9;
@@ -165,7 +166,16 @@ function drawHud(ctx, sim, overlay, fps, vw, scoreFeedback) {
   if (scoreFeedback && (sim.state === PHASE.Playing || sim.state === PHASE.Countdown)) {
     drawScore(ctx, cx, sim.score, scoreFeedback);
   }
-  if (overlay) text(ctx, overlay, cx, H - 40, 15, '#fff');
+  if (Array.isArray(overlay)) {
+    ctx.font = 'bold 15px "Segoe UI", sans-serif';
+    let x = cx - ctx.measureText(overlay.join('')).width / 2;
+    overlay.forEach((part, i) => {
+      text(ctx, part, x, H - 40, 15, i === 1 ? ADMIN_NAME_GOLD : '#fff', 'left');
+      x += ctx.measureText(part).width;
+    });
+  } else if (overlay) {
+    text(ctx, overlay, cx, H - 40, 15, '#fff');
+  }
 
   if (fps != null) {
     text(ctx, fps + ' FPS', vw - 8, 20, 12, 'rgba(255,255,255,0.9)', 'right');

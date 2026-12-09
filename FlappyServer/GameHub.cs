@@ -138,13 +138,18 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
 
     internal bool CanTopUp { get { lock (_gate) return !_lobbyOver && _round is null; } }
 
-    public sealed record LobbyStatus(string? Host, string Mode, int Players, bool InProgress, GameplayTuning Settings);
-    public sealed record AdminPlayer(string Name, bool Spectator);
+    public sealed record LobbyStatus(string? Host, string Mode, int Players, bool InProgress, GameplayTuning Settings, bool HostAdmin = false);
+    public sealed record AdminPlayer(string Name, bool Spectator, bool Admin = false);
     public sealed record AdminGame(string Id, string Mode, bool Ranked, bool Private, bool InProgress, AdminPlayer[] Players);
 
     public LobbyStatus GetLobbyStatus()
     {
-        lock (_gate) return new(Host()?.Name, _mode, _clients.Count, _round is not null, _round?.Tuning ?? CurrentTuning());
+        lock (_gate)
+        {
+            var host = Host();
+            return new(host?.Name, _mode, _clients.Count, _round is not null,
+                _round?.Tuning ?? CurrentTuning(), host?.IsAdmin == true);
+        }
     }
 
     public AdminGame? DescribeForAdmin(string id, bool isPrivate = false)
@@ -153,7 +158,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         {
             if (_lobbyOver || _clients.Count == 0) return null;
             return new(id, _mode, _ranked, isPrivate, _round is not null,
-                _clients.Select(client => new AdminPlayer(client.Name, client.Spectator)).ToArray());
+                _clients.Select(client => new AdminPlayer(client.Name, client.Spectator, client.IsAdmin)).ToArray());
         }
     }
 

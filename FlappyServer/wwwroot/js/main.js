@@ -2,6 +2,7 @@
 import { Sim, PHASE, W, H, TICK, MAX_VIEW_WIDTH } from './sim.js';
 import { rankBadge } from './rank-badges.js';
 import { createRankedHistory } from './ranked-history.js';
+import { setPlayerName, playerName } from './player-name.js';
 import { initAdmin } from './admin.js';
 import { initMultiplayer } from './multiplayer.js';
 import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGhosts, ghostPosition, ghostFlapFrame } from './netcode.js';
@@ -143,7 +144,7 @@ function applyAccountUI() {
   chatInput.disabled = !signedIn;
   chatInput.placeholder = signedIn ? 'Say something…' : 'Log in to chat';
   if (signedIn) {
-    $('account-name').textContent = accountName;
+    setPlayerName($('account-name'), accountName, myAdmin);
     myName = accountName;
     renderLevelPlate();
   }
@@ -542,7 +543,7 @@ async function loadLeaderboard(category) {
         const link = document.createElement('a');
         link.href = '#';
         link.className = 'name-link';
-        link.textContent = n;
+        setPlayerName(link, n, entry.memberAdmins?.[i] ?? entry.admin);
         link.addEventListener('click', e => { e.preventDefault(); openProfile(n); });
         name.append(link);
       });
@@ -602,7 +603,7 @@ async function openProfile(name) {
   const status = $('profile-status');
   $('profile-stats').replaceChildren();
   $('profile-level').hidden = true;
-  $('profile-name').textContent = name;
+  setPlayerName($('profile-name'), name, false);
   status.hidden = false;
   status.textContent = 'Loading profile…';
   try {
@@ -621,7 +622,7 @@ async function openProfile(name) {
 
 function renderProfile(d) {
   $('profile-status').hidden = true;
-  $('profile-name').textContent = d.name;
+  setPlayerName($('profile-name'), d.name, d.admin);
   // The bird wearing the player's equipped skin — the same sprite the game
   // draws, on the same backing-store math as the skin cards.
   const cvs = $('profile-bird');
@@ -710,7 +711,7 @@ function renderChat(messages) {
     const link = document.createElement('a');
     link.href = '#';
     link.className = 'name-link';
-    link.textContent = m.name;
+    setPlayerName(link, m.name, m.admin);
     link.addEventListener('click', e => { e.preventDefault(); openProfile(m.name); });
     if (m.rank) who.append(rankBadge(m.rank), ' ');
     who.append(link);
@@ -1144,7 +1145,7 @@ function renderPlayerList(ul, players) {
     li.classList.toggle('me', p.playerId === myPlayerId);
     li.classList.toggle('dead', !!p.finished);
     li._pname = p.name;
-    li._name.textContent = p.name;
+    setPlayerName(li._name, p.name, p.admin);
     li._lvl.textContent = p.level != null ? 'Lv ' + p.level : '';
     li._lvl.hidden = p.level == null;
     li._score.textContent = round?.team?.playerIds.includes(p.playerId)
@@ -1170,7 +1171,7 @@ function renderReadyupPlayers(players) {
     drawBirdSprite(c, p.skin || 'default', p.admin, p.accessories);
     const name = document.createElement('div');
     name.className = 'ru-name';
-    name.textContent = p.name;
+    setPlayerName(name, p.name, p.admin);
     name.title = 'View ' + p.name + "'s profile";
     name.addEventListener('click', () => openProfile(p.name));
     const lvl = document.createElement('div');
@@ -1281,8 +1282,14 @@ function refreshCrew() {
   $('coop-controls').hidden = !running;
   if (!running) return;
   const pilot = lastLobbyPlayers.find(p => p.playerId === team.pilotId);
-  const status = round.controlsBird ? 'You’re piloting' : (pilot?.name || 'Teammate') + ' is piloting';
-  if ($('coop-status').textContent !== status) $('coop-status').textContent = status;
+  const status = $('coop-status');
+  const pilotName = round.controlsBird ? null : pilot?.name;
+  const message = round.controlsBird ? 'You’re piloting' : (pilotName || 'Teammate') + ' is piloting';
+  const admin = !!pilotName && !!pilot.admin;
+  if (status.textContent !== message || !!status.querySelector('.admin-name') !== admin) {
+    if (pilotName) status.replaceChildren(playerName(pilotName, admin), ' is piloting');
+    else status.textContent = message;
+  }
   const best = $('crew-best');
   best.hidden = !liveScoreEnabled;
   const record = 'Crew best ' + Math.max(team.bestScore ?? 0, sim.score);
@@ -1291,13 +1298,21 @@ function refreshCrew() {
   $('coop-pass').hidden = !round.controlsBird || !targets.length;
   if ($('coop-pass').hidden) return;
   const select = $('coop-target');
-  const key = JSON.stringify(targets.map(p => [p.playerId, p.name]));
+  const key = JSON.stringify(targets.map(p => [p.playerId, p.name, p.admin]));
   if (select.dataset.options === key) return;
   const selected = select.value;
-  select.replaceChildren(...targets.map(p => new Option(p.name, p.playerId)));
+  select.replaceChildren(...targets.map(p => setPlayerName(new Option(p.name, p.playerId), p.name, p.admin)));
   if (targets.some(p => String(p.playerId) === selected)) select.value = selected;
   select.dataset.options = key;
+  colorCrewTarget();
 }
+
+function colorCrewTarget() {
+  const select = $('coop-target');
+  select.classList.toggle('admin-name', select.selectedOptions[0]?.classList.contains('admin-name') === true);
+}
+$('coop-target').addEventListener('change', colorCrewTarget);
+
 function passControl() {
   const message = round?.passTo(Number($('coop-target').value));
   if (!message || ws?.readyState !== WebSocket.OPEN) return false;
@@ -1313,7 +1328,9 @@ function renderResults(standings, forfeitedPlayerId, rankedRecord) {
   const record = $('ranked-record');
   const opponent = standings.find(player => player.playerId !== myPlayerId);
   record.hidden = !rankedRecord || !opponent;
-  record.textContent = record.hidden ? '' : `vs. ${opponent.name} · ${rankedRecord.wins}W / ${rankedRecord.losses}L`;
+  if (record.hidden) record.replaceChildren();
+  else record.replaceChildren('vs. ', playerName(opponent.name, opponent.admin),
+    ` · ${rankedRecord.wins}W / ${rankedRecord.losses}L`);
   const ol = $('standings');
   ol.textContent = '';
   const teamResult = $('team-result');
@@ -1335,7 +1352,7 @@ function renderResults(standings, forfeitedPlayerId, rankedRecord) {
     rank.textContent = '#' + (i + 1);
     const name = document.createElement('div');
     name.className = 'ru-name';
-    name.textContent = s.name;
+    setPlayerName(name, s.name, s.admin);
     name.title = 'View ' + s.name + "'s profile";
     name.addEventListener('click', () => openProfile(s.name));
     const lvl = document.createElement('div');
@@ -1790,10 +1807,9 @@ function loop(now) {
     if (!searchingMatch && !wantReadyup && !lastLobbyPlayers.length) overlay = 'Connecting to lobby…';
   }
   else if (mp && watching && $('results').hidden) {
-    const who = leader ? `Spectating ${leader.name}…` : 'Spectating';
-    overlay = mySpectating && !adminObserverId
-      ? who + ' · Select “Join next game” to fly the next round'
-      : who;
+    const hint = mySpectating && !adminObserverId ? ' · Select “Join next game” to fly the next round' : '';
+    overlay = leader?.admin ? ['Spectating ', leader.name, '…' + hint]
+      : (leader ? `Spectating ${leader.name}…` : 'Spectating') + hint;
   }
   else if (round?.endurance && sim.state === PHASE.Dead) overlay = 'Team run ended';
 

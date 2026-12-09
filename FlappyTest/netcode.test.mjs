@@ -272,6 +272,26 @@ test('impact rays spread from the contact point into open space and fade', () =>
   assert.ok(burst({ ...pipe, x: 212, y: 285 }, 0).rays.every(ray => ray.end.y > ray.start.y && ray.start.y > 280));
 });
 
+test('bacon and coffee add distinct wing-mounted meshes and can be equipped together', () => {
+  for (const skin of ['default', 'liopleurodon']) {
+    const base = birdModel(skin);
+    const bacon = birdModel(skin, false, 0, 8);
+    const coffee = birdModel(skin, false, 0, 16);
+    for (const [flag, mesh] of [[8, bacon], [16, coffee]]) {
+      assert.ok(mesh.length > base.length && mesh.every(Number.isFinite));
+      const start = base.findIndex((value, i) => value !== mesh[i]);
+      assert.ok(start >= 0);
+      const end = start + mesh.length - base.length;
+      assert.deepEqual(mesh.slice(end), base.slice(start));
+      const flapping = birdModel(skin, false, -1, flag);
+      assert.ok(flapping.slice(start, end).some((value, i) => value !== mesh[start + i]));
+    }
+    assert.notDeepEqual(bacon, coffee);
+    const all = birdModel(skin, true, 0, 31);
+    assert.ok(all.length > Math.max(bacon.length, coffee.length) && all.every(Number.isFinite));
+  }
+});
+
 test('each equipped species has a distinct finite 3D mesh', () => {
   const shapes = new Set();
   for (const id of birdSkins) {

@@ -1,3 +1,5 @@
+import { playerName } from './player-name.js';
+
 export function createRankedHistory(panel, endpoint) {
   const heading = document.createElement('h2');
   heading.textContent = 'Ranked 1v1 history';
@@ -50,8 +52,8 @@ export function createRankedHistory(panel, endpoint) {
       for (const match of data.matches) {
         const row = document.createElement('li');
         const result = document.createElement('strong');
-        result.textContent = (match.forfeit ? match.result + ' by forfeit' : match.result)
-          + ' vs. ' + match.opponent;
+        result.append((match.forfeit ? match.result + ' by forfeit' : match.result) + ' vs. ',
+          playerName(match.opponent, match.opponentAdmin));
         const detail = document.createElement('span');
         detail.textContent = date.format(new Date(match.whenUtc)) + ' · '
           + elo.format(match.eloBefore) + ' → ' + elo.format(match.eloAfter) + ' Elo';

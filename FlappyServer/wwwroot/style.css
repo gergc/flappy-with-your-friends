@@ -560,7 +560,7 @@ body { background: #123; }
   display: grid; gap: 3px; padding: 7px 12px; border-radius: 10px;
   background: #fffbe8; color: #3a2a10; overflow-wrap: anywhere;
 }
-.ranked-history li span { font-size: 13px; font-variant-numeric: tabular-nums; }
+.ranked-history li > span { font-size: 13px; font-variant-numeric: tabular-nums; }
 #ranked-privacy { margin-top: 12px; padding: 12px; }
 #ranked-privacy-status:empty { display: none; }
 #ranked-record { margin: 0 0 8px; font-weight: 700; }
@@ -883,4 +883,13 @@ body { background: #123; }
 #account-rank {
   flex: none;
   font-size: 21px;
+}
+
+/* Gold against light cards and a brighter shade on the dark game HUD. */
+#coop-target option:not(.admin-name) { color: #132c35; }
+.admin-name, .name-link.admin-name, #account-name.admin-name, #profile-name.admin-name {
+  color: #866000;
+}
+#coop-status .admin-name {
+  color: #ffd76b;
 }

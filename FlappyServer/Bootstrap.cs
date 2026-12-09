@@ -183,16 +183,19 @@ public static class Bootstrap
         // surface. Endurance boards are crew runs, not individual scores, so
         // they stay unfiltered; guests still count for flaps/rounds/wins/pipes.
         Func<string, bool> isUser = accounts.IsRegistered;
+        object ScoreEntry(Leaderboard.Entry e) => new { e.Name, e.Score, e.WhenUtc, Admin = accounts.IsAdmin(e.Name) };
         app.MapGet("/api/leaderboard", (string? category) => category switch
         {
-            null or "all" => Results.Json(new { entries = leaderboard.Top(10, include: isUser) }),
+            null or "all" => Results.Json(new { entries = leaderboard.Top(10, include: isUser).Select(ScoreEntry) }),
             "single-player" or "single-player-easy" =>
-                Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.SinglePlayerEasy, isUser) }),
-            "single-player-hard" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.SinglePlayerHard, isUser) }),
-            "multiplayer" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.Multiplayer, isUser) }),
-            "competitive" => Results.Json(new { entries = ratings.Top(10), ranks = BirdRanks.All }),
+                Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.SinglePlayerEasy, isUser).Select(ScoreEntry) }),
+            "single-player-hard" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.SinglePlayerHard, isUser).Select(ScoreEntry) }),
+            "multiplayer" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.Multiplayer, isUser).Select(ScoreEntry) }),
+            "competitive" => Results.Json(new { entries = ratings.Top(10).Select(e => new
+                { e.Name, e.Rating, e.Rank, e.Games, Admin = accounts.IsAdmin(e.Name) }), ranks = BirdRanks.All }),
             "level" => Results.Json(new { entries = accounts.TopLevels(10) }),
-            "endurance" => Results.Json(new { entries = records.Top(10) }),
+            "endurance" => Results.Json(new { entries = records.Top(10).Select(e => new
+                { e.Members, e.Score, MemberAdmins = e.Members.Select(accounts.IsAdmin) }) }),
             _ => Results.BadRequest(new { error = "Unknown leaderboard category." }),
         });
 
@@ -417,7 +420,7 @@ public static class Bootstrap
             if (settings.Get(profile.Name).HideRankedHistory &&
                 !string.Equals(viewer, profile.Name, StringComparison.OrdinalIgnoreCase))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
-            return Results.Json(ratings.History(profile.Name, page ?? 1));
+            return Results.Json(RankedHistoryView(ratings.History(profile.Name, page ?? 1), accounts));
         });
 
         app.MapGet("/api/admin/users/ranked-history", (HttpContext ctx, string? name, int? page) =>
@@ -425,7 +428,7 @@ public static class Bootstrap
             ctx.Response.Headers.CacheControl = "no-store";
             if (RequireAdmin(ctx, accounts) is { } denied) return denied;
             var profile = accounts.GetProfile(name?.Trim());
-            return profile is null ? Results.NotFound() : Results.Json(ratings.History(profile.Name, page ?? 1));
+            return profile is null ? Results.NotFound() : Results.Json(RankedHistoryView(ratings.History(profile.Name, page ?? 1), accounts));
         });
 
         // ---- admin menu: who is admin, promote more ----
@@ -465,7 +468,8 @@ public static class Bootstrap
         {
             if (RequireAdmin(ctx, accounts) is { } denied) return denied;
             ctx.Response.Headers.CacheControl = "no-store";
-            return Results.Json(new { users = stats.OnlineAccounts(accounts) });
+            var users = stats.OnlineAccounts(accounts);
+            return Results.Json(new { users, admins = users.Where(accounts.IsAdmin) });
         });
 
         app.MapGet("/api/admin/games", (HttpContext ctx) =>
@@ -707,9 +711,21 @@ public static class Bootstrap
             text = m.Text,
             whenUtc = m.WhenUtc,
             level = profile?.Level ?? m.Level,
+            admin = profile?.Admin == true,
             rank = profile is null ? null : BirdRanks.For(ratings.Get(profile.Name).Rating).Name,
         };
     }
+
+    private static object RankedHistoryView(Ratings.HistoryPage page, Accounts accounts) => new
+    {
+        page.Page,
+        page.HasNext,
+        Matches = page.Matches.Select(m => new
+        {
+            m.WhenUtc, m.Opponent, m.Result, m.Forfeit, m.EloBefore, m.EloAfter,
+            OpponentAdmin = accounts.IsAdmin(m.Opponent),
+        }),
+    };
 
     private sealed record ScorePost(string? Name, int Score, int? Flaps, string? Difficulty);
     private sealed record ChatPost(string? Name, string? Text);

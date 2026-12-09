@@ -905,8 +905,10 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     Check((await http.PostAsync("/api/chat",
         new StringContent("""{"text":"moderate me"}""", Encoding.UTF8, "application/json"))).IsSuccessStatusCode,
         "an admin can post to chat for the clear test");
-    Check((await http.GetStringAsync("/api/chat")).Contains("moderate me"),
-        "the posted message lands in the transcript");
+    var transcript = JsonDocument.Parse(await http.GetStringAsync("/api/chat")).RootElement;
+    Check(transcript.GetProperty("messages").EnumerateArray().Any(message =>
+        message.GetProperty("text").GetString() == "moderate me" && message.GetProperty("admin").GetBoolean()),
+        "the posted message lands in the transcript with its author's admin flag");
 
     // Deleting one message (the red âœ•): the served id is the handle, and a
     // delete removes exactly that message â€” the rest of the transcript stays.
@@ -1036,7 +1038,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         (await member.GetAsync("/api/admin/games")).StatusCode == HttpStatusCode.Forbidden &&
         (await member.GetAsync("/ws/admin/spectate")).StatusCode == HttpStatusCode.Forbidden &&
         (await member.GetAsync("/api/admin/gameplay")).StatusCode == HttpStatusCode.Forbidden &&
-        (await member.PutAsJsonAsync("/api/admin/users", new { name = "Example/User", grantAdmin = true, accessories = BirdAccessory.Liopleurodon }))
+        (await member.PutAsJsonAsync("/api/admin/users", new { name = "Example/User", grantAdmin = true, accessories = BirdAccessory.Bacon | BirdAccessory.Coffee }))
             .StatusCode == HttpStatusCode.Forbidden, "non-admins cannot list or edit accounts");
     const string publicHistory = "/api/profile/ranked-history?name=example%2Fuser";
     const string adminHistory = "/api/admin/users/ranked-history?name=example%2Fuser";
@@ -1123,7 +1125,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     }
 
     var changes = new { name = "Example/User", grantAdmin = true, accessories = Accounts.AvailableAccessories };
-    Check((await admin.PutAsJsonAsync("/api/admin/users", new { name = "Example/User", accessories = 8 }))
+    Check((await admin.PutAsJsonAsync("/api/admin/users", new { name = "Example/User", accessories = 32 }))
         .StatusCode == HttpStatusCode.BadRequest, "admin users cannot assign an unknown accessory");
     Check((await admin.PutAsJsonAsync("/api/admin/users", changes)).IsSuccessStatusCode &&
         new Accounts(new TestSnapshot(TestFile("accounts.json"))).GetProfile("Example/User") is { Admin: true, Accessories: Accounts.AvailableAccessories },
