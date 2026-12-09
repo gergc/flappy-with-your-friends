@@ -128,6 +128,10 @@ function setAdmin(isAdmin) {
   if (myAdmin === isAdmin) return;
   myAdmin = isAdmin;
   $('btn-admin').hidden = !myAdmin;
+  // the online-users plate is only clickable for admins
+  const plate = $('stat-online-plate');
+  plate.disabled = !myAdmin;
+  plate.title = myAdmin ? 'Users online right now — open the admin Online Users tab' : 'Users online right now';
   renderChat(chatMessages);
 }
 
@@ -477,6 +481,11 @@ const openAdmin = initAdmin({
   },
 });
 $('btn-admin').addEventListener('click', () => openAdmin());
+// clicking the "users online" plate on the main menu opens the admin
+// Online Users tab (admins only; the plate is disabled for everyone else)
+$('stat-online-plate').addEventListener('click', () => {
+  if (myAdmin) openAdmin('online-users');
+});
 
 // ---------- leaderboard ----------
 const leaderboardButtons = [...$('lb-categories').querySelectorAll('button')];

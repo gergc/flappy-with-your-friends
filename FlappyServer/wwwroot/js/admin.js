@@ -431,12 +431,13 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me }) {
     } finally { loadingOnlineUsers = false; }
   }
 
-  $('btn-admin-online-users').addEventListener('click', () => {
+  function showOnlineUsers() {
     openPanel('online-users');
     onlineList.replaceChildren();
     onlineStatus.textContent = 'Loading online users…';
     loadOnlineUsers();
-  });
+  }
+  $('btn-admin-online-users').addEventListener('click', showOnlineUsers);
   setInterval(() => {
     loadGames();
     loadOnlineUsers();
@@ -457,6 +458,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me }) {
     showAdmin();
     openPanel(panel);
     if (panel === 'games') loadGames();
+    else if (panel === 'online-users') showOnlineUsers();
     else loadSettings();
     if (message) status(message);
   };

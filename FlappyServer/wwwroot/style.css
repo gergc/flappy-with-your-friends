@@ -365,6 +365,13 @@ body { background: #123; }
   white-space: nowrap; user-select: none;
 }
 .stat-plate span { font-variant-numeric: tabular-nums; }
+/* the online plate doubles as a button: admins click through to the admin
+   Online Users tab; disabled (non-admin) keeps the same pill, no pointer */
+button.stat-plate { appearance: none; text-align: left; }
+button.stat-plate:not(:disabled) { cursor: pointer; }
+button.stat-plate:not(:disabled):hover { filter: brightness(1.05); }
+button.stat-plate:not(:disabled):active { transform: translateY(2px); box-shadow: 0 1px 0 #a85a10, 0 3px 6px rgba(0,0,0,.25), inset 0 2px 3px rgba(255,255,255,.8); }
+button.stat-plate:disabled { cursor: default; }
 
 /* ---------- account sign-in / sign-up overlay ---------- */
 .auth-card {

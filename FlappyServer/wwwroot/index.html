@@ -25,7 +25,10 @@
     <!-- live server plates, top left: users online + the all-time flap count
          (near-real time via /api/stats/stream, polled as a fallback) -->
     <div id="menu-stats">
-      <div class="stat-plate" title="Users online right now">👥 <span id="stat-online-count">…</span> online</div>
+      <!-- admins: clicking jumps to the admin Online Users tab; the button
+           stays disabled for everyone else (setAdmin toggles it) -->
+      <button id="stat-online-plate" class="stat-plate" type="button" disabled
+        title="Users online right now">👥 <span id="stat-online-count">…</span> online</button>
       <div class="stat-plate" title="Flaps registered on this server, all time">🐦 <span id="stat-flap-count">…</span> flaps</div>
     </div>
 
