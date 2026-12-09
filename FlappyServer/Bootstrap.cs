@@ -184,7 +184,7 @@ public static class Bootstrap
                 Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.SinglePlayerEasy, isUser) }),
             "single-player-hard" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.SinglePlayerHard, isUser) }),
             "multiplayer" => Results.Json(new { entries = leaderboard.Top(10, Leaderboard.ScoreMode.Multiplayer, isUser) }),
-            "competitive" => Results.Json(new { entries = ratings.Top(10) }),
+            "competitive" => Results.Json(new { entries = ratings.Top(10), ranks = BirdRanks.All }),
             "level" => Results.Json(new { entries = accounts.TopLevels(10) }),
             "endurance" => Results.Json(new { entries = records.Top(10) }),
             _ => Results.BadRequest(new { error = "Unknown leaderboard category." }),

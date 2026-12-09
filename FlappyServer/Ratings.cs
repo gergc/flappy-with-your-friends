@@ -107,7 +107,8 @@ public class Ratings
                 .OrderByDescending(e => e.Rating)
                 .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase)
                 .Take(n)
-                .Select(e => new LeaderEntry(e.Name, Math.Round(e.Rating, 1), BirdRanks.For(e.Rating).Name, e.Games))
+                // Keep the displayed whole number in the same tier as the underlying rating.
+                .Select(e => new LeaderEntry(e.Name, Math.Floor(e.Rating), BirdRanks.For(e.Rating).Name, e.Games))
                 .ToList();
         }
     }

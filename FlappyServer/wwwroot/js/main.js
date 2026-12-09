@@ -468,6 +468,8 @@ async function loadLeaderboard(category) {
   leaderboardRequest = request;
   const ol = $('lb-list');
   const status = $('lb-status');
+  const rankGuide = $('lb-ranks');
+  rankGuide.hidden = true;
   ol.replaceChildren();
   ol.hidden = true;
   status.hidden = false;
@@ -475,8 +477,27 @@ async function loadLeaderboard(category) {
   try {
     const res = await fetch('/api/leaderboard?category=' + category, { signal: request.signal });
     if (!res.ok) throw new Error('Leaderboard request failed');
-    const { entries } = await res.json();
+    const { entries, ranks } = await res.json();
     if (request.signal.aborted || screen !== 'leaderboard') return;
+    if (category === 'competitive') {
+      const rankList = $('lb-rank-list');
+      rankList.replaceChildren();
+      for (let i = ranks.length - 1; i >= 0; i--) {
+        const tier = ranks[i];
+        const next = ranks[i + 1];
+        const min = leaderboardNumber.format(tier.minRating);
+        const range = document.createElement('span');
+        if (!next) range.textContent = min + '+';
+        else {
+          const max = leaderboardNumber.format(next.minRating - 1);
+          range.textContent = i === 0 ? '≤ ' + max : min + '–' + max;
+        }
+        const row = document.createElement('li');
+        row.append(rankBadge(tier.name, true), range);
+        rankList.append(row);
+      }
+      rankGuide.hidden = false;
+    }
     if (!entries.length) {
       status.textContent = category === 'level' ? 'No ranked accounts yet.'
         : category === 'competitive' ? 'No rated players yet — fly a Competitive round.'

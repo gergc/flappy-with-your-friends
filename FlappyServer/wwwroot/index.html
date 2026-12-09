@@ -107,8 +107,16 @@
             <button type="button" class="glossy alt menu-button" data-category="competitive" aria-pressed="false">Rank &amp; Rating</button>
             <button type="button" class="glossy alt menu-button" data-category="endurance" aria-pressed="false">Endurance</button>
           </div>
-          <p id="lb-status" role="status" hidden></p>
-          <ol id="lb-list" aria-label="Rankings" tabindex="0" hidden></ol>
+          <div id="lb-content">
+            <div>
+              <p id="lb-status" role="status" hidden></p>
+              <ol id="lb-list" aria-label="Rankings" tabindex="0" hidden></ol>
+            </div>
+            <aside id="lb-ranks" aria-labelledby="lb-ranks-title" hidden>
+              <h3 id="lb-ranks-title">Ranks by ELO</h3>
+              <ol id="lb-rank-list"></ol>
+            </aside>
+          </div>
         </div>
       </section>
 

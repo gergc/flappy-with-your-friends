@@ -736,6 +736,35 @@ body { background: #123; }
 }
 :is(#lb-categories, .settings-box) button[aria-pressed="true"]:active { box-shadow: 0 1px 0 #9a6b00; }
 #lb-status { margin: 12px 0 4px; font-size: 14px; }
+#lb-content:has(#lb-ranks:not([hidden])) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: start;
+}
+#lb-ranks {
+  margin-top: 10px;
+  padding: 10px;
+  color: #3a2a10;
+  background: #fff7df;
+  border: 1px solid #b88037;
+  border-radius: 9px;
+  font-size: 14px;
+}
+#lb-ranks-title { margin: 0 0 6px; font-size: 16px; }
+#lb-rank-list { list-style: none; margin: 0; padding: 0; }
+#lb-rank-list li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 3px 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (max-width: 560px) {
+  #lb-content:has(#lb-ranks:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+}
 #lb-list {
   margin-top: 10px; color: #3a2a10; font-size: clamp(14px, 3vmin, 16px);
   font-weight: 600; list-style: none; display: grid; gap: 6px;
