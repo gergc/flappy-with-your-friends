@@ -210,8 +210,9 @@ body { background: #123; }
   user-select: none; pointer-events: none;
 }
 
+/* The Admin button sits just right of the global mute button (below). */
 .menu-corner {
-  position: absolute; left: 12px; bottom: 40px; z-index: 3;
+  position: absolute; left: 68px; bottom: 40px; z-index: 3;
   display: flex; align-items: center; gap: 10px;
 }
 .menu-corner #btn-admin {
@@ -219,12 +220,21 @@ body { background: #123; }
   background: #ffe0a1; color: #6d380b; text-shadow: 0 1px 0 #fffbe8;
 }
 #btn-admin span { margin-right: 3px; font-size: 17px; vertical-align: -1px; }
+/* Mute lives at body level (next to the version badge) so it survives every
+   screen switch — menu, game, admin, profile — above screens and overlays
+   (z 40, like the badge) but under the toast (z 50). */
 #btn-mute {
+  position: fixed; left: 12px; bottom: 40px; z-index: 40;
   width: 44px; height: 44px; padding: 0;
   font-size: 21px; line-height: 1; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
 }
 #btn-mute:active { transform: translateY(3px); box-shadow: 0 1px 0 #4d5a63, 0 3px 6px rgba(0,0,0,.3); }
+/* Narrow screens: the roster becomes a bottom strip during MP — lift the
+   mute button clear of it instead of covering the first player chip. */
+@media (max-width: 719px) {
+  #btn-mute { bottom: 145px; }
+}
 
 /* ---------- global chat (main menu) ---------- */
 /* Same arcade language as the buttons and name plate: cream gradient panel,

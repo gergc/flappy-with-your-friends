@@ -176,7 +176,6 @@
 
     <div class="menu-corner">
       <button id="btn-admin" class="glossy menu-button" aria-controls="admin" hidden><span aria-hidden="true">♛</span> Admin</button>
-      <button id="btn-mute" class="glossy alt" title="Mute" aria-label="Mute">🔊</button>
     </div>
 
     <!-- global chat (menu only) -->
@@ -472,8 +471,10 @@
     </div>
   </div>
 
-  <!-- version badge, bottom-left of EVERY screen (menu, game, overlays):
-       lives outside the screen divs so screen switches never hide it -->
+  <!-- mute button + version badge, bottom-left of EVERY screen (menu, game,
+       overlays): they live outside the screen divs so screen switches never
+       hide them, and the mute toggle stays one tap away everywhere -->
+  <button id="btn-mute" class="glossy alt" title="Mute" aria-label="Mute">🔊</button>
   <div id="app-version"></div>
 
   <!-- transient notification (XP earned / level up), floats above everything -->
