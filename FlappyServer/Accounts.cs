@@ -312,6 +312,9 @@ public class Accounts
                 if (Skins.Find(account.Skin) is { } skin && skin.UnlockLevel > LevelForXp(total))
                     account.Skin = Skins.DefaultId;
             }
+            // A special skin's accessory is its key: when the edit takes the
+            // accessory away, the equipped bird falls back to the default.
+            account.Skin = ResolveSkin(account.Skin, accessories);
             if (!Save())
             {
                 account.Accessories = oldAccessories;
@@ -395,8 +398,9 @@ public class Accounts
     }
 
     /// <summary>
-    /// Equip a skin, verified server-side: it must exist in the catalog and
-    /// the account must have reached its unlock level. True when equipped.
+    /// Equip a skin, verified server-side: it must exist in the catalog, the
+    /// account must have reached its unlock level, and a special skin's
+    /// accessory must be granted. True when equipped.
     /// </summary>
     public bool SetSkin(string? name, string? skinId)
     {
@@ -406,11 +410,26 @@ public class Accounts
         lock (_lock)
         {
             if (!_accounts.TryGetValue(name, out var acc)) return false;
+            if (skin.RequiresAccessory != BirdAccessory.None && (acc.Accessories & skin.RequiresAccessory) == 0)
+                return false;
             if (LevelForXp(acc.Xp) < skin.UnlockLevel) return false;
             acc.Skin = skin.Id;
             Save();
             return true;
         }
+    }
+
+    /// <summary>
+    /// The equipped skin corrected to the default bird when the id is unknown
+    /// or a special skin's required accessory is missing.
+    /// </summary>
+    private static string ResolveSkin(string? skin, BirdAccessory accessories)
+    {
+        var found = Skins.Find(skin);
+        if (found is null) return Skins.DefaultId;
+        return found.RequiresAccessory != BirdAccessory.None && (accessories & found.RequiresAccessory) == 0
+            ? Skins.DefaultId
+            : found.Id;
     }
 
     private static Profile MakeProfile(Account acc)
@@ -419,7 +438,7 @@ public class Accounts
         return new Profile(acc.Name, level, acc.Xp,
             acc.Xp - XpForLevel(level),
             level >= MaxLevel ? 0 : XpToNext(level),
-            Skins.Find(acc.Skin) is null ? Skins.DefaultId : acc.Skin,
+            ResolveSkin(acc.Skin, acc.Accessories),
             acc.Admin, acc.Accessories, acc.Banned);
     }
 
@@ -481,14 +500,17 @@ public class Accounts
                 // hand-edited or restored from an older backup.
                 var admin = acc.Admin || IsDefaultAdmin(name);
                 seeded |= admin && !acc.Admin;
+                var accessories = acc.Accessories & AvailableAccessories;
                 _accounts[name] = new Account
                 {
                     Name = name,
                     PasswordHash = acc.PasswordHash,
                     Sessions = acc.Sessions?.Where(s => !string.IsNullOrEmpty(s.TokenHash)).ToList() ?? new List<Session>(),
                     Xp = Math.Max(0, acc.Xp),
-                    Skin = Skins.Find(acc.Skin)?.Id ?? Skins.DefaultId,
-                    Accessories = acc.Accessories & AvailableAccessories,
+                    // A restored file that lost a special skin's accessory
+                    // falls back to the default bird rather than stranding it.
+                    Skin = ResolveSkin(acc.Skin, accessories),
+                    Accessories = accessories,
                     Admin = admin,
                     Banned = acc.Banned,
                 };

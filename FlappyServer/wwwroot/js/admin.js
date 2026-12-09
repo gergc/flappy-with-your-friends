@@ -142,7 +142,11 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me }) {
     const admin = selectedUser.admin || grantAdmin.checked;
     paintBird($('admin-bird-preview'), selectedUser.skin, admin, selectedAccessories());
     for (const option of choices.querySelectorAll('label')) {
-      paintBird(option.querySelector('canvas'), selectedUser.skin, false, Number(option.querySelector('input').value));
+      const flag = Number(option.querySelector('input').value);
+      // Full-replacement accessories (Liopleurodon) no longer transform the
+      // user's bird on their own — the option previews the skin it unlocks.
+      const unlock = ACCESSORY_OPTIONS.find(entry => entry.flag === flag);
+      paintBird(option.querySelector('canvas'), unlock?.skin ?? selectedUser.skin, false, flag);
     }
   }
 

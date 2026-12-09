@@ -7,7 +7,7 @@ import { initAdmin } from './admin.js';
 import { initMultiplayer } from './multiplayer.js';
 import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGhosts, ghostPosition, ghostFlapFrame } from './netcode.js';
 import { drawOverlay, ScoreFeedback } from './render.js';
-import { drawBirdSprite, LIOPLEURODON, wingBeat } from './birds.js';
+import { drawBirdSprite, wingBeat } from './birds.js';
 import { WorldRenderer } from './world3d.js';
 import { AudioEngine, MUSIC_MAX_LEVEL, TITLE_BPM } from './audio.js';
 
@@ -366,7 +366,8 @@ function restoreTitleView(view) {
 // ---------- bird skins (customization page) ----------
 // Catalog comes from the server; each card previews the bird
 // with the same sprite the game draws. Locked skins show their unlock level;
-// equipping is verified server-side against the account's level.
+// equipping is verified server-side against the account's level. Special
+// skins (granted by an accessory) lead the list and simply say "Special".
 let skinCatalog;
 function loadSkinCatalog() {
   return skinCatalog ??= fetch('/api/skins')
@@ -394,8 +395,13 @@ async function renderSkins() {
     return;
   }
   const level = account ? account.level : 0;
+  const accessories = account?.accessories ?? 0;
   for (const s of skins) {
-    const unlocked = signedIn && level >= (s.unlockLevel || 0);
+    // Special skins ride on an accessory instead of a level: the server
+    // lists them first, only owners see them, and equipping one is optional.
+    if (s.requiresAccessory && !(accessories & s.requiresAccessory)) continue;
+    const special = !!s.requiresAccessory;
+    const unlocked = signedIn && (special || level >= (s.unlockLevel || 0));
     const equipped = signedIn && account.skin === s.id;
     const card = document.createElement('div');
     card.className = 'skin-card' + (equipped ? ' equipped' : '') + (unlocked ? '' : ' locked');
@@ -405,7 +411,7 @@ async function renderSkins() {
     const cctx = cvs.getContext('2d');
     cctx.setTransform(3, 0, 0, 3, 62, 72);       // world units -> backing px, bird centered
     cctx.rotate(-0.12);
-    drawBirdSprite(cctx, s.id, myAdmin, (account?.accessories ?? 0) & ~LIOPLEURODON);
+    drawBirdSprite(cctx, s.id, myAdmin, accessories);
 
     const name = document.createElement('div');
     name.className = 'skin-name';
@@ -414,6 +420,7 @@ async function renderSkins() {
     const state = document.createElement('div');
     state.className = 'skin-state';
     state.textContent = equipped ? 'Equipped'
+      : special ? 'Special'
       : unlocked ? 'Unlocked'
       : !signedIn ? (s.unlockLevel ? `Unlocks at level ${s.unlockLevel}` : 'Log in to equip')
       : `Unlocks at level ${s.unlockLevel}`;

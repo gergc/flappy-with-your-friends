@@ -25,10 +25,14 @@ const DETROIT_CAP = 1, MAGIC_WAND = 2, BACON = 8, COFFEE = 16;
 const HELD_ACCESSORIES = MAGIC_WAND | BACON | COFFEE;
 const MESH_ACCESSORIES = DETROIT_CAP | HELD_ACCESSORIES;
 export const LIOPLEURODON = 4;
+// The Liopleurodon accessory no longer replaces the bird on its own: it
+// unlocks the matching "Special" skin (see Skins.cs), which the player can
+// equip like any other — or switch away from. The preview canvases use the
+// `skin` hint to show what the accessory unlocks.
 export const ACCESSORY_OPTIONS = [
   { flag: DETROIT_CAP, name: 'Detroit-style baseball cap' },
   { flag: MAGIC_WAND, name: 'Magical wand' },
-  { flag: LIOPLEURODON, name: 'Liopleurodon' },
+  { flag: LIOPLEURODON, name: 'Liopleurodon', skin: 'liopleurodon' },
   { flag: BACON, name: 'Slice of bacon' },
   { flag: COFFEE, name: 'Cup of coffee' },
 ];
@@ -276,8 +280,9 @@ function buildBird(id, admin, accessories) {
 }
 
 export function birdModel(skin, admin = false, wingAngle = 0, accessories = 0) {
-  const id = accessories & LIOPLEURODON ? 'liopleurodon'
-    : Object.hasOwn(palettes, skin) ? skin : 'default';
+  // The bird follows the equipped skin; the Liopleurodon model is simply a
+  // skin id now (granted by the accessory), never forced on top of one.
+  const id = skin === 'liopleurodon' || Object.hasOwn(palettes, skin) ? skin : 'default';
   accessories &= MESH_ACCESSORIES;
   const key = `${id}:${Number(admin)}:${accessories}`;
   if (!models.has(key)) models.set(key, buildBird(id, admin, accessories));
@@ -314,7 +319,9 @@ export function drawBirdSprite(ctx, skin, admin = false, accessories = 0) {
   const mesh = birdModel(skin, admin, 0, accessories);
   if (!portrait.has(mesh)) portrait.set(mesh, bakeMeshSprite(ctx.canvas.ownerDocument, mesh));
   const { sprite, left, top, width, height } = portrait.get(mesh);
-  const tallCrown = !(accessories & LIOPLEURODON) && (crownSeats[skin]?.[1] ?? 0) <= -17;
+  // Tall-crown birds shrink so the crown fits; the liopleurodon model has no
+  // crown seat, so its lookup simply comes up empty.
+  const tallCrown = (crownSeats[skin]?.[1] ?? 0) <= -17;
   const scale = admin && (tallCrown || (accessories & DETROIT_CAP))
     ? 0.6 : accessories & MESH_ACCESSORIES ? 0.72 : 0.84;
   ctx.save();

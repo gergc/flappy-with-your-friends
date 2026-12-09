@@ -1524,6 +1524,17 @@ await UnrankedLobbyTests.Check(Check);
     Check(p is { Level: >= 10, Skin: "pigeon" } && p.Xp == reloaded.GetProfile("zed")!.Xp,
         "XP and equipped skin persist across restarts");
     Check(reloaded.GetProfile("Nobody") is null, "unknown accounts have no profile");
+
+    // Special skins: unlocked by an accessory instead of a level, optional
+    // to equip, and never forced on the account.
+    Check(!acc.SetSkin("Zed", "liopleurodon"), "the special skin stays locked without its accessory");
+    acc.UpdateUser("Zed", grantAdmin: false, BirdAccessory.Liopleurodon);
+    Check(acc.SetSkin("Zed", "liopleurodon"), "granting the accessory unlocks the special skin");
+    Check(acc.GetProfile("Zed") is { Skin: "liopleurodon" }, "the special skin sticks in the profile");
+    Check(acc.SetSkin("Zed", Skins.DefaultId), "the special skin is optional: the default bird still equips over it");
+    Check(acc.SetSkin("Zed", "liopleurodon"), "the special skin can be equipped again");
+    acc.UpdateUser("Zed", grantAdmin: false, BirdAccessory.None);
+    Check(acc.GetProfile("Zed") is { Skin: Skins.DefaultId }, "losing the accessory falls back to the default bird");
     File.Delete(path);
 }
 
@@ -1611,6 +1622,10 @@ await UnrankedLobbyTests.Check(Check);
         && catalog.Any(s => s.GetProperty("id").GetString() == "pigeon" && s.GetProperty("unlockLevel").GetInt32() == 10)
         && catalog.Any(s => s.GetProperty("id").GetString() == "goose" && s.GetProperty("unlockLevel").GetInt32() == 55),
         "GET /api/skins serves the catalog with unlock levels");
+    Check(catalog.Count > 0 && catalog[0].GetProperty("id").GetString() == "liopleurodon"
+        && catalog[0].GetProperty("special").GetBoolean()
+        && catalog[0].GetProperty("requiresAccessory").GetInt32() == (int)BirdAccessory.Liopleurodon,
+        "the catalog leads with the accessory-gated special Liopleurodon skin");
 
     await http.PostAsync("/api/auth/signup",
         new StringContent("""{"name":"Flyer","password":"pw12345"}""", Encoding.UTF8, "application/json"));
@@ -1632,6 +1647,19 @@ await UnrankedLobbyTests.Check(Check);
     var me2 = JsonDocument.Parse(await http.GetStringAsync("/api/auth/me")).RootElement;
     Check(me2.GetProperty("level").GetInt32() >= 10 && me2.GetProperty("skin").GetString() == "pigeon",
         "me reflects the new level and equipped skin");
+
+    // The special skin is accessory-gated, not level-gated: Flyer is past
+    // level 10 but still cannot equip it until the accessory lands.
+    var specialLocked = await http.PostAsync("/api/auth/skin",
+        new StringContent("""{"skin":"liopleurodon"}""", Encoding.UTF8, "application/json"));
+    Check(!specialLocked.IsSuccessStatusCode, "equipping the special skin without the accessory is rejected");
+    accounts.UpdateUser("Flyer", grantAdmin: false, BirdAccessory.Liopleurodon);
+    var specialEquipped = await http.PostAsync("/api/auth/skin",
+        new StringContent("""{"skin":"liopleurodon"}""", Encoding.UTF8, "application/json"));
+    Check(specialEquipped.IsSuccessStatusCode, "equipping the special skin succeeds with the accessory");
+    var backToDefault = await http.PostAsync("/api/auth/skin",
+        new StringContent("""{"skin":"default"}""", Encoding.UTF8, "application/json"));
+    Check(backToDefault.IsSuccessStatusCode, "the special skin is optional: default still equips over it");
 
     using (var guest = new HttpClient { BaseAddress = new Uri(url) })
     {
