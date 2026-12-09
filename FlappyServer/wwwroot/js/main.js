@@ -1,5 +1,5 @@
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
-import { Sim, PHASE, W, H, TICK, MAX_VIEW_WIDTH } from './sim.js';
+import { Sim, PHASE, W, H, MAX_VIEW_WIDTH } from './sim.js';
 import { rankBadge } from './rank-badges.js';
 import { createRankedHistory } from './ranked-history.js';
 import { setPlayerName, playerName } from './player-name.js';
@@ -72,7 +72,7 @@ let lobbyMinPlayers = 2;
 let rosterDirty = false;          // new ghost scores landed; repaint next frame
 let fps = 0, frames = 0, fpsAt = performance.now();
 let camPan = 0;               // spectate camera pan in world px (MP, after death)
-let spScoreSent = false;
+let solo = null;
 
 // ---------- username cookie ----------
 // Remembers the player's name between visits so they don't have to retype it.
@@ -853,45 +853,72 @@ setInterval(() => {
   if (!$('menu').hidden && Date.now() - lastStatsPush > 10000) refreshStats();
 }, 5000);
 
-let gameplayModes = {};
-let gameplayRequest;
-function refreshGameplay() {
-  if (gameplayRequest) return gameplayRequest;
-  const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(), 2500);
-  gameplayRequest = fetch('/api/gameplay', { cache: 'no-store', signal: timeout.signal })
-    .then(async response => {
-      if (response.ok) gameplayModes = (await response.json()).modes ?? gameplayModes;
-    })
-    .catch(() => { /* Keep the last loaded settings if the server is unavailable. */ })
-    .finally(() => { clearTimeout(timer); gameplayRequest = null; });
-  return gameplayRequest;
-}
-
 function startSP(difficulty = 'easy') {
-  mp = false;
+  closeGame();
   roundStarted = false;
-  spScoreSent = false;
   ghosts.clear();
-  const tuning = gameplayModes[difficulty];
-  const spread = tuning?.startYSpread ?? 0;
-  const startYOffset = spread ? Math.floor(Math.random() * (2 * spread + 1)) - spread : 0;
-  sim = new Sim(Sim.randomSeed(), { difficulty, tuning, startYOffset });
+  sim = new Sim(0, { difficulty });
   $('sidebar').hidden = true;
   $('results').hidden = true;
   $('readyup').hidden = true;
   soloResults.hidden = true;
-  $('solo-board').hidden = true;   // repopulated when the score response lands
+  $('solo-board').hidden = true;
+  $('solo-status').hidden = true;
   refreshModeLabel();
   show('game');
   fit();
   audio.resume();
-  const level = gameplayMusicLevel();
-  audio.startRun(sim.hardSolo ? level : 0);
-  audio.setGameplay(level);
+  audio.setTrack('title');
+
+  const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  const socket = ws = new WebSocket(proto + location.host + '/ws/solo');
+  const run = solo = { status: 'connecting', prediction: null, heardAt: performance.now() };
+  socket.onopen = () => {
+    if (ws !== socket) return;
+    send({ type: 'soloJoin', difficulty, build: MY_BUILD, name: accountName || guestName() });
+  };
+  socket.onmessage = e => {
+    if (ws !== socket || run.status === 'finished' || run.status === 'failed') return;
+    const message = JSON.parse(e.data);
+    const now = performance.now();
+    if (message.type === 'soloStart' && run.status === 'connecting') {
+      run.prediction = new RoundPrediction(message, 0, new ServerClock(), difficulty);
+      run.status = 'ready';
+      sim = run.prediction.sim;
+      const level = gameplayMusicLevel();
+      audio.startRun(sim.hardSolo ? level : 0);
+      audio.setGameplay(level);
+    } else if (message.type === 'error') {
+      soloConnectionLost(message.reason);
+    } else if (run.status === 'playing' && (message.type === 'soloState' || message.type === 'soloResult')) {
+      const final = message.type === 'soloResult';
+      if (!run.prediction.reconcile(message.state, now, final)) return;
+      run.heardAt = now;
+      if (final) {
+        run.status = 'finished';
+        showSoloResult(message.result);
+      }
+    }
+  };
+  socket.onclose = () => {
+    if (ws === socket) soloConnectionLost();
+  };
+}
+
+function soloConnectionLost(reason = 'Connection lost. Retry to start a new run. A result may already have been saved if the run ended.') {
+  if (!solo || solo.status === 'finished' || solo.status === 'failed') return;
+  solo.status = 'failed';
+  ws?.close();
+  $('solo-results-title').textContent = 'Solo run interrupted';
+  $('solo-final-score').parentElement.hidden = true;
+  $('solo-status').textContent = reason;
+  $('solo-status').hidden = false;
+  soloResults.hidden = false;
+  audio.setTrack('title');
 }
 
 function startMP(ranked = false, lobby = null, observerId = null) {
+  solo = null;
   mp = true;
   rankedTrack = ranked;
   quickPlay = !ranked && lobby === null && observerId === null;
@@ -1477,7 +1504,7 @@ function mergeLiveScores(players) {
 
 // Multiplayer runs earn XP too — the server credits it when the round ends,
 // so compare the account before/after the refresh and celebrate the gain
-// (mirrors the single-player toast in submitSpScore; MP used to credit XP
+// (mirrors the single-player result toast; MP used to credit XP
 // silently, which read as "MP doesn't earn XP").
 async function creditRoundXp() {
   const beforeXp = account ? account.xp : null;
@@ -1505,49 +1532,30 @@ async function announceXp(beforeLevel, progress, gained) {
     : `+${gained} XP · Max level`);
 }
 
-function submitSpScore() {
-  // Single-player scores feed the solo and all-time leaderboards. SP players get a
-  // persistent anonymous name (saved in the cookie) on their first run.
-  if (!sim) return;
-  const name = accountName || guestName();
-  const beforeLevel = account?.level ?? 0;
-  fetch('/api/score', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    // The sim reports this run's flaps for the global total and profile.
-    body: JSON.stringify({ name, score: sim.score, flaps: sim.flaps, difficulty: sim.difficulty }),
-  })
-    .then(r => (r.ok ? r.json() : null))
-    .then(d => {
-      if (!d) return;
-      // The server only sends board info for signed-in accounts: personal
-      // best in this mode, the board's #1 score, and the player's position.
-      // Guests get no board, so the line stays hidden for them.
-      const board = $('solo-board');
-      const b = d.board;
-      const parts = [];
-      if (b) {
-        if (b.best != null) parts.push('Personal best: ' + b.best);
-        if (b.top != null) parts.push('Leader #1: ' + b.top);
-        if (b.rank != null) parts.push("You're #" + b.rank);
-      }
-      if (parts.length && !soloResults.hidden) {
-        board.textContent = parts.join('  ·  ');
-        board.hidden = false;
-      }
-      // Signed-in runs also earn XP; celebrate gains and level-ups.
-      if (!d.xpGained) return;
-      refreshAccount();
-      announceXp(d.levelBefore ?? (d.levelUp ? beforeLevel : d.level), d, d.xpGained);
-    })
-    .catch(() => { });
+function showSoloResult(result) {
+  $('solo-results-title').textContent = 'Game Over';
+  $('solo-final-score').textContent = result.score;
+  $('solo-final-score').parentElement.hidden = false;
+  soloResults.hidden = false;
+  const board = $('solo-board');
+  const b = result.board;
+  const parts = [];
+  if (b?.best != null) parts.push('Personal best: ' + b.best);
+  if (b?.top != null) parts.push('Leader #1: ' + b.top);
+  if (b?.rank != null) parts.push("You're #" + b.rank);
+  board.textContent = parts.join('  ·  ');
+  board.hidden = !parts.length;
+  if (result.progress?.xpGained) {
+    refreshAccount();
+    announceXp(result.progress.levelBefore, result.progress, result.progress.xpGained);
+  }
 }
 
 function closeGame() {
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
   searchingMatch = false;
   adminObserverId = null;
-  mp = false; sim = null; round = null;
+  mp = false; sim = null; round = null; solo = null;
 }
 
 function leaveToMenu() {
@@ -1605,15 +1613,20 @@ function flapInput() {
     return;
   }
 
-  if (sim.state === PHASE.Dead) {
-    const finished = sim;
-    refreshGameplay().then(() => {
-      if (screen === 'game' && sim === finished) startSP(finished.difficulty);
-    });
+  if (!solo) return;
+  if (solo.status === 'finished' || solo.status === 'failed') {
+    startSP(sim.difficulty);
     return;
   }
-  sim.flap();
-  audio.quack();
+  if (!solo.prediction || ws?.readyState !== WebSocket.OPEN || ws.bufferedAmount > 16384) return;
+  const now = performance.now();
+  const input = solo.prediction.flap(now);
+  if (input) {
+    if (solo.status === 'ready') solo.heardAt = now;
+    solo.status = 'playing';
+    send(input);
+    audio.quack();
+  }
 }
 
 window.addEventListener('keydown', e => {
@@ -1708,7 +1721,7 @@ $('btn-force-start-rs').addEventListener('click', forceStart);
 // per monitor refresh (60/120/144 Hz…), never faster. The 240 Hz figure
 // below is only the fixed physics tick that keeps every MP client's
 // simulation bit-identical; it is not a frame-rate target.
-let acc = 0, last = performance.now();
+let lastFrameAt = performance.now();
 const scoreFeedback = new ScoreFeedback();
 let lastImpact = null, impactAt = 0;
 let scoreSoundRun = null, lastScore = 0;
@@ -1723,20 +1736,26 @@ function loop(now) {
     if ($('menu').hidden) $('menu').hidden = false;
   }
   else lastMenuTick = null;
-  let dtMs = now - last; last = now;
+  const dtMs = Math.max(0, now - lastFrameAt);
+  lastFrameAt = now;
   if (!sim || screen !== 'game') return;
 
-  // Snapshots make recovery from a suspended tab independent of wall-clock backlog.
-  dtMs = Math.max(0, dtMs);
   if (round) {
     round.advance(now);
     sim.roundFrame = round.timeline(now);
     sim.renderY = sim.birdY + round.yOffset;
     sim.renderAngle = sim.birdAngle + round.angleOffset;
-  } else {
-    acc += Math.min(dtMs, 60000);
-    const stepMs = 1000 / TICK;
-    while (acc >= stepMs) { sim.step(); acc -= stepMs; }
+  } else if (solo) {
+    if ((solo.status === 'connecting' || solo.status === 'playing') && now - solo.heardAt > 5000)
+      soloConnectionLost();
+    if (solo.status === 'ready') {
+      // The idle hover is cosmetic. The opening flap starts from the server's base height.
+      sim.renderY = sim.baseY() + Math.sin(now * 0.0048) * 6;
+    } else if (solo.prediction && solo.status !== 'failed') {
+      solo.prediction.advance(now);
+      sim.renderY = sim.birdY + solo.prediction.yOffset;
+      sim.renderAngle = sim.birdAngle + solo.prediction.angleOffset;
+    }
   }
 
   if (mp) pingTick(now);
@@ -1755,14 +1774,6 @@ function loop(now) {
   const impactDuration = reducedMotion ? STILL_IMPACT_MS : IMPACT_MS;
   const impact = lastImpact && impactAge < impactDuration ? lastImpact : null;
 
-  // SP: report the run's score once, for the all-time leaderboard
-  if (!mp && sim.state === PHASE.Dead && !spScoreSent) {
-    spScoreSent = true;
-    $('solo-final-score').textContent = sim.score;
-    soloResults.hidden = false;
-    submitSpScore();
-  }
-
   let leader = null;
   const watching = !!round && !round.endurance && (round.spectating || sim.state === PHASE.Dead);
   const remoteFrame = round?.renderFrame(now);
@@ -1777,7 +1788,8 @@ function loop(now) {
     wing = !reducedMotion && !pose.dead ? wingBeat(remoteFrame, ghostFlapFrame(shared, remoteFrame)) : 0;
   }
 
-  if (sim.state === PHASE.Dead || round?.finished) audio.setTrack('dead');
+  if (solo?.status === 'failed' || solo?.status === 'connecting') audio.setTrack('title');
+  else if (sim.state === PHASE.Dead || round?.finished) audio.setTrack('dead');
   else if (mp && !roundStarted) audio.setTrack('lobby');
   else audio.setGameplay(gameplayMusicLevel());
 
@@ -1800,7 +1812,7 @@ function loop(now) {
 
   // overlay text
   let overlay = null;
-  sim.mpWaiting = mp && !roundStarted;   // suppress the canvas ready hint (the ready-up screen owns it)
+  sim.mpWaiting = (mp && !roundStarted) || solo?.status === 'connecting' || solo?.status === 'failed';   // suppress the canvas ready hint (the ready-up screen owns it)
   if (mp && !roundStarted) {
     // Re-evaluate the ready-up screen every frame: it appears when the
     // waiting room is truly idle and steps aside while a round is live.
@@ -1814,6 +1826,7 @@ function loop(now) {
     overlay = leader?.admin ? ['Spectating ', leader.name, '…' + hint]
       : (leader ? `Spectating ${leader.name}…` : 'Spectating') + hint;
   }
+  else if (solo?.status === 'connecting') overlay = 'Connecting to solo run…';
   else if (round?.endurance && sim.state === PHASE.Dead) overlay = 'Team run ended';
 
   $('btn-menu').hidden = searchingMatch || !soloResults.hidden || !$('readyup').hidden || !$('results').hidden;
@@ -1889,7 +1902,7 @@ requestAnimationFrame(loop);
 $('btn-sp').addEventListener('click', () => { show('solo'); $('btn-sp-easy').focus({ preventScroll: true }); });
 for (const difficulty of ['easy', 'hard']) {
   $('btn-sp-' + difficulty).addEventListener('click', async () => {
-    await Promise.all([audio.init(), refreshGameplay(), accountName ? refreshAccount() : null]);
+    await Promise.all([audio.init(), accountName ? refreshAccount() : null]);
     if (screen !== 'solo') return;
     applyVolumes();
     startSP(difficulty);
@@ -2297,7 +2310,7 @@ function musicLevel() {
   return Number.isFinite(v) ? v : null;
 }
 function gameplayMusicLevel() {
-  return musicLevel() ?? (sim.hardSolo ? MUSIC_MAX_LEVEL : sim.level());
+  return musicLevel() ?? (sim.hardSolo ? MUSIC_MAX_LEVEL : solo ? (solo.prediction?.soloLevel ?? 0) : sim.level());
 }
 // Console access for debugging: flappyAudio.debugState()
 window.flappyAudio = audio;
@@ -2320,17 +2333,12 @@ if (queryParams.get('autotest') === '1') {
     const s = audio.debugState();
     return `mode=${s.mode} clip=${s.clip ? s.clip.kind + s.clip.phase + ':' + s.clip.name : '-'} pending=${s.pending}`;
   };
-  // Keep the test bird alive: pin it mid-air and make new pipe gaps huge so
-  // only the scripted events (never physics) can end the run.
-  setInterval(() => {
-    if (sim && sim.state === PHASE.Playing) { sim.birdY = 250; sim.birdV = 0; sim.gapSize = () => 400; }
-  }, 100);
-
   window.addEventListener('pointerdown', async function auto() {
     window.removeEventListener('pointerdown', auto);
     await audio.init();
     t0.at = performance.now();
-    startSP();
+    audio.startRun();
+    audio.setGameplay(0);
     tlog('run started — ' + dbg());
 
     // 5 phases map onto difficulty levels 0/3/5/8/10 (see audio.js
@@ -2339,20 +2347,21 @@ if (queryParams.get('autotest') === '1') {
     // 1) Normal phase change: level 0 -> 3 (phase 1 -> 2) during the entry.
     //    At the entry's end: Entry 2 (the phase-1 hold loop is skipped
     //    because phase 2 was already pending).
-    setTimeout(() => { if (sim) sim.spawned = 12; tlog('difficulty -> level 3 (phase 2): ' + dbg()); }, 3000);
+    setTimeout(() => { audio.setGameplay(3); tlog('difficulty -> level 3 (phase 2): ' + dbg()); }, 3000);
     setTimeout(() => tlog('after phase-1 entry end (expect entry phase 2) — ' + dbg()), 9000);
 
     // 2) Multi-level jump DURING the phase-2 entry: level 3 -> 8 (phase 2 ->
     //    4). Expect the chain Entry 3 -> Entry 4 (hold loops skipped).
-    setTimeout(() => { if (sim) sim.spawned = 32; tlog('JUMP difficulty -> level 8 (phase 4) mid-entry: ' + dbg()); }, 10000);
+    setTimeout(() => { audio.setGameplay(8); tlog('JUMP difficulty -> level 8 (phase 4) mid-entry: ' + dbg()); }, 10000);
     setTimeout(() => tlog('mid jump-chain (expect entry phase 4) — ' + dbg()), 26000);
     setTimeout(() => tlog('after jump chain (expect loop phase 4) — ' + dbg()), 30000);
 
     // 3) Death overrides the phrase boundary, then immediate restart.
-    setTimeout(() => { if (sim) sim.state = PHASE.Dead; tlog('DEATH (forced): ' + dbg()); }, 37000);
+    setTimeout(() => { audio.setTrack('dead'); tlog('DEATH: ' + dbg()); }, 37000);
     setTimeout(() => {
       tlog('dead track — ' + dbg());
-      startSP();
+      audio.startRun();
+      audio.setGameplay(0);
       tlog('RESTART (expect entry phase 1): ' + dbg());
     }, 39000);
     setTimeout(() => { tlog('after restart — ' + dbg()); tlog('AUTOTEST COMPLETE'); }, 44000);

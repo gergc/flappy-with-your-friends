@@ -35,6 +35,7 @@ public static class Protocol
             return type switch
             {
                 "join" => JsonSerializer.Deserialize<JoinMsg>(line, Json),
+                "soloJoin" => JsonSerializer.Deserialize<SoloJoinMsg>(line, Json),
                 "flap" => JsonSerializer.Deserialize<FlapMsg>(line, Json),
                 "setMode" => JsonSerializer.Deserialize<SetModeMsg>(line, Json),
                 "passControl" => JsonSerializer.Deserialize<PassControlMsg>(line, Json),
@@ -85,6 +86,14 @@ public static class Protocol
         public LobbySelection? Lobby { get; set; }
     }
     public sealed record LobbySelection(string? Id = null, string? Mode = null, bool Private = false, string? Password = null);
+    public sealed class SoloJoinMsg : Message
+    {
+        public override string Type => "soloJoin";
+        public string Build { get; set; } = "";
+        public string Difficulty { get; set; } = "";
+        public string Name { get; set; } = "";
+    }
+
     public class FlapMsg : Message
     {
         public override string Type => "flap";

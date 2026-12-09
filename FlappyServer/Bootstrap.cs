@@ -118,6 +118,21 @@ public static class Bootstrap
             }
             finally { stats.ClosePresence(presence); }
         });
+        var solo = new SoloGame(leaderboard, accounts, stats, gameplay, ResolveVersion());
+        app.Map("/ws/solo", async ctx =>
+        {
+            if (!ctx.WebSockets.IsWebSocketRequest)
+            {
+                ctx.Response.StatusCode = StatusCodes.Status400BadRequest;
+                return;
+            }
+
+            var accountName = ResolveAccountName(ctx, accounts);
+            using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
+            var presence = stats.OpenPresence(accountName is null ? null : ctx.Request.Cookies[Accounts.CookieName]);
+            try { await solo.PlayAsync(socket, accountName, ctx.RequestAborted); }
+            finally { stats.ClosePresence(presence); }
+        });
         app.MapGet("/api/lobbies", (HttpContext ctx) =>
         {
             ctx.Response.Headers.CacheControl = "no-store";
@@ -199,7 +214,7 @@ public static class Bootstrap
             _ => Results.BadRequest(new { error = "Unknown leaderboard category." }),
         });
 
-        app.MapPost("/api/score", (Func<HttpContext, Task<IResult>>)(ctx => PostScoreAsync(ctx, leaderboard, accounts, stats)));
+        app.MapPost("/api/score", () => Results.StatusCode(StatusCodes.Status410Gone));
 
         // ---- global chat (main menu): history on GET, post on POST ----
         // The displayed level is always resolved from the account right now —
@@ -590,61 +605,6 @@ public static class Bootstrap
         return info;
     }
 
-    private static async Task<IResult> PostScoreAsync(HttpContext ctx, Leaderboard leaderboard, Accounts accounts, Stats stats)
-    {
-        ScorePost? post;
-        try { post = await ctx.Request.ReadFromJsonAsync<ScorePost>(); }
-        catch { return Results.BadRequest(); }
-        // Signed-in players score under their account name; the posted name is
-        // only trusted for guests.
-        Leaderboard.ScoreMode? mode = post?.Difficulty switch
-        {
-            null or "easy" => Leaderboard.ScoreMode.SinglePlayerEasy,
-            "hard" => Leaderboard.ScoreMode.SinglePlayerHard,
-            _ => null,
-        };
-        var account = ResolveAccountName(ctx, accounts);
-        var name = account ?? post?.Name;
-        if (mode is null || post is null || string.IsNullOrWhiteSpace(name) ||
-            post.Score < 0 || post.Score > Leaderboard.MaxScore)
-            return Results.BadRequest();
-        // Users-only boards: guest runs count for flaps (and XP when signed
-        // in), but never land on the leaderboard.
-        if (account is not null)
-            leaderboard.Submit(account, post.Score, mode.Value);
-        // Single-player flaps use the existing run report. Older clients omit it.
-        stats.RecordFlaps(name, post.Flaps ?? 0);
-        // Runs feed the account's XP/level progression (null for guests).
-        var award = accounts.AwardXp(account, post.Score);
-        if (award is null) return Results.Ok();
-        // Signed-in players also get the board snapshot for the game-over
-        // screen: their personal best in this mode, the #1 score, and their
-        // current position. The boards are users-only, so the same include
-        // filter the leaderboard page uses applies here.
-        object? board = null;
-        if (account is not null)
-        {
-            var top = leaderboard.Top(1, mode.Value, accounts.IsRegistered).FirstOrDefault();
-            board = new
-            {
-                best = leaderboard.Best(account, mode.Value)?.Score,
-                top = top?.Score,
-                rank = leaderboard.Rank(account, mode.Value, accounts.IsRegistered),
-            };
-        }
-        return Results.Json(new
-        {
-            xpGained = award.XpGained,
-            levelBefore = award.LevelBefore,
-            level = award.LevelAfter,
-            levelUp = award.LevelUp,
-            xp = award.Xp,
-            xpIntoLevel = award.XpIntoLevel,
-            xpForNextLevel = award.XpForNextLevel,
-            board,
-        });
-    }
-
     private static async Task<IResult> PostChatAsync(HttpContext ctx, Chat chat, Accounts accounts, Ratings ratings)
     {
         ChatPost? post;
@@ -727,7 +687,6 @@ public static class Bootstrap
         }),
     };
 
-    private sealed record ScorePost(string? Name, int Score, int? Flaps, string? Difficulty);
     private sealed record ChatPost(string? Name, string? Text);
     private sealed record ChatDeletePost(int? Id);
     private sealed record AuthPost(string? Name, string? Password);

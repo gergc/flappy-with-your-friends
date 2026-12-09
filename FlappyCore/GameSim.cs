@@ -108,6 +108,7 @@ public class GameSim
     private int _spawned;
     private double _distance;
 
+    public bool WideViewport { get; init; }
     public bool FixedDifficulty { get; init; }
     public int Level => FixedDifficulty ? 0 : _spawned / Tuning.PipesPerLevel;
     public double Speed => FixedDifficulty ? Tuning.StartSpeed :
@@ -149,6 +150,7 @@ public class GameSim
         BirdY = BaseY;
         BirdV = 0;
         Score = 0;
+        Flaps = 0;
         Frame = 0;
         _spawned = 0;
         _distance = 0;
@@ -237,7 +239,7 @@ public class GameSim
                 Score++;
             }
         }
-        double cullAt = Spectate ? -MultiplayerPipeHistory : -10;
+        double cullAt = Spectate || WideViewport ? -MultiplayerPipeHistory : -10;
         _pipes.RemoveAll(p => p.X + pipeWidth < cullAt);
 
         if (State != Phase.Playing) return; // spectating: world keeps scrolling, no collisions

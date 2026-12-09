@@ -1,4 +1,4 @@
-import { Sim, PHASE, TICK, COUNTDOWN } from './sim.js';
+import { Sim, PHASE, TICK, COUNTDOWN, H, GROUND, BIRD_R } from './sim.js';
 
 // Keep in sync with Protocol.MultiplayerVersion (FlappyCore/Protocol.cs).
 export const MULTIPLAYER_VERSION = 8;
@@ -38,7 +38,8 @@ export class ServerClock {
 }
 
 export class RoundPrediction {
-  constructor(start, playerId, clock) {
+  constructor(start, playerId, clock, soloDifficulty = null) {
+    this.solo = soloDifficulty !== null;
     this.id = start.roundId;
     this.startAtMs = start.startAtMs;
     this.playerId = playerId;
@@ -46,11 +47,12 @@ export class RoundPrediction {
     this.endurance = start.mode === ENDURANCE;
     this.team = null;
     this.clock = clock;
-    this.sim = new Sim(start.seed, { tuning: start.tuning, startYOffset: start.startYOffset });
-    this.sim.multiplayer = true;
+    this.sim = new Sim(start.seed, { difficulty: soloDifficulty ?? 'easy', tuning: start.tuning, startYOffset: start.startYOffset });
+    this.sim.multiplayer = !this.solo;
+    this.sim.predictOnly = true;
     this.sim.fixedDifficulty = this.endurance;
     this.sim.reset();
-    this.sim.state = PHASE.Countdown;
+    this.sim.state = this.solo ? PHASE.Ready : PHASE.Countdown;
 
     this.pending = [];
     this.recentFlaps = [];
@@ -78,6 +80,10 @@ export class RoundPrediction {
   }
 
   timeline(now) {
+    if (this.solo) {
+      return this.soloAt == null ? 0 : Math.max(0, this.checkpointFrame)
+        + Math.floor(Math.max(0, now - this.soloAt) * TICKS_PER_MS);
+    }
     const clockFrame = this.clock.frame(this.startAtMs, now);
     this.clockFrame = Math.max(this.clockFrame, this.checkpointFrame, clockFrame);
     return this.clockFrame;
@@ -97,6 +103,7 @@ export class RoundPrediction {
 
   targetFrame(now) {
     const frame = this.timeline(now);
+    if (this.solo) return Math.min(frame, Math.max(0, this.checkpointFrame) + 24);
     const lead = frame < COUNTDOWN || !this.controlsBird ? 0 : Math.ceil(this.clock.leadMs * TICKS_PER_MS);
     return Math.min(frame + lead, Math.max(0, this.checkpointFrame) + MAX_PREDICTION_TICKS);
   }
@@ -114,6 +121,14 @@ export class RoundPrediction {
   advance(now) {
     this.decayVisual(now);
     if (!this.finished) this.advanceTo(this.targetFrame(now));
+    else if (this.solo) {
+      // The result fixes the course and score. Animate only the dead bird.
+      const target = this.timeline(now);
+      while (this.sim.frame < target && this.sim.birdY < H - GROUND - BIRD_R) {
+        this.sim.fallAfterDeath();
+        this.sim.frame++;
+      }
+    }
   }
 
   advanceTo(frame) {
@@ -133,15 +148,18 @@ export class RoundPrediction {
 
   flap(now) {
     this.advance(now);
-    if (this.finished || !this.controlsBird || this.sim.state !== PHASE.Playing
-      || this.clockFrame < COUNTDOWN || this.pending.length >= MAX_PENDING_INPUTS
-      || this.clockFrame - this.checkpointFrame >= MAX_PREDICTION_TICKS) return null;
+    const ready = this.solo && this.sim.state === PHASE.Ready;
+    if (this.finished || !this.controlsBird || this.pending.length >= MAX_PENDING_INPUTS
+      || (!ready && this.sim.state !== PHASE.Playing)
+      || (!this.solo && (this.clockFrame < COUNTDOWN
+        || this.clockFrame - this.checkpointFrame >= MAX_PREDICTION_TICKS))) return null;
 
     while (this.recentFlaps.length && now - this.recentFlaps[0] >= 1000) this.recentFlaps.shift();
     if (this.recentFlaps.length >= 18) return null;
     this.recentFlaps.push(now);
     const input = { type: 'flap', roundId: this.id, seq: this.nextSeq++, frame: this.sim.frame };
     if (this.endurance) input.controlEpoch = this.team.controlEpoch;
+    if (ready) this.soloAt = now;
     this.pending.push(input);
     this.applyInputs();
     return input;
@@ -167,6 +185,10 @@ export class RoundPrediction {
     this.clock.observe(state.serverTimeMs, now);
     this.checkpointFrame = state.frame;
     this.checkpointTime = state.serverTimeMs;
+    if (this.solo) {
+      this.soloAt = now;
+      this.soloLevel = Math.floor(state.course.spawned / sim.tuning.pipesPerLevel);
+    }
     if (epoch !== previousEpoch) {
       this.pending = [];
       this.recentFlaps = [];
@@ -174,7 +196,7 @@ export class RoundPrediction {
     }
     this.team = state.team ?? null;
     sim.restoreCourse(state.frame, state.course);
-    sim.state = state.frame < COUNTDOWN ? PHASE.Countdown : PHASE.Playing;
+    sim.state = !this.solo && state.frame < COUNTDOWN ? PHASE.Countdown : PHASE.Playing;
     if (own) {
       sim.birdY = own.y;
       sim.birdV = own.v;

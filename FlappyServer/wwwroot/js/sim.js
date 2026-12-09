@@ -32,6 +32,7 @@ export class Sim {
     this.profile = tuning && { ...tuning };
     this.startYOffset = startYOffset;
     this.multiplayer = false;
+    this.predictOnly = false;
     this.fixedDifficulty = false;
     this.reset();
   }
@@ -74,13 +75,6 @@ export class Sim {
   }
   timeSeconds() { return this.frame / TICK; }
   worldX() { return this.distance + this.birdX; }
-
-  // SP rounds start with a fresh random seed; MP uses the server's.
-  static randomSeed() {
-    const a = new Uint32Array(1);
-    crypto.getRandomValues(a);
-    return a[0];
-  }
 
   flap() {
     if (this.state === PHASE.Dead || this.state === PHASE.Countdown) return;
@@ -148,7 +142,7 @@ export class Sim {
     this.distance += dx;
     for (const p of this.pipes) {
       p.X -= dx;
-      if (!this.multiplayer && !p.passed && p.X + pipeWidth < birdX - BIRD_R) {
+      if (!this.multiplayer && !this.predictOnly && !p.passed && p.X + pipeWidth < birdX - BIRD_R) {
         p.passed = true;
         this.score++;
       }
@@ -158,8 +152,8 @@ export class Sim {
     const cullAt = this.multiplayer ? -MULTIPLAYER_PIPE_HISTORY : W - MAX_VIEW_WIDTH - 10;
     this.pipes = this.pipes.filter(p => p.X + pipeWidth >= cullAt);
 
-    // Multiplayer only predicts motion. The server decides collisions and score.
-    if (this.multiplayer) return;
+    // Live clients only predict motion. The server decides collisions and score.
+    if (this.multiplayer || this.predictOnly) return;
 
     if (this.birdY < -BIRD_R || this.birdY + BIRD_R >= H - GROUND) {
       if (this.birdY < -BIRD_R) this.crash('ceiling', 0);

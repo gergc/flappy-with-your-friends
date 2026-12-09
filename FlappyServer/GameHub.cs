@@ -16,7 +16,6 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private const int ReadyGraceMs = 250;
     private const int SnapshotIntervalMs = 50;
     private const int ResultsDelayFrames = GameSim.TickRate * 3 / 4;
-    private const int MaxFlapsPerSecond = 20;
     private const int MaxAheadFrames = 96;
     private const int MaxLateFrames = 60;
 
@@ -562,12 +561,9 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         // Late input runs at the next unstepped frame. Preserve sequence order
         // when a clock adjustment or a burst would otherwise reorder targets.
         int frame = Math.Max(Math.Max(flap.Frame, round.Frame), racer.LastScheduledFrame);
-        while (racer.Recent.TryPeek(out int previous) && frame - previous >= GameSim.TickRate)
-            racer.Recent.Dequeue();
-        if (racer.Recent.Count >= MaxFlapsPerSecond) return;
+        if (!FlapRate.TryAccept(racer.Recent, frame)) return;
 
         racer.LastScheduledFrame = frame;
-        racer.Recent.Enqueue(frame);
         racer.Pending.Enqueue(new Input(flap.Seq, frame));
     }
 

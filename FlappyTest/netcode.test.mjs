@@ -63,6 +63,43 @@ test('the ranked match cue uses the effects bus and respects mute and zero effec
   assert.equal(started, 1);
 });
 
+test('solo predicts the opening flap and takes score, level and death from checkpoints', () => {
+  const round = new RoundPrediction(start, 0, new ServerClock(), 'easy');
+  const sim = round.sim;
+  round.advance(1000);
+  assert.equal(sim.state, PHASE.Ready);
+  assert.equal(sim.frame, 0);
+
+  const first = round.flap(1000);
+  assert.equal(first.seq, 1);
+  assert.equal(sim.state, PHASE.Playing);
+  assert.ok(sim.birdV < 0);
+  round.advance(1050);
+  assert.ok(sim.birdY < sim.baseY());
+
+  const state = {
+    roundId: start.roundId, serverTimeMs: 1100, frame: 16,
+    course: { spawned: 4, rngState: 1234, distance: 14, pipes: [] },
+    players: [{ playerId: 0, x: 104, y: 470, v: 450, angle: 1.125, inputAck: 1, score: 2 }],
+  };
+  assert.equal(round.reconcile(state, 1100), true);
+  assert.equal(round.soloLevel, 1);
+  assert.equal(sim.score, 2);
+  assert.equal(round.pending.length, 0);
+  round.advance(1180);
+  assert.equal(sim.state, PHASE.Playing);
+  assert.equal(sim.score, 2);
+
+  const impact = { surface: 'ground', x: 116, y: 506, edgeY: 520 };
+  const final = { ...state, frame: 36, serverTimeMs: 1185,
+    players: [{ ...state.players[0], score: 3, deathFrame: 36, impact }] };
+  assert.equal(round.reconcile(final, 1185, true), true);
+  assert.equal(sim.state, PHASE.Dead);
+  assert.equal(sim.score, 3);
+  assert.equal(sim.impact, impact);
+  assert.equal(round.flap(1200), null);
+});
+
 function makeRound() {
   const clock = new ServerClock();
   clock.observe(5000, 0);
