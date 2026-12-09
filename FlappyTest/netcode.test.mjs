@@ -15,11 +15,23 @@ import { birdModel, wingBeat } from '../FlappyServer/wwwroot/js/birds.js';
 import { DEPTH_Y, bakeMeshSprite, makeMesh } from '../FlappyServer/wwwroot/js/mesh.js';
 import { WorldRenderer } from '../FlappyServer/wwwroot/js/world3d.js';
 import { AudioEngine, MUSIC_MAX_LEVEL } from '../FlappyServer/wwwroot/js/audio.js';
+import { setPlayerName } from '../FlappyServer/wwwroot/js/player-name.js';
 
 const start = { roundId: 10, seed: 1234, startAtMs: 5000, startYOffset: 0, spectating: false };
 const at = frame => frame * 1000 / TICK + 0.01;
 const birdSkins = ['default', 'pigeon', 'robin', 'cardinal', 'raven', 'falcon', 'goose', 'hawk', 'eagle',
   'albatross', 'cassowary', 'ostrich', 'quetzalcoatlus'];
+
+test('reused name elements show gold only for admins and render the name as text', () => {
+  const classes = new Set();
+  const name = { classList: { toggle(key, on) { if (on) classes.add(key); else classes.delete(key); } } };
+  setPlayerName(name, '<Player>', true);
+  assert.equal(name.textContent, '<Player>');
+  assert.equal(classes.has('admin-name'), true);
+  setPlayerName(name, 'Guest', false);
+  assert.equal(name.textContent, 'Guest');
+  assert.equal(classes.has('admin-name'), false);
+});
 
 test('the ranked match cue uses the effects bus and respects mute and zero effects volume', () => {
   const audio = new AudioEngine();
@@ -666,7 +678,8 @@ async function localPort() {
 test('browser predictor matches a live C# server through asymmetric latency and jitter',
   { skip: !process.env.FLAPPY_TEST_POSTGRES, timeout: 25000 }, async t => {
     const project = fileURLToPath(new URL('../FlappyServer/', import.meta.url));
-    const dll = join(project, 'bin', 'Debug', 'net8.0', 'FlappyServer.dll');
+    const configuration = process.env.FLAPPY_TEST_BUILD_CONFIGURATION ?? 'Debug';
+    const dll = join(project, 'bin', configuration, 'net8.0', 'FlappyServer.dll');
     const data = await mkdtemp(join(tmpdir(), 'flappy-netcode-'));
     const customRace = {
       ...new Sim(0).tuning, startSpeed: 217, maxSpeed: 350, speedGain: 5.5, startGap: 169,

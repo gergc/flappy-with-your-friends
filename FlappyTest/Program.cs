@@ -1073,6 +1073,11 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         Check((await OnlineAccounts()).SequenceEqual(new[] { memberName }),
             "online accounts omit revoked sessions even within the poll window");
     }
+    await admin.GetAsync("/api/stats");
+    var onlineAdminNames = (await admin.GetFromJsonAsync<JsonElement>(onlineUsers))
+        .GetProperty("admins").Deserialize<string[]>();
+    Check(onlineAdminNames?.SequenceEqual(new[] { "Matt" }) == true,
+        "Online Users identifies authenticated administrators for gold names");
     var emptyHistory = await admin.GetFromJsonAsync<Ratings.HistoryPage>(publicHistory);
     Check(emptyHistory is { Matches.Count: 0, HasNext: false }, "a profile with no ranked matches has an empty history page");
     for (int i = 0; i < 7; i++)
@@ -1087,6 +1092,13 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         "head-to-head includes forfeits, respects seat order and excludes draws and other opponents");
     var firstHistory = await admin.GetFromJsonAsync<Ratings.HistoryPage>(publicHistory);
     var lastHistory = await admin.GetFromJsonAsync<Ratings.HistoryPage>(publicHistory + "&page=2");
+    var styledHistory = (await member.GetFromJsonAsync<JsonElement>(publicHistory))
+        .GetProperty("matches").EnumerateArray().ToArray();
+    Check(styledHistory.Any(m => m.GetProperty("opponent").GetString() == "Matt")
+        && styledHistory.Any(m => m.GetProperty("opponent").GetString() == "Player00")
+        && styledHistory.All(m => m.GetProperty("opponentAdmin").GetBoolean()
+            == (m.GetProperty("opponent").GetString() == "Matt")),
+        "ranked history marks admin opponents and leaves ordinary opponents unmarked");
     Check(firstHistory is { Matches.Count: 10, HasNext: true, Page: 1 }
         && lastHistory is { Matches.Count: 1, HasNext: false, Page: 2 }
         && firstHistory.Matches.Concat(lastHistory.Matches)

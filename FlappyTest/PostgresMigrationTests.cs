@@ -19,6 +19,7 @@ internal static class PostgresMigrationTests
         string token;
         var completedId = Guid.NewGuid();
         var forfeitedId = Guid.NewGuid();
+        const BirdAccessory accessories = BirdAccessory.DetroitCap | BirdAccessory.Bacon | BirdAccessory.Coffee;
         double mattRating;
         double flyerRating;
         using (var storage = new PostgresStorage(connectionString))
@@ -38,6 +39,8 @@ internal static class PostgresMigrationTests
             var signup = accounts.Signup("TestFlyer", "test-secret");
             check(signup.Error is null, "PostgreSQL saves new accounts");
             token = signup.Token;
+            check(accounts.UpdateUser("Matt", false, accessories)?.Accessories == accessories,
+                "PostgreSQL accepts bacon and coffee alongside an existing accessory");
 
             var chat = new Chat(storage.Open("Chat", "chat.json"));
             check(chat.History().Single() is { Id: > 0, Text: "legacy chat" }, "PostgreSQL assigns numeric IDs to legacy chat");
@@ -82,6 +85,9 @@ internal static class PostgresMigrationTests
         {
             var accounts = new Accounts(storage.Open("Accounts", "accounts.json"));
             check(accounts.ResolveSession(token) == "TestFlyer", "PostgreSQL reloads session hashes after restart");
+            check(accounts.GetProfile("Matt") is
+                { Admin: true, Accessories: accessories },
+                "PostgreSQL reloads both new accessories and preserves admin status");
             check(new Chat(storage.Open("Chat", "chat.json")).History().Count == 0, "PostgreSQL does not reimport cleared chat");
             check(new CrewRecords(storage.Open("CrewRecords", "endurance.json")).Top(1).Single().Score == 5,
                 "PostgreSQL reloads crew members and scores");
