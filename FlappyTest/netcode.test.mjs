@@ -346,6 +346,24 @@ test('coalesced checkpoints keep distinct players and interpolate by tick', () =
   assert.ok(round.renderFrame(1216) - previous <= 5, 'buffer changes do not teleport remote birds');
 });
 
+test('a remote crash keeps its impact and continues falling between snapshots', () => {
+  const ghosts = new Map();
+  const sim = new Sim(1);
+  sim.birdY = 250;
+  sim.setBirdVelocity(120);
+  const impact = { surface: 'upperPipe', x: 100, y: 250, edgeY: 260 };
+  const player = { playerId: 1, x: 100, y: sim.birdY, v: sim.birdV, angle: sim.birdAngle,
+    deathFrame: 730, impact };
+  updateGhosts(ghosts, { frame: 730, players: [player] });
+  const ghost = ghosts.get(1);
+  assert.equal(ghost.impact, impact);
+  assert.equal(ghost.deathFrame, 730);
+  for (let tick = 0; tick < 12; tick++) sim.fallAfterDeath();
+  const dropped = { x: 100, y: sim.birdY, angle: sim.birdAngle, dead: true };
+  assert.deepEqual(ghostPosition(ghost, 742, sim.tuning), dropped);
+  assert.deepEqual(ghostPosition(ghost, 760, sim.tuning), dropped);
+});
+
 test('score feedback pulses on an increase, resets between runs, and respects reduced motion', () => {
   const feedback = new ScoreFeedback();
   const sim = { score: 0 };
@@ -416,7 +434,7 @@ test('impact rays spread from the contact point into open space and fade', () =>
       moveTo(x, y) { start = { x, y }; },
       lineTo(x, y) { rays.push({ start, end: { x, y } }); },
     };
-    drawOverlay(ctx, { state: PHASE.Playing }, null, [], null, W, null, { impact, cameraX: 100, progress });
+    drawOverlay(ctx, { state: PHASE.Playing }, null, [], null, W, null, [{ impact, cameraX: 100, progress }]);
     return { rays, alpha: ctx.globalAlpha };
   }
 

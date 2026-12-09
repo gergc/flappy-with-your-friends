@@ -1,5 +1,5 @@
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
-import { Sim, PHASE, W, H, MAX_VIEW_WIDTH } from './sim.js';
+import { Sim, PHASE, TICK, W, H, MAX_VIEW_WIDTH } from './sim.js';
 import { rankBadge } from './rank-badges.js';
 import { createRankedHistory } from './ranked-history.js';
 import { setPlayerName, playerName } from './player-name.js';
@@ -1956,10 +1956,18 @@ function loop(now) {
   const s = cv.width / viewW;
   ctx.setTransform(s, 0, 0, s, 0, 0);
   const ghostList = [];
+  const crashes = [];
   if (round && !round.endurance) {
     for (const g of ghosts.values()) {
       if (g.id === myPlayerId) continue;
-      const pos = ghostPosition(g, remoteFrame);
+      const pos = ghostPosition(g, remoteFrame, sim.tuning);
+      if (g.impact && g.deathFrame != null) {
+        const age = (remoteFrame - g.deathFrame) * 1000 / TICK;
+        if (age >= 0 && age < impactDuration) {
+          crashes.push({ impact: g.impact, cameraX: camPan, pipeWidth: sim.tuning.pipeWidth,
+            progress: reducedMotion ? 0.25 : age / impactDuration });
+        }
+      }
       ghostList.push({
         Name: g.name, Y: pos.y, Angle: pos.angle, Dead: pos.dead, ScreenX: pos.x - camPan,
         Leader: g === leader, Skin: g.skin, Admin: g.admin,
@@ -1975,16 +1983,16 @@ function loop(now) {
   }
   const showScore = liveScoreEnabled && !sim.hideBird;
   const score = scoreFeedback.update(sim, now, showScore && !reducedMotion);
-  const crash = impact && {
+  if (impact) crashes.push({
     impact, cameraX: camPan, pipeWidth: sim.tuning.pipeWidth,
     progress: reducedMotion ? 0.25 : impactAge / impactDuration,
-  };
+  });
   const appearance = shared ?? ghosts.get(myPlayerId);
   world.game(sim, viewW, camPan, appearance?.skin ?? mySkin(), ghostList, {
     admin: appearance?.admin ?? myAdmin, accessories: appearance?.accessories ?? account?.accessories,
     animateSun: !reducedMotion, wing,
   });
-  drawOverlay(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, viewW, showScore ? score : null, crash);
+  drawOverlay(ctx, sim, overlay, ghostList, fpsEnabled ? fps : null, viewW, showScore ? score : null, crashes);
 
   frames++;
   if (now - fpsAt >= 500) { fps = Math.round(frames * 1000 / (now - fpsAt)); frames = 0; fpsAt = now; }

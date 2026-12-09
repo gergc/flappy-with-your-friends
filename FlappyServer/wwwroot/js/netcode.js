@@ -1,4 +1,4 @@
-import { Sim, PHASE, TICK, COUNTDOWN, H, GROUND, BIRD_R } from './sim.js';
+import { Sim, PHASE, TICK, DT, COUNTDOWN, H, GROUND, BIRD_R, clampBirdAngle } from './sim.js';
 
 // Keep in sync with Protocol.MultiplayerVersion (FlappyCore/Protocol.cs).
 export const MULTIPLAYER_VERSION = 8;
@@ -187,6 +187,7 @@ export class RoundPrediction {
     this.advance(now);
     const previousFrame = sim.frame;
     const wasFlying = sim.state === PHASE.Playing;
+    const wasFalling = sim.state === PHASE.Dead && !this.solo && !this.endurance;
     const visibleY = sim.birdY + this.yOffset;
     const visibleAngle = sim.birdAngle + this.angleOffset;
 
@@ -230,7 +231,9 @@ export class RoundPrediction {
       this.advanceTo(Math.max(previousFrame, this.targetFrame(now)));
     }
 
-    if (wasFlying && sim.state === PHASE.Playing && (!this.spectating || this.solo)
+    const smoothPose = (wasFlying && sim.state === PHASE.Playing && (!this.spectating || this.solo))
+      || (wasFalling && sim.state === PHASE.Dead && !final && sim.birdY < H - GROUND - BIRD_R);
+    if (smoothPose
       && Math.abs(previousFrame - sim.frame) <= Math.ceil(2 * SNAPSHOT_MS * TICKS_PER_MS)) {
       this.yOffset = Math.max(-60, Math.min(60, visibleY - sim.birdY));
       this.angleOffset = Math.max(-0.45, Math.min(0.45, visibleAngle - sim.birdAngle));
@@ -257,9 +260,11 @@ export function updateGhosts(ghosts, state) {
     ghost.accessories = player.accessories ?? 0;
     ghost.admin = !!player.admin;
     ghost.dead = player.deathFrame != null;
+    ghost.deathFrame = player.deathFrame;
+    ghost.impact = player.impact;
     ghost.score = player.score;
     const sample = {
-      frame: state.frame, x: player.x, y: player.y, angle: player.angle,
+      frame: state.frame, x: player.x, y: player.y, v: player.v, angle: player.angle,
       deathFrame: player.deathFrame, flapFrame: player.flapFrame,
     };
     if (ghost.buf.at(-1)?.frame === state.frame) ghost.buf.pop();
@@ -275,10 +280,21 @@ export function ghostFlapFrame(ghost, frame) {
   return ghost.buf.findLast(sample => sample.flapFrame != null && sample.flapFrame <= frame)?.flapFrame;
 }
 
-export function ghostPosition(ghost, frame) {
+export function ghostPosition(ghost, frame, tuning) {
   const buf = ghost.buf;
   const oldest = buf[0];
   const newest = buf.at(-1);
+  if (frame > newest.frame && newest.deathFrame != null && tuning && Number.isFinite(newest.v)) {
+    const ticks = Math.min(frame - newest.frame, SNAPSHOT_MS * TICKS_PER_MS);
+    const floor = H - GROUND - BIRD_R;
+    let { y, v } = newest;
+    for (let remaining = ticks; remaining > 0 && y < floor; remaining--) {
+      const dt = Math.min(remaining, 1) * DT;
+      v = Math.min(tuning.maxFallSpeed, v + tuning.gravity * dt);
+      y += v * dt;
+    }
+    return { x: newest.x, y: Math.min(floor, y), angle: y >= floor ? 0 : clampBirdAngle(v / 400), dead: true };
+  }
   if (frame <= oldest.frame || buf.length === 1)
     return { x: oldest.x, y: oldest.y, angle: oldest.angle, dead: oldest.deathFrame != null };
   if (frame >= newest.frame && newest.deathFrame != null)
