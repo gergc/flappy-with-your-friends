@@ -371,6 +371,7 @@ const customization = createCustomization({
   getAccount: () => account,
   isOpen: () => screen === 'customization',
   loadSkins: loadSkinCatalog,
+  onEquip: renderLevelPlate,
 });
 
 let adminOrigin = 'menu';
@@ -1750,7 +1751,7 @@ const STILL_IMPACT_MS = 220;
 function loop(now) {
   requestAnimationFrame(loop);
   animateMenu(now);
-  if (screen === 'customization') customization.drawPreview(now);
+  if (screen === 'customization') customization.drawPreview(motionPreference?.matches ? 0 : now);
   if (titleViews.has(screen)) {
     drawMenuWorld(now);
     if ($('menu').hidden) $('menu').hidden = false;
