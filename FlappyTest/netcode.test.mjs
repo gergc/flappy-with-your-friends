@@ -33,9 +33,9 @@ test('reused name elements show gold only for admins and render the name as text
   assert.equal(classes.has('admin-name'), false);
 });
 
-test('the ranked match cue uses the effects bus and respects mute and zero effects volume', () => {
+test('the ranked match cue schedules two notes on the effects bus and respects mute and zero effects volume', async () => {
   const audio = new AudioEngine();
-  let started = 0;
+  const starts = [];
   const parameter = { setValueAtTime() {}, exponentialRampToValueAtTime() {} };
   audio.sfxGain = { gain: { value: 1 } };
   const gain = {
@@ -49,18 +49,18 @@ test('the ranked match cue uses the effects bus and respects mute and zero effec
     createOscillator: () => ({
       frequency: parameter,
       connect: () => gain,
-      start() { started++; },
+      start(time) { starts.push(time); },
       stop() {},
     }),
   };
-  audio.matchFound();
-  assert.equal(started, 1);
+  await audio.matchFound();
+  assert.deepEqual(starts, [0, 0.24]);
   audio.setMuted(true);
-  audio.matchFound();
+  await audio.matchFound();
   audio.setMuted(false);
   audio.setSfxVolume(0);
-  audio.matchFound();
-  assert.equal(started, 1);
+  await audio.matchFound();
+  assert.deepEqual(starts, [0, 0.24]);
 });
 
 test('solo predicts takeoff and collision while the server confirms the final score and impact', () => {

@@ -46,7 +46,8 @@ public static class Bootstrap
         // mode only, signed-in accounts only, Glicko-2 ratings at stake. It
         // queues players and spins up as many lobbies as the queue needs —
         // close ratings first, widening after 30s so nobody waits forever.
-        var matchmaker = new Matchmaker(logLine, leaderboard, accounts, records, stats, ResolveVersion(), gameplay, ratings);
+        var matchmaker = new Matchmaker(logLine, leaderboard, accounts, records, stats, ResolveVersion(), gameplay, ratings,
+            stopping: app.Lifetime.ApplicationStopping);
 
         // Users online right now: one open chat stream per browser tab (the
         // stream rides along with the page through menu and game), with the

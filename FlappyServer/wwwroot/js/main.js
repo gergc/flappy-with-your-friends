@@ -102,7 +102,10 @@ function syncMultiplayerName() {
   const rating = $('mp-ranked-rating');
   if (account?.rank && account.rating != null) {
     const badge = rankBadge(account.rank, true);
-    rating.replaceChildren(badge, leaderboardNumber.format(account.rating) + ' Elo');
+    const label = document.createElement('small');
+    label.className = 'rank-caption';
+    label.textContent = 'Your Rank';
+    rating.replaceChildren(label, badge, leaderboardNumber.format(account.rating) + ' Elo');
   } else {
     rating.textContent = accountName ? 'Loading rank…' : 'Sign in to play';
   }
@@ -512,6 +515,7 @@ let profileRequest = 0;
 let profileOrigin = 'menu';
 let profileOpener;
 async function openProfile(name) {
+  if (screen === 'game' && matchedRankedLobby()) return;
   name = (name || '').trim();
   if (!name) return;
   profileOrigin = adminObserverId ? 'admin-games' : titleViews.has(screen) ? screen : 'menu';
@@ -1097,8 +1101,10 @@ function handleMessage(m, requestedId) {
       break;
     }
     case 'roundResult':
-      if (!round?.reconcile(m.state, now, true)) break;
-      updateGhosts(ghosts, m.state);
+      if (m.state) {
+        if (!round?.reconcile(m.state, now, true)) break;
+        updateGhosts(ghosts, m.state);
+      } else if (!rankedTrack || m.forfeitedPlayerId == null) break;
       rosterDirty = true;
       $('readyup').hidden = true;
       if (rankedTrack) compRoundOver = true;   // the lobby is over: server kicks everyone out
@@ -1188,17 +1194,21 @@ function renderReadyupPlayers(players, wrap = $('readyup-players')) {
   wrap.textContent = '';
   for (const p of sortLivePlayers(players)) {
     const card = document.createElement('div');
-    card.className = 'ru-card' + (p.playerId === myPlayerId ? ' me' : '');
+    card.className = 'lobby-player';
     const cvs = document.createElement('canvas');
     cvs.width = 104; cvs.height = 104;            // 2x the 52 px CSS box
     const c = cvs.getContext('2d');
     c.setTransform(2, 0, 0, 2, 44, 52);           // world units -> backing px
     drawBirdSprite(c, p.skin || 'default', p.admin, p.accessories);
-    const name = document.createElement('div');
+    const canOpenProfile = !rankedTrack || !!adminObserverId;
+    const name = document.createElement(canOpenProfile ? 'button' : 'span');
     name.className = 'ru-name';
     setPlayerName(name, p.name, p.admin);
-    name.title = 'View ' + p.name + "'s profile";
-    name.addEventListener('click', () => openProfile(p.name));
+    if (canOpenProfile) {
+      name.type = 'button';
+      name.title = 'View ' + p.name + "'s profile";
+      name.addEventListener('click', () => openProfile(p.name));
+    }
     const lvl = document.createElement('div');
     lvl.className = 'ru-level';
     lvl.textContent = p.level != null ? 'Level ' + p.level : 'Guest';
@@ -1209,7 +1219,7 @@ function renderReadyupPlayers(players, wrap = $('readyup-players')) {
     rank.hidden = !rankedTrack || p.rating == null;
     if (!rank.hidden) {
       if (p.rank) rank.append(rankBadge(p.rank, true), ' · ');
-      rank.append(leaderboardNumber.format(p.rating));
+      rank.append(leaderboardNumber.format(p.rating) + ' Elo');
     }
     // All-time MP win total, mirrored from the server's stats counters.
     const wins = document.createElement('div');
@@ -1219,7 +1229,12 @@ function renderReadyupPlayers(players, wrap = $('readyup-players')) {
     const st = document.createElement('div');
     st.className = 'ru-status ' + (p.spectator ? 'spect' : (p.ready ? 'ready' : 'wait'));
     st.textContent = p.spectator ? 'SPECTATING' : (p.ready ? 'READY' : 'NOT READY');
-    card.append(cvs, name, lvl, rank, wins, st);
+    const identity = document.createElement('div');
+    const details = document.createElement('div');
+    details.className = 'lobby-details';
+    details.append(lvl, wins, rank);
+    identity.append(name, details);
+    card.append(cvs, identity, st);
     wrap.append(card);
   }
 }
@@ -1241,6 +1256,10 @@ function waitingForPlayers(count) {
   return count < lobbyMinPlayers ? `Waiting for players… (${count}/${lobbyMinPlayers})` : '';
 }
 
+function matchedRankedLobby() {
+  return mp && rankedTrack && !roundStarted && !compRoundOver && !adminObserverId && eligiblePlayers().length === 2;
+}
+
 function refreshReadyup() {
   const want = readyupShouldShow();
   $('readyup').hidden = !want;
@@ -1248,18 +1267,22 @@ function refreshReadyup() {
   const merged = mergeLiveScores(lastLobbyPlayers);
   renderReadyupPlayers(merged);
   updateReadyButtons();
+  $('readyup-title').textContent = mySpectating ? 'Spectating' : 'Ready Up';
   // Spectators don't ready up: their waiting-room screen swaps the Ready
   // toggle for a same-shaped "Join next game" button in the same slot.
   $('btn-readyup').hidden = mySpectating;
-  $('btn-spectate').hidden = mySpectating;
+  const matched = matchedRankedLobby();
+  $('ranked-forfeit-warning').hidden = !matched || myReady;
+  $('btn-settings-ru').hidden = $('btn-readyup-menu').hidden = matched;
+  $('btn-spectate').hidden = rankedTrack || mySpectating;
   $('btn-join-next-ru').hidden = !mySpectating || !!adminObserverId;
   // Admins keep the red Force Start button whatever their slot: pressing it
   // pulls them into the round and starts it for everyone.
-  $('btn-force-start-ru').hidden = !myAdmin || !!adminObserverId;
+  $('btn-force-start-ru').hidden = rankedTrack || !myAdmin || !!adminObserverId;
   $('readyup-hint').textContent = adminObserverId ? 'Watching this lobby. The round will appear when it starts.' : mySpectating
     ? 'You’re spectating — hit “Join next game” to fly the next round.'
     : myReady ? waitingForPlayers(eligiblePlayers().length) || 'Waiting for other players to ready up.'
-    : rankedTrack ? 'Competitive race: every round moves your Elo.'
+    : matched ? '' : rankedTrack ? 'Waiting for your opponent…'
     : (lobbyMode === ENDURANCE
       ? 'Two or more players. Share one bird and pass control during the run.'
       : 'At least two players must join and everyone must ready up.');
@@ -1666,6 +1689,7 @@ window.addEventListener('keydown', e => {
     e.preventDefault();
     return;
   }
+  if (e.code === 'Escape' && screen === 'game' && matchedRankedLobby()) return;
   const typing = t instanceof HTMLElement &&
     (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(t.tagName) || t.isContentEditable);
   if (e.code === 'Space' && !typing) { e.preventDefault(); if (screen === 'game') flapInput(); }

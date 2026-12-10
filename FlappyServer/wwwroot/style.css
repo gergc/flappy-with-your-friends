@@ -180,6 +180,7 @@ body { background: #123; }
 .mode-card-detail { margin-top: 12px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: 16px; }
 .mp-ranked-card { position: relative; min-width: 0; }
 #mp-ranked-rating { margin-inline-end: 52px; min-height: 30px; }
+.rank-caption { flex-basis: 100%; font-size: 12px; font-weight: 700; color: #674419; }
 #mp-rank-help {
   position: absolute; inset: auto 10px 16px auto; width: 34px; height: 34px; cursor: pointer;
   border: 2px solid #986b1c; border-radius: 50%; background: #fff9e5; color: #654417;
@@ -920,6 +921,19 @@ button.stat-plate:disabled { cursor: default; }
 .ru-status.ready { color: #173a21; background: #bce6a6; }
 .ru-status.wait { color: #5b3c10; background: #f3deac; }
 .ru-status.spect { color: #224652; background: #d6eaf1; }
+#readyup-players, #results-lobby-players { grid-template-columns: repeat(auto-fit, minmax(min(100%, 238px), 1fr)); }
+.lobby-player {
+  display: grid; grid-template-columns: 48px minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  padding: 10px; border: 1px solid #b88037; border-radius: 12px; color: #5b3c10;
+  background: linear-gradient(#fffbed, #ffeac3); box-shadow: 0 2px 0 #c99b5c; text-align: left;
+}
+.lobby-player canvas { width: 48px; height: 48px; border-radius: 9px; background: linear-gradient(#a4dce6,#dbeccc); }
+.lobby-player .ru-name { font: 800 16px "Segoe UI", sans-serif; background: none; border: 0; text-align: start; overflow-wrap: anywhere; }
+.lobby-player .ru-name:not(.admin-name) { color: #684211; }
+.lobby-player span.ru-name { cursor: default; text-decoration: none; }
+.lobby-details { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; font-size: 13px; }
+.lobby-player .ru-status { text-align: center; }
+#ranked-forfeit-warning { padding: 9px 12px; border: 1px solid #c37b32; border-radius: 9px; color: #71390f; background: #ffe4b6; font-weight: 650; }
 /* The personal-best banner rides above the name: the card shifts the bird
    and name down a row to make room (.has-pb is stamped by renderResults). */
 .ru-pb { grid-row: 1; color: #286634; font-weight: 800; }

@@ -371,9 +371,9 @@ export class AudioEngine {
     }
   }
 
-  playSfxTone(type, frequency, endFrequency, duration, peak) {
+  playSfxTone(type, frequency, endFrequency, duration, peak, delay = 0) {
     if (this.ctx?.state !== 'running' || this.muted || !this._sfxPct) return;
-    const start = this.ctx.currentTime;
+    const start = this.ctx.currentTime + delay;
     const end = start + duration;
     const tone = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -393,8 +393,15 @@ export class AudioEngine {
     this.playSfxTone('sine', 1175, 1120, 0.15, 0.1);
   }
 
-  matchFound() {
-    this.playSfxTone('triangle', 580, 1040, 0.32, 0.17);
+  async matchFound() {
+    if (!this.ctx || this.muted || !this._sfxPct) return;
+    if (this.ctx.state === 'suspended') {
+      const received = performance.now();
+      try { await this.ctx.resume(); } catch { return; }
+      if (performance.now() - received > 2000) return;
+    }
+    this.playSfxTone('triangle', 660, 740, 0.19, 0.19);
+    this.playSfxTone('triangle', 990, 1100, 0.35, 0.2, 0.24);
   }
 
   pipeBonk() {

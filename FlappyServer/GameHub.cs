@@ -10,7 +10,7 @@ namespace FlappyServer;
 /// every finished round moves each player's Glicko-2 rating.</summary>
 public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Accounts accounts, CrewRecords? records = null,
     Stats? stats = null, string? serverVersion = null, GameplaySettings? gameplay = null, Ratings? ratings = null,
-    string initialMode = Protocol.Race, bool allowModeChanges = true)
+    string initialMode = Protocol.Race, bool allowModeChanges = true, CancellationToken stopping = default)
 {
     private const int CountdownLeadMs = 600;
     private const int ReadyGraceMs = 250;
@@ -278,6 +278,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                             ForceStartRound(client);
                             break;
                         case Protocol.ReadyMsg ready:
+                            if (_ranked && ready.Spectate) break;
                             if (!ready.Spectate || _round is null)
                             {
                                 client.Spectator = ready.Spectate;
@@ -322,6 +323,8 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 {
                     _clients.Remove(client);
                     if (_round is { } round) RemoveFromRound(round, client);
+                    else if (_ranked && !_lobbyOver && !stopping.IsCancellationRequested && !client.Ready && _clients.Count == 1)
+                        PublishResult(Guid.NewGuid(), [client, _clients[0]], null, client, new());
                     BroadcastLobby();
                     if (_clients.Count == 0 && !_lobbyOver)
                     {
@@ -421,8 +424,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     /// </summary>
     private void ForceStartRound(Client client)
     {
-        if (!client.IsAdmin || _round is not null) return;
-        if (_ranked && _clients.Count(peer => peer == client || !peer.Spectator) != Protocol.CompetitivePlayers) return;
+        if (!client.IsAdmin || _ranked || _round is not null) return;
         client.Spectator = false;   // an admin pressing start is always a player
         client.Ready = true;
         _startScheduled = false;    // skip the ready grace window: admins mean it now
@@ -724,7 +726,13 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             }
         }
 
-        var rankedRecord = _ranked ? UpdateCompetitiveRatings(round, quitter) : null;
+        PublishResult(round.DuelId, round.Participants.ToArray(), state, quitter, coinAwards);
+    }
+
+    private void PublishResult(Guid duelId, Client[] players, Protocol.RoundStateMsg? state,
+        Client? quitter, Dictionary<GameOutbox, long> coinAwards)
+    {
+        var rankedRecord = _ranked ? UpdateCompetitiveRatings(duelId, players[0], players[1], quitter) : null;
 
         // Wins just changed for whoever topped the board: refresh every
         // player's mirrored counter so the standings and the next lobby
@@ -732,7 +740,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         foreach (var player in _clients)
             player.Wins = _stats?.GetUser(player.Name)?.Wins ?? player.Wins;
 
-        var standings = round.Participants.Select(c => c.Info())
+        var standings = players.Select(c => c.Info())
             .OrderBy(p => p.PlayerId == quitter?.Id).ThenByDescending(p => p.Score).ToList();
         var result = new Protocol.RoundResultMsg
         {
@@ -775,11 +783,8 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         }
     }
 
-    private (Client One, Client Two, Protocol.HeadToHead Record)? UpdateCompetitiveRatings(Round round, Client? quitter)
+    private (Client One, Client Two, Protocol.HeadToHead Record)? UpdateCompetitiveRatings(Guid duelId, Client one, Client two, Client? quitter)
     {
-        var racers = round.Racers.Values.ToArray();
-        var one = racers[0].Client;
-        var two = racers[1].Client;
         var outcome = quitter == one ? Ratings.DuelOutcome.PlayerOneForfeit
             : quitter == two ? Ratings.DuelOutcome.PlayerTwoForfeit
             : one.Score > two.Score ? Ratings.DuelOutcome.PlayerOneWin
@@ -787,7 +792,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             : Ratings.DuelOutcome.Draw;
         try
         {
-            if (_ratings!.ApplyDuel(round.DuelId, one.AccountName!, two.AccountName!, outcome) is not { } updates) return null;
+            if (_ratings!.ApplyDuel(duelId, one.AccountName!, two.AccountName!, outcome) is not { } updates) return null;
             one.CompRating = updates.One.After.Rating;
             one.CompDelta = updates.One.Delta;
             two.CompRating = updates.Two.After.Rating;
@@ -795,7 +800,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         }
         catch (IOException ex)
         {
-            log($"Could not save ranked duel {round.DuelId}: {ex.Message}");
+            log($"Could not save ranked duel {duelId}: {ex.Message}");
             return null;
         }
 
@@ -805,7 +810,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         }
         catch (Exception ex) when (ex is Npgsql.NpgsqlException or InvalidOperationException or IOException)
         {
-            log($"Could not read ranked record for duel {round.DuelId}: {ex.Message}");
+            log($"Could not read ranked record for duel {duelId}: {ex.Message}");
             return null;
         }
     }
