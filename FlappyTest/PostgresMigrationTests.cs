@@ -109,6 +109,8 @@ internal static class PostgresMigrationTests
             var gameplay = new GameplaySettings(new RelationalStore(storage, "Gameplay"));
             check(gameplay.ForMode("race").StartSpeed == 230, "PostgreSQL imports gameplay tuning");
             gameplay.Save("race", gameplay.ForMode("race") with { StartSpeed = 240 });
+            gameplay.SaveNpcs(NpcTuning.Default with { MinScore = 10, MaxScore = 44 });
+            gameplay.SaveNpcs(gameplay.Npcs with { MaxScore = 55 });
 
             var leaderboard = new Leaderboard(new RelationalStore(storage, "Leaderboard"));
             check(leaderboard.Best("Matt", Leaderboard.ScoreMode.Legacy)?.Score == 7, "PostgreSQL imports untagged scores");
@@ -172,7 +174,10 @@ internal static class PostgresMigrationTests
                 "PostgreSQL reloads crew members and scores");
             using var stats = new Stats(new RelationalStore(storage, "Stats"));
             check(stats.Flaps == 25 && stats.GetUser("Matt")?.Flaps == 14, "PostgreSQL reloads flushed counters");
-            check(new GameplaySettings(new RelationalStore(storage, "Gameplay")).ForMode("race").StartSpeed == 240,
+            var savedGameplay = new GameplaySettings(new RelationalStore(storage, "Gameplay"));
+            check(savedGameplay.Npcs == (NpcTuning.Default with { MinScore = 10, MaxScore = 55 }),
+                "PostgreSQL persists inserted and updated NPC tuning across restart");
+            check(savedGameplay.ForMode("race").StartSpeed == 240,
                 "PostgreSQL reloads tuning changes");
             check(new Leaderboard(new RelationalStore(storage, "Leaderboard")).Best("Matt", Leaderboard.ScoreMode.Multiplayer)?.Score == 8,
                 "PostgreSQL reloads scores by mode");

@@ -661,6 +661,7 @@ button.stat-plate:disabled { cursor: default; }
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 12px;
   margin-bottom: 14px;
 }
+#admin-gameplay-fields input[type="checkbox"] { justify-self: start; width: 20px; height: 20px; min-height: 0; accent-color: #184451; }
 #admin-gameplay-fields fieldset, #store-items fieldset, .admin-accessories, .admin-scores {
   min-width: 0; display: grid; align-content: start; gap: 9px; padding: 9px 10px 10px;
   border: 1px solid #a0bdbe; border-radius: 9px;

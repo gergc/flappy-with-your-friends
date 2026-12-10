@@ -173,6 +173,11 @@ public sealed class UnrankedLobbies(Func<string, bool, GameHub> createHub, strin
         eligible?.Hub.SetNpcEligibility(true);
     }
 
+    public void RefreshNpcSettings()
+    {
+        lock (_gate) _soleQuickPlay?.Hub.SetNpcEligibility(true);
+    }
+
     private Reservation ReserveSeat(Lobby lobby)
     {
         lobby.Seats++;

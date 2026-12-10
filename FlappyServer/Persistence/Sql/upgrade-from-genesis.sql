@@ -100,3 +100,25 @@ INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
 VALUES ('20261210052729_StoreOrder', '10.0.16');
 
 COMMIT;
+
+START TRANSACTION;
+CREATE TABLE flappy_npc_settings (
+    "Id" integer NOT NULL,
+    "Enabled" boolean NOT NULL,
+    "OneHuman" integer NOT NULL,
+    "TwoHumans" integer NOT NULL,
+    "ThreeHumans" integer NOT NULL,
+    "MinScore" integer NOT NULL,
+    "MaxScore" integer NOT NULL,
+    "FastReaction" integer NOT NULL,
+    "SlowReaction" integer NOT NULL,
+    "AimFlapPercent" integer NOT NULL,
+    "AimGapPercent" integer NOT NULL,
+    CONSTRAINT "PK_flappy_npc_settings" PRIMARY KEY ("Id"),
+    CONSTRAINT single_npc_settings CHECK ("Id" = 1)
+);
+
+INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+VALUES ('20261210230652_QuickPlayNpcSettings', '10.0.16');
+
+COMMIT;

@@ -1,4 +1,12 @@
 ﻿START TRANSACTION;
+DROP TABLE flappy_npc_settings;
+
+DELETE FROM "__EFMigrationsHistory"
+WHERE "MigrationId" = '20261210230652_QuickPlayNpcSettings';
+
+COMMIT;
+
+START TRANSACTION;
 DROP TABLE flappy_store_order;
 
 DELETE FROM "__EFMigrationsHistory"

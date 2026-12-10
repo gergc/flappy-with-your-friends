@@ -57,6 +57,7 @@ internal sealed class AdminAudit(GameDatabase? database)
                 return ("Store", string.Join(", ", Customization.Items.Where(i => i.IsStoreItem && json.RootElement.TryGetProperty(i.Id, out _)).Select(i => i.Name)));
             }
             var fields = new List<string>();
+            if (json.RootElement.TryGetProperty("npcs", out var npcs)) AddFields(fields, "npcs", npcs, 0);
             foreach (var pair in json.RootElement.EnumerateObject())
             {
                 var key = pair.Name.ToLowerInvariant();
@@ -70,7 +71,7 @@ internal sealed class AdminAudit(GameDatabase? database)
                     fields.Add("newName=" + string.Concat((pair.Value.GetString() ?? "").Where(c => !char.IsControl(c)).Take(Accounts.MaxNameLength)));
                 else if (key is "appearance" or "scores" or "modes")
                     AddFields(fields, key, pair.Value, 0);
-                else if (key is "title" or "body" || GameplaySettings.Fields.Any(f => f.Key.Equals(pair.Name, StringComparison.OrdinalIgnoreCase)))
+                else if (key is "title" or "body" || GameplaySettings.Fields.Concat(GameplaySettings.NpcFields).Any(f => f.Key.Equals(pair.Name, StringComparison.OrdinalIgnoreCase)))
                     fields.Add(pair.Name);
             }
             return (target, string.Join(", ", fields.Distinct().Take(80)));
@@ -92,7 +93,7 @@ internal sealed class AdminAudit(GameDatabase? database)
             var key = pair.Name;
             if (key is "easy" or "hard" or "race" or "endurance" or "skin" or "slots" or "ownership" ||
                 Customization.Items.Any(i => i.Slot == key || i.Id == key) || GameplaySettings.DefaultProfiles.ContainsKey(key) ||
-                GameplaySettings.Fields.Any(f => f.Key.Equals(key, StringComparison.OrdinalIgnoreCase)))
+                GameplaySettings.Fields.Concat(GameplaySettings.NpcFields).Any(f => f.Key.Equals(key, StringComparison.OrdinalIgnoreCase)))
                 AddFields(fields, prefix + "." + key, pair.Value, depth + 1);
         }
     }

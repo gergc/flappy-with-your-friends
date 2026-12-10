@@ -51,7 +51,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   const gamesList = $('admin-games-list');
   const scoreInputs = { easy: $('admin-score-easy'), hard: $('admin-score-hard'), race: $('admin-score-race') };
   const banButton = $('btn-admin-ban');
-  let profiles, defaults, fields;
+  let profiles, defaults, fields, npcFields;
   let page = 1, query = '';
   let users = [];
   let selectedUser = null;
@@ -325,7 +325,8 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   function updateGameplayEdits() {
     let dirty = false;
     for (const input of gameplayFields.querySelectorAll('input')) {
-      const changed = input.valueAsNumber !== profiles[modePicker.value][input.name];
+      const value = input.type === 'checkbox' ? input.checked : input.valueAsNumber;
+      const changed = value !== profiles[modePicker.value][input.name];
       input.classList.toggle('is-edited', changed);
       dirty ||= changed;
     }
@@ -336,10 +337,13 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   function renderSettings(values) {
     gameplayFields.replaceChildren();
     const endurance = modePicker.value === 'endurance';
-    $('admin-gameplay-hint').textContent = endurance
+    const npcs = modePicker.value === 'npcs';
+    $('admin-gameplay-hint').textContent = npcs
+      ? 'Seat changes apply immediately in a lone Quick Play lobby. Score and flight settings apply next race. There are 240 simulation ticks per second.'
+      : endurance
       ? 'Changes apply to new runs. Endurance uses a fixed difficulty.' : 'Changes apply to new runs.';
     const groups = new Map();
-    for (const field of fields) {
+    for (const field of npcs ? npcFields : fields) {
       if (endurance && field.ramp) continue;
       let group = groups.get(field.group);
       if (!group) {
@@ -354,13 +358,18 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
       label.className = 'admin-control';
       label.textContent = field.label;
       const input = document.createElement('input');
-      input.type = 'number';
       input.name = field.key;
-      input.min = field.min;
-      input.max = field.max;
-      input.step = field.integer ? '1' : 'any';
-      input.required = true;
-      input.value = values[field.key];
+      if (field.toggle) {
+        input.type = 'checkbox';
+        input.checked = values[field.key];
+      } else {
+        input.type = 'number';
+        input.min = field.min;
+        input.max = field.max;
+        input.step = field.integer ? '1' : 'any';
+        input.required = true;
+        input.value = values[field.key];
+      }
       label.append(input);
       group.append(label);
     }
@@ -377,7 +386,11 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     updateGameplayEdits();
     status('Loading game settings…');
     try {
-      ({ modes: profiles, defaults, fields } = await adminRequest('/api/admin/gameplay'));
+      const data = await adminRequest('/api/admin/gameplay');
+      profiles = { ...data.modes, npcs: data.npcs };
+      defaults = { ...data.defaults, npcs: data.npcDefaults };
+      fields = data.fields;
+      npcFields = data.npcFields;
       renderSettings(profiles[modePicker.value]);
       settingsBusy(false);
       status('');
@@ -387,8 +400,8 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   exportSettings.addEventListener('click', async () => {
     settingsBusy(true);
     try {
-      const { modes } = await adminRequest('/api/admin/gameplay', { cache: 'no-store' });
-      const file = new Blob([JSON.stringify({ modes }, null, 2)], { type: 'application/json' });
+      const { modes, npcs } = await adminRequest('/api/admin/gameplay', { cache: 'no-store' });
+      const file = new Blob([JSON.stringify({ modes, npcs }, null, 2)], { type: 'application/json' });
       const link = document.createElement('a');
       link.href = URL.createObjectURL(file);
       link.download = 'flappy-game-settings.json';
@@ -411,9 +424,9 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
       const data = await adminRequest('/api/admin/gameplay', {
         method: 'PUT', headers: jsonHeaders, body: await file.text(),
       });
-      profiles = data.modes;
+      profiles = { ...data.modes, npcs: data.npcs };
       renderSettings(profiles[modePicker.value]);
-      status('Imported settings for all modes. New runs will use them.');
+      status('Imported game settings.');
     } catch (error) { status(error.message); }
     finally { settingsBusy(false); }
   });
@@ -430,14 +443,15 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     event.preventDefault();
     const mode = modePicker.value;
     const tuning = { ...profiles[mode] };
-    for (const [key, value] of new FormData(gameplayForm)) tuning[key] = Number(value);
+    for (const input of gameplayFields.querySelectorAll('input'))
+      tuning[input.name] = input.type === 'checkbox' ? input.checked : input.valueAsNumber;
     settingsBusy(true);
     try {
       profiles[mode] = await adminRequest(`/api/admin/gameplay/${mode}`, {
         method: 'PUT', headers: jsonHeaders, body: JSON.stringify(tuning),
       });
       renderSettings(profiles[mode]);
-      status('Settings saved for new runs.');
+      status(mode === 'npcs' ? 'NPC settings saved.' : 'Settings saved for new runs.');
     } catch (error) { status(error.message); }
     finally { settingsBusy(false); }
   });

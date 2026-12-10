@@ -112,19 +112,19 @@ public class GameSim
     public bool FixedDifficulty { get; init; }
     // Only assigned by the server when it creates a Quick Play NPC racer.
     public int? NpcTargetScore { get; init; }
-    public const int MinNpcScore = 5, MaxNpcScore = 30;
+    public NpcTuning NpcSettings { get; init; } = NpcTuning.Default;
 
     public bool WantsNpcFlap()
     {
         if (NpcTargetScore is not int target || Score >= target || State != Phase.Playing || BirdV < 0)
             return false;
-        // Stronger pilots react more frequently (every 1–13 simulation ticks).
-        if (Frame % (1 + (MaxNpcScore - target) / 2) != 0) return false;
+        if (Frame % NpcSettings.ReactionTicks(target) != 0) return false;
         var pipe = _pipes.Find(p => p.X + Tuning.PipeWidth >= Tuning.BirdX - BirdHitbox.RearClearance);
         double center = pipe is null ? BaseY : pipe.GapY + pipe.Gap / 2;
         // Aim below center on the downstroke so the apex is inside the opening.
         double apex = Tuning.FlapStrength * Tuning.FlapStrength / (2 * Tuning.Gravity);
-        return BirdY >= center + Math.Min(apex / 2, (pipe?.Gap ?? GapSize) / 4);
+        return BirdY >= center + Math.Min(apex * NpcSettings.AimFlapPercent / 100,
+            (pipe?.Gap ?? GapSize) * NpcSettings.AimGapPercent / 100);
     }
     public int Level => FixedDifficulty ? 0 : _spawned / Tuning.PipesPerLevel;
     public double Speed => FixedDifficulty ? Tuning.StartSpeed :
@@ -264,7 +264,7 @@ public class GameSim
         if (NpcTargetScore is int target)
         {
             // Score is the number of pipes this racer cleared, as shown in the HUD and standings.
-            if (Score >= MaxNpcScore)
+            if (Score >= NpcSettings.MaxScore)
             {
                 Crash("exhausted", BirdY);
                 return;

@@ -92,7 +92,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         };
     }
 
-    private sealed class Round(int id, long seed, long startAtMs, string mode, GameplayTuning tuning)
+    private sealed class Round(int id, long seed, long startAtMs, string mode, GameplayTuning tuning, NpcTuning npcs)
     {
         public int Id { get; } = id;
         public Guid DuelId { get; } = Guid.NewGuid();
@@ -100,6 +100,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         public long StartAtMs { get; } = startAtMs;
         public string Mode { get; } = mode;
         public GameplayTuning Tuning { get; } = tuning;
+        public NpcTuning Npcs { get; } = npcs;
         public Racer? Shared;
         public List<Client> Team { get; } = new();
         public int PilotId;
@@ -147,7 +148,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     {
         lock (_gate)
         {
-            if (_npcEligible == eligible || _ranked || _mode != Protocol.Race || allowModeChanges) return;
+            if (_ranked || _mode != Protocol.Race || allowModeChanges) return;
             _npcEligible = eligible;
             ReconcileNpcs();
             BroadcastLobby();
@@ -160,7 +161,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private void ReconcileNpcs()
     {
         int humans = _clients.Count(c => !c.IsNpc);
-        int desired = _npcEligible && humans > 0 ? Math.Max(0, 4 - humans) : 0;
+        int desired = _npcEligible ? (gameplay?.Npcs ?? NpcTuning.Default).Seats(humans) : 0;
         var birds = _clients.Where(c => c.IsNpc).ToArray();
         foreach (var bird in birds.Skip(desired))
         {
@@ -507,7 +508,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
 
         var tuning = CurrentTuning();
         var round = new Round(++_nextRoundId, (uint)Random.Shared.NextInt64(),
-            Environment.TickCount64 + CountdownLeadMs, _mode, tuning);
+            Environment.TickCount64 + CountdownLeadMs, _mode, tuning, gameplay?.Npcs ?? NpcTuning.Default);
         _round = round;
         if (round.Mode == Protocol.Endurance)
         {
@@ -587,7 +588,8 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             StartYOffset = Random.Shared.Next(-spread, spread + 1),
             Spectate = true,
             FixedDifficulty = fixedDifficulty,
-            NpcTargetScore = client.IsNpc ? NpcDifficultyRandom.Next(GameSim.MinNpcScore, GameSim.MaxNpcScore + 1) : null,
+            NpcTargetScore = client.IsNpc ? NpcDifficultyRandom.Next(round.Npcs.MinScore, round.Npcs.MaxScore + 1) : null,
+            NpcSettings = round.Npcs,
         };
         sim.BeginMultiplayerRound(round.Seed);
         return new Racer(client, sim);

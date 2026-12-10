@@ -237,6 +237,13 @@ public partial class FlappyDbContext : DbContext
             entity.Property(r => r.Id).ValueGeneratedNever();
         });
 
+        modelBuilder.Entity<FlappyCore.NpcTuning>(entity =>
+        {
+            entity.ToTable("flappy_npc_settings", t => t.HasCheckConstraint("single_npc_settings", "\"Id\" = 1"));
+            entity.Property<int>("Id").ValueGeneratedNever();
+            entity.HasKey("Id");
+        });
+
         OnModelCreatingPartial(modelBuilder);
     }
 

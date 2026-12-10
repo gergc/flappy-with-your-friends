@@ -10,7 +10,6 @@ internal static class QuickPlayNpcTests
         public int Calls;
         public override int Next(int minValue, int maxValue)
         {
-            if (minValue != 5 || maxValue != 31) throw new InvalidOperationException("NPC roll outside 5–30");
             return minValue + Interlocked.Increment(ref Calls) % (maxValue - minValue);
         }
     }
@@ -148,6 +147,29 @@ internal static class QuickPlayNpcTests
             Count(0, 0);
             check(finalHub.GetLobbyStatus() is { InProgress: false, Players: 0 },
                 "disconnecting the only human cancels the round even with three active NPC racers");
+
+            var custom = NpcTuning.Default with { OneHuman = 1, TwoHumans = 0, MinScore = 2, MaxScore = 2 };
+            var testPilot = await Join("TuningPilot");
+            settings.SaveNpcs(custom);
+            pool.RefreshNpcSettings();
+            Count(1, 1);
+            await Join("TuningPeer");
+            Count(2, 0);
+            await Leave("TuningPeer");
+            Count(1, 1);
+            testPilot.Input(new Protocol.ReadyMsg { Ready = true });
+            await testPilot.Receive("roundStart", token);
+            settings.SaveNpcs(custom with { MinScore = 45, MaxScore = 50 });
+            pool.RefreshNpcSettings();
+            var tunedResult = await testPilot.Receive("roundResult", token);
+            check(tunedResult.GetProperty("standings").EnumerateArray().Single(p => p.GetProperty("isNpc").GetBoolean())
+                .GetProperty("score").GetInt32() == 2, "NPCs retain their saved race-start bounds through a mid-race settings edit");
+            settings.SaveNpcs(custom with { Enabled = false });
+            pool.RefreshNpcSettings();
+            Count(1, 0);
+            check(custom.ReactionTicks(2) == custom.FastReaction &&
+                NpcTuning.Default.ReactionTicks(5) == 13 && NpcTuning.Default.ReactionTicks(30) == 1,
+                "configured reaction times interpolate across score targets and handle equal limits");
         }
         finally
         {

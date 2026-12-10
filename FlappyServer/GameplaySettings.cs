@@ -18,24 +18,31 @@ public sealed class GameplaySettings
         [Protocol.Competitive] = GameplayTuning.Race,
     };
 
-    public sealed record Field(string Key, string Label, string Group, double Min, double Max, bool Integer, bool Ramp);
+    public sealed record Field(string Key, string Label, string Group, double Min, double Max, bool Integer, bool Ramp, bool Toggle);
+    public sealed record Configuration(Dictionary<string, GameplayTuning> Modes, NpcTuning Npcs);
 
-    public static IReadOnlyList<Field> Fields { get; } = typeof(GameplayTuning).GetProperties()
-        .Where(p => p.IsDefined(typeof(RangeAttribute)))
+    public static IReadOnlyList<Field> Fields { get; } = Describe(typeof(GameplayTuning));
+    public static IReadOnlyList<Field> NpcFields { get; } = Describe(typeof(NpcTuning));
+    private static Field[] Describe(Type type) => type.GetProperties()
+        .Where(p => p.IsDefined(typeof(DisplayAttribute)))
         .Select(p =>
         {
-            var range = p.GetCustomAttribute<RangeAttribute>()!;
+            var range = p.GetCustomAttribute<RangeAttribute>();
             var display = p.GetCustomAttribute<DisplayAttribute>()!;
             bool ramp = p.Name is nameof(GameplayTuning.PipesPerLevel) or nameof(GameplayTuning.MaxSpeed)
                 or nameof(GameplayTuning.SpeedGain) or nameof(GameplayTuning.MinGap) or nameof(GameplayTuning.GapReduction)
                 or nameof(GameplayTuning.MinSpacing) or nameof(GameplayTuning.SpacingReduction);
             return new Field(JsonNamingPolicy.CamelCase.ConvertName(p.Name), display.Name!, display.GroupName!,
-                Convert.ToDouble(range.Minimum), Convert.ToDouble(range.Maximum), p.PropertyType == typeof(int), ramp);
+                Convert.ToDouble(range?.Minimum ?? 0), Convert.ToDouble(range?.Maximum ?? 1),
+                p.PropertyType == typeof(int), ramp, p.PropertyType == typeof(bool));
         }).ToArray();
 
     private readonly object _gate = new();
     private readonly SnapshotStore _store;
     private Dictionary<string, GameplayTuning> _profiles = new(Defaults);
+    private NpcTuning _npcs = NpcTuning.Default;
+    public NpcTuning Npcs { get { lock (_gate) return _npcs; } }
+    public Configuration Export() { lock (_gate) return new(new(_profiles), _npcs); }
 
     public GameplaySettings() : this(new MemorySnapshot()) { }
 
@@ -52,6 +59,7 @@ public sealed class GameplaySettings
         {
             if (_store is RelationalStore rows)
             {
+                _npcs = rows.Query(db => db.Set<NpcTuning>().SingleOrDefault()) ?? NpcTuning.Default;
                 foreach (var r in rows.Query(rows.Gameplay.Load))
                     _profiles[r.Mode] = new GameplayTuning
                     {
@@ -80,7 +88,14 @@ public sealed class GameplaySettings
                 return;
             }
             if (_store.Read() is not { } snapshot) return;
-            var saved = JsonSerializer.Deserialize<Dictionary<string, GameplayTuning>>(snapshot, Json);
+            using var document = JsonDocument.Parse(snapshot);
+            var modes = document.RootElement;
+            if (modes.TryGetProperty("modes", out var wrapped))
+            {
+                _npcs = modes.GetProperty("npcs").Deserialize<NpcTuning>(Json) ?? NpcTuning.Default;
+                modes = wrapped;
+            }
+            var saved = modes.Deserialize<Dictionary<string, GameplayTuning>>(Json);
             if (saved is null) return;
             foreach (var (mode, tuning) in saved)
                 if (Defaults.ContainsKey(mode) && tuning is not null && Validate(mode, tuning) is null)
@@ -134,15 +149,38 @@ public sealed class GameplaySettings
         lock (_gate) Persist(new Dictionary<string, GameplayTuning>(_profiles) { [mode] = tuning });
     }
 
-    public void ReplaceAll(Dictionary<string, GameplayTuning> profiles)
+    public void SaveNpcs(NpcTuning npcs)
     {
-        lock (_gate) Persist(new(profiles));
+        lock (_gate) Persist(_profiles, npcs);
     }
 
-    private void Persist(Dictionary<string, GameplayTuning> next)
+    public void ReplaceAll(Dictionary<string, GameplayTuning> profiles, NpcTuning? npcs = null)
+    {
+        lock (_gate) Persist(new(profiles), npcs);
+    }
+
+    private void Persist(Dictionary<string, GameplayTuning> next, NpcTuning? npcs = null)
     {
         if (_store is RelationalStore rows)
-            rows.Save(db => rows.Gameplay.Stage(db, next.Select(e => new FlappyGameplay
+            rows.Save(db =>
+            {
+                if (npcs is not null)
+                {
+                    var saved = db.Set<NpcTuning>().Find(1);
+                    if (saved is null) db.Add(npcs with { }).Property<int>("Id").CurrentValue = 1;
+                    else db.Entry(saved).CurrentValues.SetValues(npcs);
+                }
+                return rows.Gameplay.Stage(db, ToRows(next));
+            });
+        else _store.Write(JsonSerializer.Serialize(new Configuration(next, npcs ?? _npcs), Json));
+        _profiles = next;
+        if (npcs is not null) _npcs = npcs;
+    }
+
+    private static IEnumerable<FlappyGameplay> ToRows(Dictionary<string, GameplayTuning> profiles)
+    {
+        foreach (var e in profiles)
+            yield return new FlappyGameplay
             {
                 Mode = e.Key,
                 StartSpeed = e.Value.StartSpeed,
@@ -166,8 +204,6 @@ public sealed class GameplaySettings
                 BirdX = e.Value.BirdX,
                 StartY = e.Value.StartY,
                 StartYspread = e.Value.StartYSpread,
-            })));
-        else _store.Write(JsonSerializer.Serialize(next, Json));
-        _profiles = next;
+            };
     }
 }

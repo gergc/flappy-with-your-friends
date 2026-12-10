@@ -1431,6 +1431,16 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         "all five tuning profiles persist independently");
 
     const string settingsRoute = "/api/admin/gameplay";
+    const string npcRoute = settingsRoute + "/npcs";
+    var overrideNpcs = NpcTuning.Default with { OneHuman = 2, MinScore = 42, MaxScore = 70, SlowReaction = 20 };
+    Check((await rando.PutAsJsonAsync(npcRoute, overrideNpcs)).StatusCode == HttpStatusCode.Forbidden &&
+        (await admin.PutAsJsonAsync(npcRoute, overrideNpcs)).IsSuccessStatusCode &&
+        new GameplaySettings(new TestSnapshot(TestFile("gameplay.json"))).Npcs == overrideNpcs,
+        "only admins can save NPC overrides beyond the default score range and they survive a restart");
+    Check((await admin.PutAsJsonAsync(npcRoute, overrideNpcs with { MinScore = 71 })).StatusCode == HttpStatusCode.BadRequest &&
+        (await admin.PutAsJsonAsync(npcRoute, overrideNpcs with { OneHuman = 4 })).StatusCode == HttpStatusCode.BadRequest &&
+        (await admin.PutAsJsonAsync(npcRoute, overrideNpcs with { FastReaction = 21 })).StatusCode == HttpStatusCode.BadRequest,
+        "NPC edits validate seats, reaction intervals and score bounds");
     var export = (await admin.GetFromJsonAsync<JsonElement>(settingsRoute)).GetProperty("modes");
     var importedModes = reloaded.ToDictionary(pair => pair.Key, pair => pair.Value);
     importedModes["easy"] = easy with { StartSpeed = 190 };
@@ -1446,6 +1456,12 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         && (await admin.PutAsJsonAsync(settingsRoute, new { modes = export })).IsSuccessStatusCode
         && new GameplaySettings(new TestSnapshot(TestFile("gameplay.json"))).Snapshot().All(pair => reloaded[pair.Key] == pair.Value),
         "settings import persists all modes together and restores a previous export");
+    Check(settings.Npcs == overrideNpcs &&
+        (await admin.PutAsJsonAsync(settingsRoute, new { modes = export, npcs = overrideNpcs with { MaxScore = 1 } })).StatusCode == HttpStatusCode.BadRequest &&
+        settings.Npcs == overrideNpcs &&
+        (await admin.PutAsJsonAsync(settingsRoute, new { modes = export, npcs = NpcTuning.Default })).IsSuccessStatusCode &&
+        new GameplaySettings(new TestSnapshot(TestFile("gameplay.json"))).Npcs == NpcTuning.Default,
+        "legacy imports preserve NPC settings and new exports can restore them with the modes");
 
     chat.Post("Matt", "keep me");
     var duplicateOne = chat.Post("Matt", "same message")!;

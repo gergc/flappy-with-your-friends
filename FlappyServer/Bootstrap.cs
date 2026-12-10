@@ -949,7 +949,9 @@ public static class Bootstrap
         app.MapGet("/api/admin/gameplay", (HttpContext ctx) =>
         {
             if (RequireAdmin(ctx, accounts) is { } denied) return denied;
-            return Results.Json(new { modes = gameplay.Snapshot(), defaults = GameplaySettings.DefaultProfiles, fields = GameplaySettings.Fields });
+            var saved = gameplay.Export();
+            return Results.Json(new { saved.Modes, saved.Npcs, defaults = GameplaySettings.DefaultProfiles, fields = GameplaySettings.Fields,
+                npcDefaults = NpcTuning.Default, npcFields = GameplaySettings.NpcFields });
         });
         app.MapPut("/api/admin/gameplay", async (HttpContext ctx) =>
         {
@@ -968,8 +970,12 @@ public static class Bootstrap
                 if (ReadTuning(mode, json, out var tuning) is { } error) return Results.BadRequest(new { error = $"{mode}: {error}" });
                 profiles.Add(mode, tuning!);
             }
-            gameplay.ReplaceAll(profiles);
-            return Results.Json(new { modes = profiles });
+            NpcTuning? npcs = null;
+            if (file.TryGetProperty("npcs", out var npcJson) && ReadNpcs(npcJson, out npcs) is { } npcError)
+                return Results.BadRequest(new { error = npcError });
+            gameplay.ReplaceAll(profiles, npcs);
+            if (npcs is not null) unranked.RefreshNpcSettings();
+            return Results.Json(gameplay.Export());
         });
         app.MapPut("/api/admin/gameplay/{mode}", async (HttpContext ctx, string mode) =>
         {
@@ -977,6 +983,13 @@ public static class Bootstrap
             JsonElement json;
             try { json = await ctx.Request.ReadFromJsonAsync<JsonElement>(); }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return Results.BadRequest(new { error = "Settings must be valid numbers." }); }
+            if (mode == "npcs")
+            {
+                if (ReadNpcs(json, out var npcs) is { } npcError) return Results.BadRequest(new { error = npcError });
+                gameplay.SaveNpcs(npcs!);
+                unranked.RefreshNpcSettings();
+                return Results.Json(npcs);
+            }
             if (ReadTuning(mode, json, out var tuning) is { } error) return Results.BadRequest(new { error });
             try { gameplay.Save(mode, tuning!); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -1145,6 +1158,25 @@ public static class Bootstrap
         try { tuning = json.Deserialize<GameplayTuning>(WebJson); }
         catch (JsonException) { return "Settings must be valid numbers."; }
         return tuning == null ? "Missing settings." : GameplaySettings.Validate(mode, tuning);
+    }
+
+    private static string? ReadNpcs(JsonElement json, out NpcTuning? tuning)
+    {
+        tuning = null;
+        if (json.ValueKind != JsonValueKind.Object || json.EnumerateObject().Count() != GameplaySettings.NpcFields.Count)
+            return "Include each NPC setting exactly once.";
+        foreach (var field in GameplaySettings.NpcFields)
+        {
+            if (!json.TryGetProperty(field.Key, out var value))
+                return $"Missing NPC setting: {field.Label}.";
+            if (field.Toggle ? value.ValueKind is not (JsonValueKind.True or JsonValueKind.False) :
+                value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int n) || n < field.Min || n > field.Max)
+                return $"Invalid value for {field.Label}.";
+        }
+        tuning = json.Deserialize<NpcTuning>(WebJson)!;
+        if (tuning.MinScore > tuning.MaxScore) return "Minimum elimination score must not exceed maximum.";
+        if (tuning.FastReaction > tuning.SlowReaction) return "Fastest reaction must not take more ticks than slowest.";
+        return null;
     }
 
     private sealed record ChatPost(string? Name, string? Text);
