@@ -23,6 +23,55 @@ namespace FlappyServer.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("FlappyCore.NpcTuning", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("AimFlapPercent")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("AimGapPercent")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("FastReaction")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MaxScore")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("MinScore")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Names")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("Pip\nWren\nSkipper\nJuniper\nPebble\nMango\nClover\nSunny\nNimbus\nPogo\nKiki\nScout");
+
+                    b.Property<int>("OneHuman")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("SlowReaction")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ThreeHumans")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TwoHumans")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("flappy_npc_settings", null, t =>
+                        {
+                            t.HasCheckConstraint("single_npc_settings", "\"Id\" = 1");
+                        });
+                });
+
             modelBuilder.Entity("FlappyServer.Persistence.Entities.AdminAuditEntry", b =>
                 {
                     b.Property<long>("Id")

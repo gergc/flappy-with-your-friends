@@ -70,6 +70,15 @@ async Task AutoFlyAsync(WsClient client, JsonElement start, int flyMs, Cancellat
     }
 }
 
+// Use a private race for tests whose fixtures specify an exact set of human racers.
+static async Task<Protocol.LobbySelection> JoinTestRace(string url, string host)
+{
+    using var http = new GameTestClient { BaseAddress = new Uri(url) };
+    var rooms = await http.GetFromJsonAsync<JsonElement>("/api/lobbies");
+    var room = rooms.GetProperty("lobbies").EnumerateArray().Single(l => l.GetProperty("host").GetString() == host);
+    return new(Id: room.GetProperty("id").GetString(), Password: "test-race");
+}
+
 // Fly two sims with the same flap script; return whether they stayed
 // bit-identical (course, score, state) for the whole run. This is exactly
 // what MP relies on: the client's local sim â€” seeded from the seed that
@@ -397,9 +406,10 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var a = new WsClient(); var b = new WsClient();
     await a.Connect(wsUrl, annCookie); await b.Connect(wsUrl, bobCookie);
 
-    await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Ann" });
+    await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = new(Mode: Protocol.Race, Password: "test-race"), Name = "Ann" });
     var aId = (await a.RecvType("joined")).GetProperty("playerId").GetInt32();
-    await b.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Bob" });
+    var annRace = await JoinTestRace(url, "Ann");
+    await b.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = annRace, Name = "Bob" });
     var bId = (await b.RecvType("joined")).GetProperty("playerId").GetInt32();
     Check(aId != bId, "joined clients get stable distinct IDs");
     var lobby0 = await a.RecvType("lobby");
@@ -429,7 +439,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     // used to hang everyone on the "round over" screen forever.
     var c = new WsClient();
     await c.Connect(wsUrl);
-    await c.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Late" });
+    await c.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = annRace, Name = "Late" });
     await c.RecvType("joined");
 
     var state = await b.RecvType("roundState");
@@ -646,15 +656,16 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var d = new WsClient(); var e = new WsClient();
     using var departingPeer = new WsClient();
     await d.Connect(wsUrl); await e.Connect(wsUrl);
-    await d.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Dana" });
+    await d.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = new(Mode: Protocol.Race, Password: "test-race"), Name = "Dana" });
     await d.RecvType("joined");
     await d.Send(new Protocol.ReadyMsg { Ready = true });
     await departingPeer.Connect(wsUrl);
-    await departingPeer.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Departing" });
+    var danaRace = await JoinTestRace(url, "Dana");
+    await departingPeer.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = danaRace, Name = "Departing" });
     await departingPeer.RecvType("joined");
     await departingPeer.Send(new Protocol.ReadyMsg { Ready = true });
     var interrupted = await d.RecvType("roundStart");
-    await e.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Eli" });
+    await e.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = danaRace, Name = "Eli" });
     await e.RecvType("joined");
     d.Dispose();
     departingPeer.Dispose();
@@ -664,7 +675,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await e.Send(new Protocol.ReadyMsg { Ready = true });
     using var replacement = new WsClient();
     await replacement.Connect(wsUrl);
-    await replacement.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Replacement" });
+    await replacement.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = danaRace, Name = "Replacement" });
     await replacement.RecvType("joined");
     await replacement.Send(new Protocol.ReadyMsg { Ready = true });
     var rd2 = await e.RecvType("roundStart", 15000);
@@ -703,12 +714,13 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var a = new WsClient();
     await a.Connect(wsUrl, cookie);
     // The join message claims a guest name; the handshake cookie must win.
-    await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Impostor" });
+    await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = new(Mode: Protocol.Race, Password: "test-race"), Name = "Impostor" });
     await a.RecvType("joined");
     await a.Send(new Protocol.ReadyMsg { Ready = true });
     using var wing = new WsClient();
     await wing.Connect(wsUrl);
-    await wing.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "MpAce" });
+    var mpaceRace = await JoinTestRace(url, "MpAce");
+    await wing.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = mpaceRace, Name = "MpAce" });
     await wing.RecvType("joined");
     await wing.Send(new Protocol.ReadyMsg { Ready = true });
     var ra = await a.RecvType("roundStart");
@@ -768,12 +780,13 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 
     var spec = new WsClient();
     await spec.Connect(wsUrl);
-    await spec.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Spec" });
+    await spec.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = new(Mode: Protocol.Race, Password: "test-race"), Name = "Spec" });
     await spec.RecvType("joined");
 
     var pilot = new WsClient();
     await pilot.Connect(wsUrl);
-    await pilot.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Pilot" });
+    var specRace = await JoinTestRace(url, "Spec");
+    await pilot.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = specRace, Name = "Pilot" });
     await pilot.RecvType("joined");
 
     // Spec opts into the spectator slot (the waiting room's "Spectate"
@@ -784,7 +797,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await pilot.Send(new Protocol.ReadyMsg { Ready = true });
     using var wing = new WsClient();
     await wing.Connect(wsUrl);
-    await wing.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Wing" });
+    await wing.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = specRace, Name = "Wing" });
     await wing.RecvType("joined");
     await wing.Send(new Protocol.ReadyMsg { Ready = true });
     var rs1 = await pilot.RecvType("roundStart", 15000);
@@ -799,7 +812,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await Task.Delay(900);
     var joiner = new WsClient();
     await joiner.Connect(wsUrl);
-    await joiner.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Late2" });
+    await joiner.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = specRace, Name = "Late2" });
     await joiner.RecvType("joined");
     var lobbyJ = await joiner.RecvType("lobby", 5000);
     var lateMe = lobbyJ.GetProperty("players").EnumerateArray()
@@ -964,14 +977,15 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     // Matt (signed in via the handshake cookie) joins alone: an "empty" lobby.
     var admin = new WsClient();
     await admin.Connect(wsUrl, cookie);
-    await admin.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Matt" });
+    await admin.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = new(Mode: Protocol.Race, Password: "test-race"), Name = "Matt" });
     await admin.RecvType("joined");
     await admin.RecvType("lobby");
 
     // A non-admin peer, joined and NOT ready.
     var norm = new WsClient();
     await norm.Connect(wsUrl);
-    await norm.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Norm" });
+    var mattRace = await JoinTestRace(url, "Matt");
+    await norm.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = mattRace, Name = "Norm" });
     await norm.RecvType("joined");
     var crownLobby = await norm.RecvType("lobby");
     Check(crownLobby.GetProperty("players").EnumerateArray().All(p =>
@@ -987,7 +1001,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     // never see a timeout.
     var obs = new WsClient();
     await obs.Connect(wsUrl);
-    await obs.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Obs" });
+    await obs.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = mattRace, Name = "Obs" });
     await obs.RecvType("joined");
     await norm.Send(new Protocol.AdminStartMsg());
     await admin.Send(new Protocol.ReadyMsg { Ready = true });
@@ -1417,6 +1431,16 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         "all five tuning profiles persist independently");
 
     const string settingsRoute = "/api/admin/gameplay";
+    const string npcRoute = settingsRoute + "/npcs";
+    var overrideNpcs = NpcTuning.Default with { OneHuman = 2, MinScore = 42, MaxScore = 70, SlowReaction = 20 };
+    Check((await rando.PutAsJsonAsync(npcRoute, overrideNpcs)).StatusCode == HttpStatusCode.Forbidden &&
+        (await admin.PutAsJsonAsync(npcRoute, overrideNpcs)).IsSuccessStatusCode &&
+        new GameplaySettings(new TestSnapshot(TestFile("gameplay.json"))).Npcs == overrideNpcs,
+        "only admins can save NPC overrides beyond the default score range and they survive a restart");
+    Check((await admin.PutAsJsonAsync(npcRoute, overrideNpcs with { MinScore = 71 })).StatusCode == HttpStatusCode.BadRequest &&
+        (await admin.PutAsJsonAsync(npcRoute, overrideNpcs with { OneHuman = 4 })).StatusCode == HttpStatusCode.BadRequest &&
+        (await admin.PutAsJsonAsync(npcRoute, overrideNpcs with { FastReaction = 21 })).StatusCode == HttpStatusCode.BadRequest,
+        "NPC edits validate seats, reaction intervals and score bounds");
     var export = (await admin.GetFromJsonAsync<JsonElement>(settingsRoute)).GetProperty("modes");
     var importedModes = reloaded.ToDictionary(pair => pair.Key, pair => pair.Value);
     importedModes["easy"] = easy with { StartSpeed = 190 };
@@ -1432,6 +1456,12 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         && (await admin.PutAsJsonAsync(settingsRoute, new { modes = export })).IsSuccessStatusCode
         && new GameplaySettings(new TestSnapshot(TestFile("gameplay.json"))).Snapshot().All(pair => reloaded[pair.Key] == pair.Value),
         "settings import persists all modes together and restores a previous export");
+    Check(settings.Npcs == overrideNpcs &&
+        (await admin.PutAsJsonAsync(settingsRoute, new { modes = export, npcs = overrideNpcs with { MaxScore = 1 } })).StatusCode == HttpStatusCode.BadRequest &&
+        settings.Npcs == overrideNpcs &&
+        (await admin.PutAsJsonAsync(settingsRoute, new { modes = export, npcs = NpcTuning.Default })).IsSuccessStatusCode &&
+        new GameplaySettings(new TestSnapshot(TestFile("gameplay.json"))).Npcs == NpcTuning.Default,
+        "legacy imports preserve NPC settings and new exports can restore them with the modes");
 
     chat.Post("Matt", "keep me");
     var duplicateOne = chat.Post("Matt", "same message")!;
@@ -1528,7 +1558,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 
     using var a = new WsClient();
     await a.Connect(wsUrl);
-    await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Pinger" });
+    await a.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = new(Mode: Protocol.Race, Password: "test-race"), Name = "Pinger" });
     await a.RecvType("joined");
     await a.Send(new Protocol.PingMsg { T = 42 });
     var pong = await a.RecvType("pong");
@@ -1539,7 +1569,8 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await a.Send(new Protocol.ReadyMsg { Ready = true });
     using var peer = new WsClient();
     await peer.Connect(wsUrl);
-    await peer.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Peer" });
+    var pingerRace = await JoinTestRace(url, "Pinger");
+    await peer.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Lobby = pingerRace, Name = "Peer" });
     await peer.RecvType("joined");
     await peer.Send(new Protocol.ReadyMsg { Ready = true });
     var rs = await a.RecvType("roundStart");
@@ -1571,6 +1602,7 @@ await MultiplayerTimingTests.CheckRanked(Check);
 await MatchmakingTests.Check(Check);
 await MediumAuditTests.Solo(Check);
 await UnrankedLobbyTests.Check(Check);
+await QuickPlayNpcTests.Check(Check);
 
 {
     var fixedCourse = new GameSim(19) { FixedDifficulty = true, Spectate = true };

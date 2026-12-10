@@ -80,13 +80,6 @@ function drawGhostLabel(ctx, gh) {
   ctx.font = 'bold 11px "Segoe UI", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillText(gh.Name + (gh.Dead ? ' ✕' : ''), gh.ScreenX, gh.Y - 20);
-  if (gh.Leader) {
-    // Crown the current leader so spectating players know who they're watching.
-    ctx.globalAlpha = 1;
-    ctx.fillStyle = '#ffd23e';
-    ctx.font = 'bold 13px "Segoe UI", sans-serif';
-    ctx.fillText('★ LEADER', gh.ScreenX, gh.Y - 34);
-  }
   ctx.restore();
 }
 

@@ -1103,8 +1103,13 @@ test('browser predictor matches a live C# server through asymmetric latency and 
       const m = JSON.parse(event.data);
       if (m.type === 'roundState') peerCheckpoints.set(checkpointKey(m), m.players);
     };
-    socket.send(JSON.stringify({ type: 'join', name: 'Pilot', version: MULTIPLAYER_VERSION, build }));
-    peer.send(JSON.stringify({ type: 'join', name: 'Wing', version: MULTIPLAYER_VERSION, build }));
+    const password = 'prediction-test';
+    socket.send(JSON.stringify({ type: 'join', name: 'Pilot', version: MULTIPLAYER_VERSION, build,
+      lobby: { mode: 'race', password } }));
+    await once(socket, 'message');
+    const rooms = await (await fetch(url + '/api/lobbies', { headers: { 'X-Flappy-Build': stamp } })).json();
+    peer.send(JSON.stringify({ type: 'join', name: 'Wing', version: MULTIPLAYER_VERSION, build,
+      lobby: { id: rooms.lobbies[0].id, password } }));
     await once(peer, 'message');
 
     const probes = new Map();

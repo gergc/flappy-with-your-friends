@@ -1174,6 +1174,10 @@ function sortLivePlayers(players) {
   });
 }
 
+function raceDisplayName(player) {
+  return player.isNpc ? player.name + ' [BOT]' : player.name;
+}
+
 function renderPlayerList(ul, players) {
   const sorted = sortLivePlayers(players);
   let rows = ul._rows;
@@ -1190,8 +1194,10 @@ function renderPlayerList(ul, players) {
       li._bird.className = 'bird';
       li._name = document.createElement('span');
       li._name.className = 'name';
-      li._name.title = 'View profile';
-      li._name.addEventListener('click', () => openProfile(li._pname || ''));
+      if (!p.isNpc) {
+        li._name.title = 'View profile';
+        li._name.addEventListener('click', () => openProfile(li._pname || ''));
+      }
       li._lvl = document.createElement('span');
       li._lvl.className = 'lvl';
       li._score = document.createElement('span');
@@ -1213,7 +1219,7 @@ function renderPlayerList(ul, players) {
     li.classList.toggle('me', p.playerId === myPlayerId);
     li.classList.toggle('dead', !!p.finished);
     li._pname = p.name;
-    setPlayerName(li._name, p.name, p.admin);
+    setPlayerName(li._name, raceDisplayName(p), p.admin);
     li._lvl.textContent = p.level != null ? 'Lv ' + p.level : '';
     li._lvl.hidden = p.level == null;
     li._score.textContent = round?.team?.playerIds.includes(p.playerId)
@@ -1236,10 +1242,10 @@ function renderReadyupPlayers(players, wrap = $('readyup-players')) {
     const c = cvs.getContext('2d');
     c.setTransform(2, 0, 0, 2, 44, 52);           // world units -> backing px
     drawBirdSprite(c, p.skin || 'default', p.admin, p.accessories);
-    const canOpenProfile = !rankedTrack || !!adminObserverId;
+    const canOpenProfile = !p.isNpc && (!rankedTrack || !!adminObserverId);
     const name = document.createElement(canOpenProfile ? 'button' : 'span');
     name.className = 'ru-name';
-    setPlayerName(name, p.name, p.admin);
+    setPlayerName(name, raceDisplayName(p), p.admin);
     if (canOpenProfile) {
       name.type = 'button';
       name.title = 'View ' + p.name + "'s profile";
@@ -1247,7 +1253,7 @@ function renderReadyupPlayers(players, wrap = $('readyup-players')) {
     }
     const lvl = document.createElement('div');
     lvl.className = 'ru-level';
-    lvl.textContent = p.level != null ? 'Level ' + p.level : 'Guest';
+    lvl.textContent = p.isNpc ? 'Computer' : p.level != null ? 'Level ' + p.level : 'Guest';
     // Competitive track: the player's bird rank + rating under the level.
     const rank = document.createElement('div');
     rank.className = 'ru-level ru-rankbird';
@@ -1437,12 +1443,14 @@ function renderResults(standings, forfeitedPlayerId, rankedRecord) {
     rank.textContent = '#' + (i + 1);
     const name = document.createElement('div');
     name.className = 'ru-name';
-    setPlayerName(name, s.name, s.admin);
-    name.title = 'View ' + s.name + "'s profile";
-    name.addEventListener('click', () => openProfile(s.name));
+    setPlayerName(name, raceDisplayName(s), s.admin);
+    if (!s.isNpc) {
+      name.title = 'View ' + s.name + "'s profile";
+      name.addEventListener('click', () => openProfile(s.name));
+    }
     const lvl = document.createElement('div');
     lvl.className = 'ru-level';
-    lvl.textContent = s.level != null ? 'Level ' + s.level : 'Guest';
+    lvl.textContent = s.isNpc ? 'Computer' : s.level != null ? 'Level ' + s.level : 'Guest';
     const score = document.createElement('div');
     score.className = 'ru-score';
     score.textContent = forfeitedPlayerId == null
@@ -1909,7 +1917,7 @@ function loop(now) {
   else if (mp && watching && $('results').hidden) {
     const hint = mySpectating && !adminObserverId ? ' · Select “Join next game” to fly the next round' : '';
     overlay = leader?.admin ? ['Spectating ', leader.name, '…' + hint]
-      : (leader ? `Spectating ${leader.name}…` : 'Spectating') + hint;
+      : (leader ? `Spectating ${raceDisplayName(leader)}…` : 'Spectating') + hint;
   }
   else if (solo?.status === 'connecting') overlay = 'Connecting to solo run…';
   else if (round?.endurance && showConfirmedDeath) overlay = 'Team run ended';
@@ -1937,8 +1945,8 @@ function loop(now) {
         }
       }
       ghostList.push({
-        Name: g.name, Y: pos.y, Angle: pos.angle, Dead: pos.dead, ScreenX: pos.x - camPan,
-        Leader: g === leader, Skin: g.skin, Admin: g.admin,
+        Name: raceDisplayName(g), Y: pos.y, Angle: pos.angle, Dead: pos.dead, ScreenX: pos.x - camPan,
+        Skin: g.skin, Admin: g.admin,
         Accessories: g.accessories,
         Wing: !reducedMotion && !pos.dead ? wingBeat(remoteFrame, ghostFlapFrame(g, remoteFrame)) : 0,
       });
