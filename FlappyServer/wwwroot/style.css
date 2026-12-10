@@ -680,6 +680,9 @@ button.stat-plate:disabled { cursor: default; }
 #admin-games-list p, #admin-games-status { margin-top: 5px; font-size: 14px; }
 .admin-game-players { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
 .admin-game-players li { background: #e6f5f6; border-radius: 7px; padding: 3px 8px; font-size: 13px; overflow-wrap: anywhere; }
+#admin-online-users-list li { padding: 0; }
+#admin-online-users-list button { display: block; border: 1px solid #95b8ba; border-radius: 7px;
+  background: #edf8f7; padding: 6px 12px; font: inherit; font-weight: 700; }
 #admin-search-name { width: 100%; }
 #admin-user-list { display: grid; gap: 4px; margin-block: 12px; list-style: none; }
 #admin-user-list button {
@@ -706,7 +709,18 @@ button.stat-plate:disabled { cursor: default; }
 .admin-scores { margin-top: 12px; }
 .admin-scores p { font-size: 13px; }
 .admin-score-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 120px), 1fr)); gap: 9px; }
-#admin-user-form .admin-actions .admin-danger { margin-inline-start: auto; }
+.admin-user-actions { display: flex; justify-content: flex-end; gap: 8px; margin-bottom: 8px; }
+#admin-ranked-history { display: grid; gap: 10px; }
+#admin-loadout { margin-bottom: 12px; }
+#admin-owned-items { display: grid; gap: 5px; margin-top: 6px; }
+#admin-owned-items input { margin-inline-end: 5px; }
+@media (min-width: 950px) {
+  .admin-shell:has(#admin-users:not([hidden])) { width: min(100%, 1340px); }
+  .admin-users { grid-template-columns: minmax(190px, .75fr) minmax(340px, 1.35fr) minmax(245px, 1fr); }
+}
+@media (min-width: 681px) and (max-width: 949px) {
+  #admin-users > .admin-card:first-child { grid-column: 1 / -1; }
+}
 @media (max-width: 680px) {
   .admin-users { grid-template-columns: minmax(0, 1fr); }
 }

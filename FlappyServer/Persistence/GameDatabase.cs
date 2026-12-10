@@ -24,7 +24,7 @@ internal sealed class GameDatabase : IDisposable
             try
             {
                 var result = operation();
-                if (rollbackRequired) throw new IOException("A database write failed during the account rename.");
+                if (rollbackRequired) throw new IOException("A database write failed during the account update.");
                 tx.Commit();
                 return result;
             }

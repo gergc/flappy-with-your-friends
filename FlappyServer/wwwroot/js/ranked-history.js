@@ -17,7 +17,7 @@ export function createRankedHistory(panel, endpoint) {
     button.textContent = label;
   }
   controls.append(previous, pageLabel, next);
-  panel.append(heading, status, matches, controls);
+  panel.append(heading, controls, status, matches);
 
   const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   const elo = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 });

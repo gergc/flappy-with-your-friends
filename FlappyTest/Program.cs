@@ -1021,6 +1021,45 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         (await member.GetAsync("/api/admin/gameplay")).StatusCode == HttpStatusCode.Forbidden &&
         (await member.PutAsJsonAsync("/api/admin/users", new { name = "Example/User", grantAdmin = true, accessories = BirdAccessory.Bacon | BirdAccessory.Coffee }))
             .StatusCode == HttpStatusCode.Forbidden, "non-admins cannot list or edit accounts");
+    const string selectionRoute = "/api/admin/users/profile?name=Player01";
+    var appearanceEdit = new { name = "Player01", accessories = 0, appearance = new {
+        skin = "goose", slots = new { head = "cloud-cap", theme = "night-flight" },
+        ownership = new Dictionary<string, bool> { ["flight-goggles"] = true }
+    } };
+    Check((await member.GetAsync(selectionRoute)).StatusCode == HttpStatusCode.Forbidden &&
+        (await member.PutAsJsonAsync("/api/admin/users", appearanceEdit)).StatusCode == HttpStatusCode.Forbidden,
+        "only admins may inspect or override another player's loadout");
+    var priorLook = await admin.GetFromJsonAsync<Accounts.Profile>(selectionRoute);
+    var lookResult = await admin.PutAsJsonAsync("/api/admin/users", appearanceEdit);
+    var newLook = await admin.GetFromJsonAsync<Accounts.Profile>(selectionRoute);
+    Check(lookResult.IsSuccessStatusCode && newLook is { Skin: "goose", Wallet.Theme: "night-flight" }
+        && newLook.Xp == priorLook!.Xp && newLook.Wallet.Coins == priorLook.Wallet!.Coins
+        && newLook.Wallet.Equipped.HasFlag(BirdAccessory.CloudCap)
+        && new[] { "cloud-cap", "night-flight", "flight-goggles" }.All(newLook.Wallet.Owned.Contains),
+        "admin loadout grants, equips and overrides level without spending coins or XP");
+    Check((await admin.PutAsJsonAsync("/api/admin/users", new { name = "Player01", accessories = 0, xp = 222,
+        appearance = new { slots = new { head = "night-flight" } } })).StatusCode == HttpStatusCode.BadRequest
+        && accounts.GetProfile("Player01")!.Xp == priorLook!.Xp, "wrong-slot loadout rejects the whole edit");
+    var revoke = await admin.PutAsJsonAsync("/api/admin/users", new { name = "Player01", accessories = 0, xp = 5,
+        appearance = new { ownership = new Dictionary<string, bool> { ["cloud-cap"] = false, ["night-flight"] = false } } });
+    var recoveredLook = new Accounts(new TestSnapshot(TestFile("accounts.json"))).GetAdminProfile("Player01");
+    Check(revoke.IsSuccessStatusCode && recoveredLook is { Skin: "goose", Wallet.Theme: "classic" }
+        && !recoveredLook.Wallet.Equipped.HasFlag(BirdAccessory.CloudCap)
+        && recoveredLook.Wallet.Owned.SequenceEqual(new[] { "flight-goggles" }),
+        "revoking selected items persists, clears the slots and preserves unrelated loadout overrides");
+    var combined = new { name = "Player01", newName = "Edited01", xp = 42, accessories = 0,
+        rating = 1723, scores = new { easy = 77, race = 31 } };
+    Check((await member.PutAsJsonAsync("/api/admin/users", combined)).StatusCode == HttpStatusCode.Forbidden &&
+        (await admin.PutAsJsonAsync("/api/admin/users", new { combined.name, combined.newName, combined.xp,
+            combined.accessories, combined.rating, scores = new { easy = -1 } })).StatusCode == HttpStatusCode.BadRequest &&
+        accounts.GetProfile("Player01")!.Xp == 5 && accounts.GetProfile("Edited01") == null,
+        "unified save validates all fields before changing the account");
+    var combinedResponse = await admin.PutAsJsonAsync("/api/admin/users", combined);
+    var partial = await admin.PutAsJsonAsync("/api/admin/users", new { name = "Edited01", accessories = 0, scores = new { easy = (int?)null } });
+    var board = await admin.GetFromJsonAsync<JsonElement>("/api/admin/users/scores?name=Edited01");
+    Check(combinedResponse.IsSuccessStatusCode && partial.IsSuccessStatusCode && accounts.GetProfile("Edited01")?.Xp == 42
+        && board.GetProperty("easy").ValueKind == JsonValueKind.Null && board.GetProperty("race").GetInt32() == 31
+        && board.GetProperty("rating").GetInt32() == 1723, "unified save renames and edits Elo and scores, preserving omitted boards");
     const string publicHistory = "/api/profile/ranked-history?name=example%2Fuser";
     const string adminHistory = "/api/admin/users/ranked-history?name=example%2Fuser";
     const string historyPrivacy = "/api/settings/me/ranked-history";
@@ -1152,6 +1191,21 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
             "score editing is admin-only");
     Check((await admin.GetAsync(scoreRoute + "?name=Ghost+Player")).StatusCode == HttpStatusCode.NotFound,
         "score editing only knows registered accounts");
+    const string ratingRoute = "/api/admin/users/rating";
+    var ratingEdit = new { name = memberName, rating = 1777 };
+    var stateBeforeEdit = ranked.Get(memberName);
+    int gamesBeforeEdit = ranked.Games(memberName);
+    var editorScores = await admin.GetFromJsonAsync<JsonElement>(scoreRoute + "?name=" + Uri.EscapeDataString(memberName));
+    Check(editorScores.GetProperty("rating").GetDouble() == Math.Floor(stateBeforeEdit.Rating),
+        "the admin editor reads whole Elo");
+    Check((await admin.PutAsJsonAsync(ratingRoute, new { name = memberName, rating = 1777.5 })).StatusCode == HttpStatusCode.BadRequest
+        && ranked.Get(memberName) == stateBeforeEdit, "a fractional admin Elo edit is rejected without changing the rating");
+    Check((await rando.PutAsJsonAsync(ratingRoute, ratingEdit)).StatusCode == HttpStatusCode.Forbidden
+        && (await admin.PutAsJsonAsync(ratingRoute, new { name = memberName, rating = -1 })).StatusCode == HttpStatusCode.BadRequest,
+        "only admins can set a valid competitive rating");
+    Check((await admin.PutAsJsonAsync(ratingRoute, ratingEdit)).IsSuccessStatusCode
+        && ranked.Get(memberName) == (stateBeforeEdit with { Rating = 1777 })
+        && ranked.Games(memberName) == gamesBeforeEdit, "an admin Elo edit preserves games, rating deviation, and volatility");
     var setScores = await admin.PutAsJsonAsync(scoreRoute, new { name = editedUser, easy = 120, hard = 340, race = 56 });
     var scoreDoc = await setScores.Content.ReadFromJsonAsync<JsonElement>();
     Check(setScores.IsSuccessStatusCode && scoreDoc.GetProperty("easy").GetInt32() == 120 &&

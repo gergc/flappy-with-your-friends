@@ -20,6 +20,30 @@ internal static class RoundWrites
         return best;
     }
 
+    private static void LockRating(FlappyDbContext db, string name) =>
+        db.Database.ExecuteSqlInterpolated($"SELECT pg_advisory_xact_lock(hashtextextended({name}, 317))");
+
+    private static FlappyRating RatingForUpdate(FlappyDbContext db, string name) =>
+        db.FlappyRatings.Find(name) ?? db.FlappyRatings.Add(new FlappyRating
+        {
+            Name = name,
+            Rating = Glicko2State.DefaultRating,
+            Rd = Glicko2State.DefaultRd,
+            Vol = Glicko2State.DefaultVol
+        }).Entity;
+
+    internal static FlappyRating SetRating(FlappyDbContext db, string name, double value)
+    {
+        using var tx = db.Database.CurrentTransaction == null ? db.Database.BeginTransaction() : null;
+        LockRating(db, name);
+        var row = RatingForUpdate(db, name);
+        row.Rating = value;
+        db.Database.ExecuteSqlRaw("INSERT INTO flappy_store_state(name) VALUES ('Ratings') ON CONFLICT DO NOTHING");
+        db.SaveChanges();
+        tx?.Commit();
+        return row;
+    }
+
     internal sealed record DuelResult(FlappyRating First, FlappyRating Second, Ratings.Update One, Ratings.Update Two);
 
     internal static DuelResult? Duel(FlappyDbContext db, Guid id, string first, string second, Ratings.DuelOutcome outcome)
@@ -27,17 +51,10 @@ internal static class RoundWrites
         using var tx = db.Database.BeginTransaction();
         // Finalizations involving the same player must read the last committed rating in order.
         foreach (var name in new[] { first, second }.Order(StringComparer.Ordinal))
-            db.Database.ExecuteSqlInterpolated($"SELECT pg_advisory_xact_lock(hashtextextended({name}, 317))");
+            LockRating(db, name);
         if (db.FlappyRankedDuels.Any(d => d.Id == id)) return null;
-        FlappyRating Find(string name) => db.FlappyRatings.Find(name) ?? db.FlappyRatings.Add(new FlappyRating
-        {
-            Name = name,
-            Rating = Glicko2State.DefaultRating,
-            Rd = Glicko2State.DefaultRd,
-            Vol = Glicko2State.DefaultVol
-        }).Entity;
-        var a = Find(first);
-        var b = Find(second);
+        var a = RatingForUpdate(db, first);
+        var b = RatingForUpdate(db, second);
         var score = Ratings.ScoreFor(outcome);
         var beforeA = new Glicko2State(a.Rating, a.Rd, a.Vol);
         var beforeB = new Glicko2State(b.Rating, b.Rd, b.Vol);

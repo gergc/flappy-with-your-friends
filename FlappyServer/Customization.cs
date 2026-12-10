@@ -23,5 +23,24 @@ public static class Customization
         new("night-flight", "Night Flight", "theme", 800),
     ];
 
+    public sealed record AdminEdit(string? Skin, Dictionary<string, string?>? Slots, Dictionary<string, bool>? Ownership)
+    {
+        public string? Validate()
+        {
+            if (Skin != null && Skins.Find(Skin) == null) return "Unknown bird skin.";
+            foreach (var (id, _) in Ownership ?? [])
+                if (Find(id) is not { Price: > 0 }) return "Choose a shop item to grant or remove.";
+            foreach (var (slot, id) in Slots ?? [])
+            {
+                if (!Items.Any(item => item.Slot == slot)) return "Unknown customization slot.";
+                if (id == null && slot != "theme") continue;
+                if (Find(id) is not { } item || item.Slot != slot) return "Choose an item from the correct slot.";
+                if (Ownership?.TryGetValue(item.Id, out var granted) == true && !granted)
+                    return "An equipped item must be owned.";
+            }
+            return null;
+        }
+    }
+
     public static Item? Find(string? id) => Items.FirstOrDefault(item => item.Id == id);
 }

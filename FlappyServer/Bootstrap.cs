@@ -563,6 +563,13 @@ public static class Bootstrap
             return Results.Json(accounts.FindUsers(q, page ?? 1));
         });
 
+        app.MapGet("/api/admin/users/profile", (HttpContext ctx, string? name) =>
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            ctx.Response.Headers.CacheControl = "no-store";
+            return accounts.GetAdminProfile(name) is { } profile ? Results.Json(profile) : Results.NotFound();
+        });
+
         app.MapGet("/api/admin/online-users", (HttpContext ctx) =>
         {
             if (RequireAdmin(ctx, accounts) is { } denied) return denied;
@@ -616,65 +623,73 @@ public static class Bootstrap
                 return Results.BadRequest(new { error = "Choose accessories from the available options." });
             if (edit.Xp is < 0 or > Accounts.MaxEditableXp)
                 return Results.BadRequest(new { error = "Enter a whole XP total between 0 and 9,007,199,254,740,991." });
-            var name = edit.Name;
-            if (edit.NewName is { } requested && !string.Equals(requested.Trim(), (name ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
-            {
-                var original = accounts.GetProfile(name)?.Name ?? name;
-                (Accounts.Profile? Profile, string? Error) Rename()
-                {
-                    var result = accounts.RenameUser(original, requested);
-                    if (result.Profile is not { } profile || string.Equals(original, profile.Name, StringComparison.OrdinalIgnoreCase))
-                        return result;
-                    leaderboard.Rename(original!, profile.Name);
-                    chat.RenameAuthor(original!, profile.Name);
-                    settings.Rename(original!, profile.Name);
-                    ratings.Rename(original!, profile.Name);
-                    stats.RenameUser(original!, profile.Name);
-                    stats.Flush(requireSuccess: true);
-                    return result;
-                }
+            if (edit.Appearance?.Validate() is { } invalid) return Results.BadRequest(new { error = invalid });
+            if (edit.Rating is < 0 or > 4000) return Results.BadRequest(new { error = "Elo must be between 0 and 4000." });
+            if (edit.Scores?.Any(pair => !EditableBoards.ContainsKey(pair.Key) || pair.Value is < 0 or > Leaderboard.MaxScore) == true)
+                return Results.BadRequest(new { error = "Invalid leaderboard or score." });
 
-                // Leaderboard filters can acquire the account lock. Keep that ordering here.
-                lock (leaderboard.SyncRoot)
-                lock (chat.SyncRoot)
-                lock (settings.SyncRoot)
-                lock (ratings.SyncRoot)
-                lock (stats.SyncRoot)
-                lock (stats.CounterGate)
-                lock (accounts.SyncRoot)
+            var rename = edit.NewName != null && !string.Equals(edit.NewName.Trim(), edit.Name?.Trim(), StringComparison.OrdinalIgnoreCase);
+            (Accounts.Profile? Profile, string? Error) Apply()
+            {
+                var original = accounts.GetProfile(edit.Name);
+                if (original is null) return (null, null);
+                var name = original.Name;
+                if (rename)
                 {
-                    var database = accounts.Database;
-                    if (database != null) stats.Flush(requireSuccess: true);
-                    try
+                    var result = accounts.RenameUser(name, edit.NewName);
+                    if (result.Profile == null) return result;
+                    var next = result.Profile.Name;
+                    leaderboard.Rename(name, next);
+                    chat.RenameAuthor(name, next);
+                    settings.Rename(name, next);
+                    ratings.Rename(name, next);
+                    stats.RenameUser(name, next);
+                    stats.Flush(requireSuccess: true);
+                    name = next;
+                }
+                var updated = accounts.UpdateUser(name, edit.GrantAdmin, accessories, edit.Xp, edit.Appearance);
+                if (edit.Rating is int rating) ratings.SetRating(name, rating);
+                foreach (var (board, score) in edit.Scores ?? [])
+                    leaderboard.SetScore(name, score, EditableBoards[board]);
+                return (updated, null);
+            }
+
+            Accounts.Profile? updated;
+            // Use the rename lock order so a single save can change the name, scores and rating together.
+            lock (leaderboard.SyncRoot)
+            lock (chat.SyncRoot)
+            lock (settings.SyncRoot)
+            lock (ratings.SyncRoot)
+            lock (stats.SyncRoot)
+            lock (stats.CounterGate)
+            lock (accounts.SyncRoot)
+            {
+                var database = accounts.Database;
+                if (rename && database != null) stats.Flush(requireSuccess: true);
+                try
+                {
+                    var result = database == null ? Apply() : database.Atomic(Apply);
+                    if (result.Error != null) return Results.BadRequest(new { error = result.Error });
+                    updated = result.Profile;
+                }
+                catch when (database != null)
+                {
+                    accounts.ReloadAfterRollback();
+                    leaderboard.ReloadAfterRollback();
+                    ratings.ReloadAfterRollback();
+                    if (rename)
                     {
-                        var renamed = database == null ? Rename() : database.Atomic(Rename);
-                        if (renamed.Profile == null) return Results.BadRequest(new { error = renamed.Error });
-                        name = renamed.Profile.Name;
-                    }
-                    catch when (database != null)
-                    {
-                        accounts.ReloadAfterRollback();
-                        leaderboard.ReloadAfterRollback();
                         chat.ReloadAfterRollback();
                         settings.ReloadAfterRollback();
-                        ratings.ReloadAfterRollback();
                         stats.ReloadAfterRollback();
-                        return Results.Problem("Could not commit the account rename.");
                     }
+                    return Results.Problem("Could not save changes to the account.");
                 }
             }
-            try
-            {
-                var updated = accounts.UpdateUser(name, edit.GrantAdmin, accessories, edit.Xp);
-                if (updated is null) return Results.NotFound();
-                unranked.RefreshAppearance(updated.Name);
-                matchmaker.RefreshAppearance(updated.Name);
-                return Results.Json(updated);
-            }
-            catch (IOException)
-            {
-                return Results.Problem("Could not save changes to the account.");
-            }
+            if (updated == null) return Results.NotFound();
+            unranked.RefreshAppearance(updated.Name);
+            matchmaker.RefreshAppearance(updated.Name);
+            return Results.Json(updated);
         });
 
         // ---- admin menu: edit a player's leaderboard scores ----
@@ -688,7 +703,26 @@ public static class Bootstrap
             var profile = accounts.GetProfile(name);
             if (profile is null) return Results.NotFound(new { error = "No account with that name." });
             ctx.Response.Headers.CacheControl = "no-store";
-            return Results.Json(ScoreView(profile.Name, leaderboard));
+            return Results.Json(ScoreView(profile.Name, leaderboard, ratings));
+        });
+
+        app.MapPut("/api/admin/users/rating", async (HttpContext ctx) =>
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            RatingEdit? edit;
+            try { edit = await ctx.Request.ReadFromJsonAsync<RatingEdit>(); }
+            catch { return Results.BadRequest(); }
+            if (edit?.Rating is not { } value || !double.IsFinite(value) || value is < 0 or > 4000 || Math.Truncate(value) != value)
+                return Results.BadRequest(new { error = "Enter a whole Elo rating from 0 to 4000." });
+            string name;
+            lock (ratings.SyncRoot)
+            {
+                if (accounts.GetProfile(edit.Name) is not { } profile) return Results.NotFound();
+                name = profile.Name;
+                ratings.SetRating(name, value);
+            }
+            matchmaker.RefreshAppearance(name);
+            return Results.Json(new { rating = value });
         });
 
         app.MapPut("/api/admin/users/scores", async (HttpContext ctx) =>
@@ -704,7 +738,7 @@ public static class Bootstrap
             leaderboard.SetScore(profile.Name, edit.Easy, Leaderboard.ScoreMode.SinglePlayerEasy);
             leaderboard.SetScore(profile.Name, edit.Hard, Leaderboard.ScoreMode.SinglePlayerHard);
             leaderboard.SetScore(profile.Name, edit.Race, Leaderboard.ScoreMode.Multiplayer);
-            return Results.Json(ScoreView(profile.Name, leaderboard));
+            return Results.Json(ScoreView(profile.Name, leaderboard, ratings));
         });
 
         // ---- admin menu: ban / unban ----
@@ -875,9 +909,10 @@ public static class Bootstrap
 
     /// <summary>One player's editable best scores: null per board when they
     /// have no entry (the admin score editor reads and writes these).</summary>
-    private static object ScoreView(string name, Leaderboard leaderboard) => new
+    private static object ScoreView(string name, Leaderboard leaderboard, Ratings ratings) => new
     {
         name,
+        rating = Math.Floor(ratings.Get(name).Rating),
         easy = leaderboard.Best(name, Leaderboard.ScoreMode.SinglePlayerEasy)?.Score,
         hard = leaderboard.Best(name, Leaderboard.ScoreMode.SinglePlayerHard)?.Score,
         race = leaderboard.Best(name, Leaderboard.ScoreMode.Multiplayer)?.Score,
@@ -889,7 +924,14 @@ public static class Bootstrap
     private sealed record SkinPost(string? Skin);
     private sealed record CustomizationPost(string? Item, string? Action);
     private sealed record AdminPost(string? Name);
-    private sealed record UserEdit(string? Name, bool GrantAdmin, BirdAccessory? Accessories, long? Xp = null, string? NewName = null);
+    private sealed record UserEdit(string? Name, bool GrantAdmin, BirdAccessory? Accessories, long? Xp = null, string? NewName = null, Customization.AdminEdit? Appearance = null, int? Rating = null, Dictionary<string, int?>? Scores = null);
+    private sealed record RatingEdit(string? Name, double? Rating);
+    private static readonly Dictionary<string, Leaderboard.ScoreMode> EditableBoards = new()
+    {
+        ["easy"] = Leaderboard.ScoreMode.SinglePlayerEasy,
+        ["hard"] = Leaderboard.ScoreMode.SinglePlayerHard,
+        ["race"] = Leaderboard.ScoreMode.Multiplayer,
+    };
     private sealed record ScoreEdit(string? Name, int? Easy, int? Hard, int? Race);
     private sealed record BanPost(string? Name, bool Banned);
 }
