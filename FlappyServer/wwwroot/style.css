@@ -1089,16 +1089,13 @@ form.has-edits .admin-save-group button { border-color: #962226; background: #a7
 .lb-value { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .lb-value small { display: block; font-weight: 500; }
 
-/* ---------- narrow screens: roster becomes a bottom strip ---------- */
+/* Keep the full playfield on phones, including short landscape viewports. */
+@media (max-width: 719px), (pointer: coarse) and (orientation: landscape) and (max-height: 480px) {
+  #sidebar { display: none; }
+}
 @media (max-width: 719px) {
   #game { flex-direction: column; }
   #field-wrap { height: auto; flex: 1; min-height: 0; }
-  #sidebar {
-    width: 100%; height: 130px; order: 2;
-    border-left: none; border-top: 3px solid #a85a10;
-    padding: 10px 12px;
-  }
-  #sidebar h2 { display: none; }
   /* The animated absolute rows don't fit a wrapping strip: fall back to
      plain flow layout (and undo the JS-set height) on narrow screens. */
   .plist { display: flex; flex-direction: row; flex-wrap: wrap; gap: 6px; height: auto !important; }
@@ -1133,7 +1130,8 @@ form.has-edits .admin-save-group button { border-color: #962226; background: #a7
   background: #16222e; border: 1px solid #2c3e50; border-radius: 16px;
   box-shadow: 0 18px 50px rgba(0,0,0,.5);
 }
-.update-gate-card h2 { margin: 0 0 10px; font-size: 24px; }
+.startup-status { position: fixed; inset: 45% 0 auto; text-align: center; color: white; }
+.update-gate-card h1 { margin: 0 0 10px; font-size: 24px; }
 .update-gate-card p { margin: 0 0 20px; line-height: 1.5; color: #b9c7d4; }
 .update-gate-card .glossy { padding: 10px 26px; font-size: 16px; border-radius: 12px; }
 .rank-badge {

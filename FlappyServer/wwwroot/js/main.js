@@ -1,3 +1,4 @@
+import { apiFetch, openStream, openSocket, releaseVersion as MY_BUILD } from './client-build.js';
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
 import { Sim, PHASE, TICK, W, H } from './sim.js';
 import { rankBadge, renderRankGuide } from './rank-badges.js';
@@ -18,11 +19,6 @@ const $ = id => document.getElementById(id);
 const changelog = initChangelog();
 const audio = new AudioEngine();
 
-// The release build this page was served with. Bootstrap stamps every deploy's
-// version onto the script URL (js/main.js?v=X.Y.Z), so reading it back from our
-// own URL tells us whether the bundle running in this tab is current. Empty when
-// the page wasn't served through the server's index (direct/dev access).
-const MY_BUILD = new URL(import.meta.url).searchParams.get('v') || '';
 const soloResults = $('solo-results');
 
 // ---------- state ----------
@@ -180,7 +176,7 @@ function renderLevelPlate() {
 
 async function refreshAccount() {
   try {
-    const res = await fetch('/api/auth/me');
+    const res = await apiFetch('/api/auth/me');
     if (res.ok) {
       const d = await res.json();
       accountName = d.name || '';
@@ -260,7 +256,7 @@ for (const form of [loginForm, signupForm]) {
     for (const button of buttons) button.disabled = true;
     $('auth-err').textContent = '';
     try {
-      const res = await fetch(form === loginForm ? '/api/auth/login' : '/api/auth/signup', {
+      const res = await apiFetch(form === loginForm ? '/api/auth/login' : '/api/auth/signup', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name, password: form.elements.password.value }),
       });
@@ -284,7 +280,7 @@ for (const form of [loginForm, signupForm]) {
 }
 $('btn-logout').addEventListener('click', async () => {
   try {
-    const response = await fetch('/api/auth/logout', { method: 'POST' });
+    const response = await apiFetch('/api/auth/logout', { method: 'POST' });
     if (!response.ok) throw new Error();
   } catch {
     showToast('Sign-out failed. Please try again.');
@@ -318,12 +314,8 @@ let viewW = 360;               // visible world width in world px (set by fit)
 // Size the canvas to the viewport AND the device pixel ratio, so the game
 // stays crisp under OS display scaling, browser zoom, and high-DPI screens.
 function fit() {
-  const narrow = window.innerWidth < 720;
-  const hasRoster = !$('sidebar').hidden;
-  const sideW = !narrow && hasRoster ? $('sidebar').offsetWidth : 0;
-  const sideH = narrow && hasRoster ? $('sidebar').offsetHeight : 0;
-  const availW = Math.max(1, window.innerWidth - sideW);
-  const availH = Math.max(1, window.innerHeight - sideH);
+  const availW = Math.max(1, window.innerWidth - $('sidebar').offsetWidth);
+  const availH = Math.max(1, window.innerHeight);
   const scale = Math.min(availW / 360, availH / 600);
   viewW = availW / scale;
   const cssW = availW;
@@ -406,7 +398,7 @@ function restoreTitleView(view) {
 // The XP toast and the Customization page share the skin catalog.
 let skinCatalog;
 function loadSkinCatalog() {
-  return skinCatalog ??= fetch('/api/skins')
+  return skinCatalog ??= apiFetch('/api/skins')
     .then(async response => {
       if (!response.ok) throw new Error('Skin catalog unavailable');
       return (await response.json()).skins;
@@ -482,7 +474,7 @@ async function loadLeaderboard(category) {
   status.hidden = false;
   status.textContent = 'Loading rankings…';
   try {
-    const res = await fetch('/api/leaderboard?category=' + category, { signal: request.signal });
+    const res = await apiFetch('/api/leaderboard?category=' + category, { signal: request.signal });
     if (!res.ok) throw new Error('Leaderboard request failed');
     const { entries, ranks } = await res.json();
     if (request.signal.aborted || screen !== 'leaderboard') return;
@@ -581,7 +573,7 @@ async function openProfile(name) {
   status.hidden = false;
   status.textContent = 'Loading profile…';
   try {
-    const res = await fetch('/api/profile?name=' + encodeURIComponent(name));
+    const res = await apiFetch('/api/profile?name=' + encodeURIComponent(name));
     if (request !== profileRequest) return;
     if (res.status === 404) { status.textContent = `No player named “${name}” yet.`; return; }
     if (!res.ok) throw new Error();
@@ -715,7 +707,7 @@ function renderChat(messages) {
 
 async function refreshChat() {
   try {
-    const res = await fetch('/api/chat');
+    const res = await apiFetch('/api/chat');
     if (!res.ok) return;
     const data = await res.json();
     renderChat(data.messages || []);
@@ -730,7 +722,7 @@ async function postChat() {
   if (!accountName) { showToast('Log in to chat.'); return; }
   chatInput.value = '';
   try {
-    const res = await fetch('/api/chat', {
+    const res = await apiFetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: accountName, text }),
@@ -745,7 +737,7 @@ async function postChat() {
 // the explicit refresh just makes it instant for the admin who clicked.
 async function deleteChatMessage(id) {
   try {
-    const res = await fetch('/api/chat/delete', {
+    const res = await apiFetch('/api/chat/delete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id }),
@@ -770,7 +762,7 @@ let chatStream;
 function openChatStream() {
   chatStream?.close();
   try {
-    chatStream = new EventSource('/api/chat/stream');
+    chatStream = openStream('/api/chat/stream');
     chatStream.onmessage = e => {
       lastChatPush = Date.now();
       try { renderChat(JSON.parse(e.data).messages || []); } catch { }
@@ -797,7 +789,7 @@ function paintStats(d) {
 let lastStatsPush = 0;
 function openStatsStream() {
   try {
-    const es = new EventSource('/api/stats/stream');
+    const es = openStream('/api/stats/stream');
     es.onmessage = e => {
       lastStatsPush = Date.now();
       try { paintStats(JSON.parse(e.data)); } catch { }
@@ -807,7 +799,7 @@ function openStatsStream() {
 }
 async function refreshStats() {
   try {
-    const res = await fetch('/api/stats', { cache: 'no-store' });
+    const res = await apiFetch('/api/stats', { cache: 'no-store' });
     if (res.ok) paintStats(await res.json());
   } catch { /* server unreachable: keep whatever is on screen */ }
 }
@@ -839,7 +831,7 @@ function startSP(difficulty = 'easy') {
   audio.setTrack('title');
 
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-  const socket = ws = new WebSocket(proto + location.host + '/ws/solo');
+  const socket = ws = openSocket(proto + location.host + '/ws/solo');
   const run = solo = { status: 'connecting', prediction: null, heardAt: performance.now() };
   socket.onopen = () => {
     if (ws !== socket) return;
@@ -918,7 +910,7 @@ function startSoloSpectate(game) {
   audio.setTrack('title');
 
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-  const socket = ws = new WebSocket(proto + location.host
+  const socket = ws = openSocket(proto + location.host
     + '/ws/admin/spectate?' + new URLSearchParams({ id: game.id }));
   socket.onopen = () => {
     if (ws !== socket) return;
@@ -1003,7 +995,7 @@ function connect(lobby) {
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
   const path = adminObserverId ? '/ws/admin/spectate?' + new URLSearchParams({ id: adminObserverId })
     : rankedTrack ? '/ws?track=ranked' : '/ws';
-  const socket = ws = new WebSocket(proto + location.host + path);
+  const socket = ws = openSocket(proto + location.host + path);
   const requestedId = lobby?.id;
   socket.onopen = () => {
     if (ws !== socket) return;
@@ -2252,7 +2244,7 @@ async function loadRankedPrivacy() {
   rankedPrivacy.disabled = true;
   rankedPrivacyStatus.textContent = 'Loading history visibility…';
   try {
-    const res = await fetch('/api/settings/me', { cache: 'no-store' });
+    const res = await apiFetch('/api/settings/me', { cache: 'no-store' });
     if (!res.ok) throw new Error();
     const settings = await res.json();
     if (accountName !== name || request !== rankedPrivacyRequest) return;
@@ -2270,7 +2262,7 @@ rankedPrivacy.addEventListener('click', async () => {
   rankedPrivacy.disabled = true;
   rankedPrivacyStatus.textContent = 'Saving…';
   try {
-    const res = await fetch('/api/settings/me/ranked-history', {
+    const res = await apiFetch('/api/settings/me/ranked-history', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(hidden),
@@ -2302,7 +2294,7 @@ let deviceReady;
 async function enrollDevice() {
   let readId = 0;
   try { readId = Number(localStorage.getItem('flappy-changelog-read')) || 0; } catch { }
-  const response = await fetch('/api/device', {
+  const response = await apiFetch('/api/device', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: deviceName, settings: importedDeviceSettings, readId }),
   });
@@ -2328,7 +2320,7 @@ function pushSettings() {
     try {
       if (!owner) await ensureDevice();
       if (owner !== accountName) return;
-      const response = await fetch(owner ? '/api/settings/me' : '/api/device/settings', {
+      const response = await apiFetch(owner ? '/api/settings/me' : '/api/device/settings', {
         method: owner ? 'POST' : 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(profile),
       });
@@ -2353,7 +2345,7 @@ async function pullSettings() {
   if (!accountName) return;
   try {
     const name = accountName;
-    const res = await fetch('/api/settings/me');
+    const res = await apiFetch('/api/settings/me');
     if (res.ok) {
       const profile = await res.json();
       if (name === accountName) applyRemoteSettings(profile);
@@ -2371,45 +2363,7 @@ ensureDevice().then(() => { if (!accountName) restoreLocalSettings(); }).catch((
 for (const id of ['account-name', 'btn-profile'])
   $(id).addEventListener('click', () => openProfile(accountName));
 
-// ---------- version badge (bottom-left of the landing page) ----------
-// Numeric versions get the "v" prefix (v2.0.2); named releases like
-// "2.0 RC3" print as-is. The same one-shot check gates play: if the server's
-// version differs from the build stamp this bundle was served with, the tab is
-// running stale code and a blocking overlay forces a reload before playing.
-fetch('api/version')
-  .then(r => (r.ok ? r.json() : null))
-  .then(d => {
-    if (!d || !d.version) return;
-    $('app-version').textContent = formatVersion(d.version);
-    if (MY_BUILD && d.version !== MY_BUILD) showUpdateGate(d.version);
-  })
-  .catch(() => { });
-
-function formatVersion(v) { return /^\d+(\.\d+)*$/.test(v) ? 'v' + v : v; }
-
-// Full-screen "you must update" overlay: covers every control so nothing is
-// playable until the player reloads (the reloaded page is always served the
-// fresh bundle). The hub independently refuses the WebSocket join for stale
-// builds, so this can't be sidestepped.
-function showUpdateGate(latest) {
-  if ($('update-gate')) return;
-  const el = document.createElement('div');
-  el.id = 'update-gate';
-  const card = document.createElement('div');
-  card.className = 'update-gate-card';
-  const h = document.createElement('h2');
-  h.textContent = 'New version available';
-  const p = document.createElement('p');
-  p.textContent = `The server updated to ${formatVersion(latest)}. Reload to get the latest version before you play.`;
-  const btn = document.createElement('button');
-  btn.className = 'glossy';
-  btn.textContent = 'Reload now';
-  btn.addEventListener('click', () => location.reload());
-  card.append(h, p, btn);
-  el.appendChild(card);
-  document.body.appendChild(el);
-  btn.focus();
-}
+$('app-version').textContent = /^\d+(\.\d+)*$/.test(MY_BUILD) ? 'v' + MY_BUILD : MY_BUILD;
 
 // Browsers need a gesture before audio: the first tap OR keypress starts the
 // theme. Browsers that already allow autoplay for this origin (common after

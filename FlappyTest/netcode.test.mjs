@@ -1086,14 +1086,14 @@ test('browser predictor matches a live C# server through asymmetric latency and 
     }
     const versionResponse = await fetch(url + '/api/version');
     assert.ok(versionResponse.ok, 'the test clients can load the current build stamp');
-    const { version: build } = await versionResponse.json();
+    const { version: build, build: stamp } = await versionResponse.json();
 
     const clock = new ServerClock();
     // Both queues preserve WebSocket order, including head-of-line blocking.
     const up = orderedDelay([55, 135, 80, 65, 120, 95, 50]);
     const down = orderedDelay([75, 40, 105, 45, 60, 85, 55]);
-    const socket = new WebSocket(url.replace('http', 'ws') + '/ws');
-    const peer = new WebSocket(url.replace('http', 'ws') + '/ws');
+    const socket = new WebSocket(url.replace('http', 'ws') + '/ws?build=' + encodeURIComponent(stamp));
+    const peer = new WebSocket(url.replace('http', 'ws') + '/ws?build=' + encodeURIComponent(stamp));
     sockets.push(socket, peer);
     await Promise.all(sockets.map(ws => once(ws, 'open')));
     socket.onmessage = event => down.push(JSON.parse(event.data), performance.now());

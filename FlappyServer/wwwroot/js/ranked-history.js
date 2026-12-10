@@ -1,3 +1,4 @@
+import { apiFetch } from './client-build.js';
 import { playerName } from './player-name.js';
 
 export function createRankedHistory(panel, endpoint) {
@@ -33,7 +34,7 @@ export function createRankedHistory(panel, endpoint) {
     status.textContent = 'Loading match history…';
     try {
       const query = new URLSearchParams({ name: player, page: targetPage });
-      const response = await fetch(endpoint + '?' + query);
+      const response = await apiFetch(endpoint + '?' + query);
       if (id !== request) return;
       if (response.status === 403 && endpoint.startsWith('/api/profile/')) {
         status.textContent = 'This player has hidden their match history.';

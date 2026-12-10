@@ -56,6 +56,37 @@ public static class Bootstrap
                 await next();
             });
         }
+        var version = ResolveVersion();
+        var clientBuild = new ClientBuild(Path.Combine(app.Environment.ContentRootPath, "wwwroot"), version);
+        app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
+        app.Use(async (ctx, next) =>
+        {
+            var path = ctx.Request.Path;
+            if ((path.StartsWithSegments("/api") || path.StartsWithSegments("/ws"))
+                && !string.Equals(path.Value?.TrimEnd('/'), "/api/version", StringComparison.OrdinalIgnoreCase))
+            {
+                ctx.Response.Headers.CacheControl = "no-store";
+                var stamp = ctx.Request.Headers.TryGetValue(ClientBuild.Header, out var header)
+                    ? header : ctx.Request.Query["build"];
+                if (stamp.Count != 1 || stamp[0] != clientBuild.Id)
+                {
+                    if (ctx.WebSockets.IsWebSocketRequest)
+                    {
+                        using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
+                        await GameHub.SendErrorAsync(socket, ClientBuild.UpdateMessage);
+                        await socket.CloseOutputAsync(System.Net.WebSockets.WebSocketCloseStatus.PolicyViolation,
+                            "Client update required", ctx.RequestAborted);
+                    }
+                    else
+                    {
+                        ctx.Response.Headers["X-Flappy-Update"] = "required";
+                        await Results.Json(new { error = ClientBuild.UpdateMessage, version }, statusCode: 409).ExecuteAsync(ctx);
+                    }
+                    return;
+                }
+            }
+            await next();
+        });
         app.UseRateLimiter();
         var passwordWorkers = new SemaphoreSlim(Math.Clamp(Environment.ProcessorCount / 2, 2, 8));
         leaderboard ??= new Leaderboard();
@@ -136,15 +167,8 @@ public static class Bootstrap
         int MultiplayerPlayers() => unranked.PlayerCount() + matchmaker.PlayerCount();
         int OnlinePlayers() => Math.Max(stats.Viewers, Math.Max(MultiplayerPlayers(), stats.Pollers()));
 
-        app.UseWebSockets(new WebSocketOptions { KeepAliveInterval = TimeSpan.FromSeconds(30) });
-
-        // Serve index.html with this deploy's version stamped onto its asset
-        // URLs (js/main.js?v=X.Y.Z). index.html is no-store, so every page open
-        // sees the current stamp; when the version changes, the asset URLs change
-        // with it, so browsers AND caching proxies fetch the fresh client instead
-        // of serving yesterday's bundle — no hard reload needed. main.js reads the
-        // stamp back from its own URL to notice a stale tab (and reports it on
-        // join, where the hub refuses outdated builds).
+        // The entry script and all relative module imports carry the same build
+        // stamp. An open tab keeps that stamp until the player reloads.
         app.Use(async (ctx, next) =>
         {
             var path = ctx.Request.Path;
@@ -156,10 +180,11 @@ public static class Bootstrap
             }
             var file = Path.Combine(app.Environment.ContentRootPath, "wwwroot", "index.html");
             if (!File.Exists(file)) { await next(); return; }
-            var v = Uri.EscapeDataString(ResolveVersion());
+            var v = Uri.EscapeDataString(version);
             var html = (await File.ReadAllTextAsync(file))
-                .Replace("href=\"style.css\"", $"href=\"style.css?v={v}\"")
-                .Replace("src=\"js/main.js\"", $"src=\"js/main.js?v={v}\"");
+                .Replace("<!-- client-import-map -->", $"<script type=\"importmap\">{clientBuild.ImportMap}</script>")
+                .Replace("href=\"style.css\"", $"href=\"style.css?build={clientBuild.Id}\"")
+                .Replace("src=\"js/start.js\"", $"src=\"js/start.js?v={v}&amp;build={clientBuild.Id}\"");
             ctx.Response.ContentType = "text/html; charset=utf-8";
             ctx.Response.Headers.CacheControl = "no-store";
             await ctx.Response.WriteAsync(html);
@@ -972,7 +997,11 @@ public static class Bootstrap
         // Version shown in the landing-page corner. Source of truth is the
         // assembly version (set in FlappyServer.csproj, bumped per release);
         // APP_VERSION env var overrides it if ever needed.
-        app.MapGet("/api/version", () => Results.Json(new { version = ResolveVersion() }));
+        app.MapGet("/api/version", (HttpContext ctx) =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            return Results.Json(new { version, build = clientBuild.Id });
+        });
         return app;
     }
 

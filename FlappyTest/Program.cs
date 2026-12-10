@@ -350,13 +350,40 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
 
+    using (var staleHttp = new HttpClient { BaseAddress = new Uri(url) })
+    {
+        var current = await GameTestClient.ReadBuild(wsUrl);
+        Check((await staleHttp.PostAsJsonAsync("/api/chat", new { text = "unstamped" })).StatusCode == HttpStatusCode.Conflict,
+            "unstamped clients cannot submit chat");
+        staleHttp.DefaultRequestHeaders.Add(ClientBuild.Header, "previous-build");
+        foreach (var path in new[] { "/api/settings/me", "/api/chat/stream", "/api/admin/users" })
+        {
+            using var rejected = await staleHttp.GetAsync(path, HttpCompletionOption.ResponseHeadersRead);
+            Check(rejected.StatusCode == HttpStatusCode.Conflict && rejected.Headers.Contains("X-Flappy-Update"),
+                $"a stale tab receives the update signal for {path}");
+        }
+        var metadata = await staleHttp.GetAsync("/api/version");
+        Check(metadata.IsSuccessStatusCode && metadata.Headers.CacheControl?.NoStore == true,
+            "a stale tab can discover the current build without using a cached response");
+        staleHttp.DefaultRequestHeaders.Remove(ClientBuild.Header);
+        Check((await staleHttp.GetAsync("/api/stats?build=" + current)).IsSuccessStatusCode,
+            "a current browser can use its build in a stream URL");
+        using var staleSocket = new ClientWebSocket();
+        await staleSocket.ConnectAsync(new Uri(wsUrl + "?build=previous-build"), CancellationToken.None);
+        var bytes = new byte[2048];
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var notice = await staleSocket.ReceiveAsync(new ArraySegment<byte>(bytes), deadline.Token);
+        Check(Encoding.UTF8.GetString(bytes, 0, notice.Count).Contains("hard refresh"),
+            "an old socket gets recovery instructions before sending a join");
+    }
+
     // Users-only leaderboard: everyone whose scores should land on the board
     // signs up first â€” the session cookie rides the WebSocket handshake for
     // runs. Returns the fresh cookie string ("name=value").
     async Task<string> SignUpCookie(string name)
     {
         var cookies = new CookieContainer();
-        using var client = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
+        using var client = new GameTestClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
         var up = await client.PostAsync("/api/auth/signup",
             new StringContent($$"""{"name":"{{name}}","password":"pw12345-test-passphrase"}""", Encoding.UTF8, "application/json"));
         if (!up.IsSuccessStatusCode)
@@ -435,7 +462,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         "standings carry each player's flaps for the round (the death screen's report)");
 
     // Check that Race results still reach the HTTP boards independently of solo.
-    using (var http = new HttpClient { BaseAddress = new Uri(url) })
+    using (var http = new GameTestClient { BaseAddress = new Uri(url) })
     {
         using var lbDoc = JsonDocument.Parse(await http.GetStringAsync("/api/leaderboard"));
         var entries = lbDoc.RootElement.GetProperty("entries").EnumerateArray().ToList();
@@ -463,7 +490,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 
         // A tab whose SSE died still counts: the menu's /api/stats poll is a
         // presence signal on its own, no stream or socket required.
-        using (var pol = new HttpClient { BaseAddress = new Uri(url) })
+        using (var pol = new GameTestClient { BaseAddress = new Uri(url) })
         {
             await pol.GetStringAsync("/api/stats");
             var pollDoc = JsonDocument.Parse(await pol.GetStringAsync("/api/stats")).RootElement;
@@ -506,7 +533,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 
     // ---- accounts over HTTP: signup, me, duplicate, wrong password,
     //      name override on chat, logout ----
-    using (var auth = new HttpClient { BaseAddress = new Uri(url) })
+    using (var auth = new GameTestClient { BaseAddress = new Uri(url) })
     {
         var me0 = await auth.GetAsync("/api/auth/me");
         Check(me0.StatusCode == HttpStatusCode.Unauthorized, "guest has no session");
@@ -667,7 +694,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
 
     var cookies = new CookieContainer();
-    using var http = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
+    using var http = new GameTestClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
     var up = await http.PostAsync("/api/auth/signup",
         new StringContent("""{"name":"MpAce","password":"hunter2-test-passphrase"}""", Encoding.UTF8, "application/json"));
     Check(up.IsSuccessStatusCode, "MP XP test: signup succeeds");
@@ -836,7 +863,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 
     // Signup is unprivileged even for historical owner names.
     var cookies = new CookieContainer();
-    using var http = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
+    using var http = new GameTestClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
     var up = await http.PostAsync("/api/auth/signup",
         new StringContent("""{"name":"Matt","password":"hunter2-test-passphrase"}""", Encoding.UTF8, "application/json"));
     Check(up.IsSuccessStatusCode, "admin test: signup succeeds");
@@ -849,7 +876,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 
     // The admin menu is admins-only over HTTP: guests get 401, signed-in
     // non-admins get 403 (and cannot promote anyone).
-    using (var guestHttp = new HttpClient { BaseAddress = new Uri(url) })
+    using (var guestHttp = new GameTestClient { BaseAddress = new Uri(url) })
         Check((await guestHttp.GetAsync("/api/admin/admins")).StatusCode == HttpStatusCode.Unauthorized,
             "the admin list rejects guests");
     await http.PostAsync("/api/auth/signup",
@@ -882,7 +909,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     // Chat moderation is admins-only over HTTP: guests get 401, signed-in
     // non-admins 403, and an admin's clear wipes the transcript for everyone.
     // (Norm was promoted above, so the non-admin check needs a fresh account.)
-    using (var guestChat = new HttpClient { BaseAddress = new Uri(url) })
+    using (var guestChat = new GameTestClient { BaseAddress = new Uri(url) })
     {
         Check((await guestChat.PostAsync("/api/chat/clear", null)).StatusCode == HttpStatusCode.Unauthorized,
             "clearing the chat rejects guests");
@@ -890,7 +917,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
             new StringContent("""{"id":1}""", Encoding.UTF8, "application/json"))).StatusCode == HttpStatusCode.Unauthorized,
             "deleting a chat message rejects guests");
     }
-    using (var randoHttp = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(url) })
+    using (var randoHttp = new GameTestClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(url) })
     {
         await randoHttp.PostAsync("/api/auth/signup",
             new StringContent("""{"name":"Rando","password":"hunter2-test-passphrase"}""", Encoding.UTF8, "application/json"));
@@ -1024,12 +1051,12 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await app.StartAsync();
     var uri = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
     var adminCookies = new CookieContainer();
-    using var admin = new HttpClient(new HttpClientHandler { CookieContainer = adminCookies }) { BaseAddress = uri };
-    using var member = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri };
+    using var admin = new GameTestClient(new HttpClientHandler { CookieContainer = adminCookies }) { BaseAddress = uri };
+    using var member = new GameTestClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri };
     await admin.PostAsJsonAsync("/api/auth/signup", new { name = "Matt", password = "fixture-password" });
     accounts.AddAdmin("Matt");
     await member.PostAsJsonAsync("/api/auth/signup", new { name = "Example/User", password = "fixture-password" });
-    using var changelogGuest = new HttpClient { BaseAddress = uri };
+    using var changelogGuest = new GameTestClient { BaseAddress = uri };
     var draft = new Changelog.Draft("Lobby improvements", "**Ready up** with your friends.");
     Check((await changelogGuest.PostAsJsonAsync("/api/admin/changelog", draft)).StatusCode == HttpStatusCode.Unauthorized &&
         (await member.PostAsJsonAsync("/api/admin/changelog", draft)).StatusCode == HttpStatusCode.Forbidden,
@@ -1129,7 +1156,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     const string historyPrivacy = "/api/settings/me/ranked-history";
     const string memberName = "Example/User";
     const string onlineUsers = "/api/admin/online-users";
-    using (var anonymous = new HttpClient { BaseAddress = uri })
+    using (var anonymous = new GameTestClient { BaseAddress = uri })
     {
         Check((await anonymous.GetAsync(onlineUsers)).StatusCode == HttpStatusCode.Unauthorized &&
             (await member.GetAsync(onlineUsers)).StatusCode == HttpStatusCode.Forbidden,
@@ -1142,7 +1169,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         return (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("users").Deserialize<string[]>()!;
     }
     Check((await OnlineAccounts()).Length == 0, "guest presence and offline accounts are omitted");
-    using (var poller = new HttpClient { BaseAddress = uri })
+    using (var poller = new GameTestClient { BaseAddress = uri })
     {
         await poller.PostAsJsonAsync("/api/auth/login", new { name = "Player00", password = "fixture-password" });
         await poller.GetAsync("/api/stats");
@@ -1192,8 +1219,8 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
             firstHistory.Matches.Select(m => m.WhenUtc).OrderDescending())
         && firstHistory.Matches[^1].WhenUtc >= lastHistory.Matches[0].WhenUtc,
         "public ranked history defaults to visible, shows whole Elo and paginates newest first");
-    using (var visitor = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri })
-    using (var anonymous = new HttpClient { BaseAddress = uri })
+    using (var visitor = new GameTestClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri })
+    using (var anonymous = new GameTestClient { BaseAddress = uri })
     {
         var login = await visitor.PostAsJsonAsync("/api/auth/login", new { name = "Player00", password = "fixture-password" });
         Check(login.IsSuccessStatusCode, "history access test signs in a separate non-admin viewer");
@@ -1247,9 +1274,9 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 
     // ---- admin leaderboard score editing ----
     const string scoreRoute = "/api/admin/users/scores";
-    var rando = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri };
+    var rando = new GameTestClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri };
     await rando.PostAsJsonAsync("/api/auth/signup", new { name = "Rando", password = "fixture-password" });
-    using (var anonymous = new HttpClient { BaseAddress = uri })
+    using (var anonymous = new GameTestClient { BaseAddress = uri })
         Check((await anonymous.GetAsync(scoreRoute + "?name=Example%2FUser")).StatusCode == HttpStatusCode.Unauthorized &&
             (await rando.GetAsync(scoreRoute + "?name=Example%2FUser")).StatusCode == HttpStatusCode.Forbidden,
             "score editing is admin-only");
@@ -1305,7 +1332,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     Check((await member.GetAsync("/api/auth/me")).IsSuccessStatusCode &&
         (await member.GetFromJsonAsync<JsonElement>("/api/auth/me")).GetProperty("name").GetString() == "Renamed/User",
         "a renamed account keeps its session under the new name");
-    using (var anonymous = new HttpClient { BaseAddress = uri })
+    using (var anonymous = new GameTestClient { BaseAddress = uri })
         Check((await anonymous.GetAsync("/api/profile?name=Example%2FUser")).StatusCode == HttpStatusCode.NotFound &&
             (await anonymous.GetAsync("/api/profile?name=Renamed%2FUser")).IsSuccessStatusCode,
             "profiles resolve under the new name only");
@@ -1322,7 +1349,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         new Accounts(new TestSnapshot(TestFile("accounts.json"))).GetProfile("Renamed/User") is { Admin: true },
         "the rename persists and the old name is free");
 
-    using var auditGuest = new HttpClient { BaseAddress = uri };
+    using var auditGuest = new GameTestClient { BaseAddress = uri };
     Check((await auditGuest.GetAsync("/api/admin/audit")).StatusCode == HttpStatusCode.Unauthorized
         && (await rando.GetAsync("/api/admin/audit")).StatusCode == HttpStatusCode.Forbidden, "audit history is admin-only");
     var auditEntries = (await admin.GetFromJsonAsync<JsonElement>("/api/admin/audit")).GetProperty("entries");
@@ -1337,7 +1364,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         "the acting admin cannot ban their own account");
     Check((await member.PostAsJsonAsync(banRoute, new { name = "Renamed/User", banned = true })).StatusCode == HttpStatusCode.BadRequest,
         "admins cannot ban their own account");
-    using (var target = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri })
+    using (var target = new GameTestClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri })
     {
         Check((await target.PostAsJsonAsync("/api/auth/login", new { name = "Player00", password = "fixture-password" })).IsSuccessStatusCode,
             "ban test signs in a target account");
@@ -1409,7 +1436,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     chat.Post("Matt", "keep me");
     var duplicateOne = chat.Post("Matt", "same message")!;
     var duplicateTwo = chat.Post("Matt", "same message")!;
-    using var guest = new HttpClient { BaseAddress = uri };
+    using var guest = new GameTestClient { BaseAddress = uri };
     await member.PostAsJsonAsync("/api/auth/login", new { name = "Player00", password = "fixture-password" });
     Check((await guest.PostAsJsonAsync("/api/chat/delete", new { id = duplicateOne.Id })).StatusCode == HttpStatusCode.Unauthorized &&
         (await member.PostAsJsonAsync("/api/chat/delete", new { id = duplicateOne.Id })).StatusCode == HttpStatusCode.Forbidden,
@@ -1492,9 +1519,10 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     // wwwroot â€” the production container always does.)
     if (File.Exists(Path.Combine(app.Environment.ContentRootPath, "wwwroot", "index.html")))
     {
-        using var http = new HttpClient { BaseAddress = new Uri(url) };
+        using var http = new GameTestClient { BaseAddress = new Uri(url) };
         var page = await http.GetStringAsync("/");
-        Check(page.Contains($"js/main.js?v={Uri.EscapeDataString(Bootstrap.ResolveVersion())}"),
+        Check(page.Contains($"js/start.js?v={Uri.EscapeDataString(Bootstrap.ResolveVersion())}")
+            && page.Contains("type=\"importmap\"") && page.Contains("netcode.js?build="),
             "index.html cache-busts the client bundle with the current version");
     }
 
@@ -1895,7 +1923,7 @@ await UnrankedLobbyTests.Check(Check);
         accounts: accounts, records: records);
     await app.StartAsync();
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
-    using var http = new HttpClient { BaseAddress = new Uri(url) };
+    using var http = new GameTestClient { BaseAddress = new Uri(url) };
 
     var skins = await http.GetStringAsync("/api/skins");
     using var skinsDoc = JsonDocument.Parse(skins);
@@ -1968,7 +1996,7 @@ await UnrankedLobbyTests.Check(Check);
         new StringContent("""{"skin":"default"}""", Encoding.UTF8, "application/json"));
     Check(backToDefault.IsSuccessStatusCode, "the special skin is optional: default still equips over it");
 
-    using (var guest = new HttpClient { BaseAddress = new Uri(url) })
+    using (var guest = new GameTestClient { BaseAddress = new Uri(url) })
     {
         await guest.PostAsync("/api/auth/signup",
             new StringContent("""{"name":"Other","password":"pw12345-test-passphrase"}""", Encoding.UTF8, "application/json"));
@@ -1990,7 +2018,7 @@ await UnrankedLobbyTests.Check(Check);
             "Endurance exposes the crew's shared score and roster");
     }
 
-    using (var operatorHttp = new HttpClient { BaseAddress = new Uri(url) })
+    using (var operatorHttp = new GameTestClient { BaseAddress = new Uri(url) })
     {
         var op = accounts.ProvisionAdmin("Storekeeper", "store-fixture-passphrase");
         operatorHttp.DefaultRequestHeaders.Add("Cookie", $"{Accounts.CookieName}={op.Token}");
@@ -2081,7 +2109,7 @@ await UnrankedLobbyTests.Check(Check);
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
 
     // Guests have no account to key settings on: both endpoints are signed-in only.
-    using (var guest = new HttpClient { BaseAddress = new Uri(url) })
+    using (var guest = new GameTestClient { BaseAddress = new Uri(url) })
     {
         Check((await guest.GetAsync("/api/settings/me")).StatusCode == HttpStatusCode.Unauthorized,
             "reading settings rejects guests");
@@ -2091,7 +2119,7 @@ await UnrankedLobbyTests.Check(Check);
     }
 
     var cookies = new CookieContainer();
-    using var http = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
+    using var http = new GameTestClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
     await http.PostAsync("/api/auth/signup",
         new StringContent("""{"name":"Flyer","password":"hunter2-test-passphrase"}""", Encoding.UTF8, "application/json"));
 
@@ -2118,7 +2146,7 @@ await UnrankedLobbyTests.Check(Check);
         .GetProperty("music").GetInt32() == 40, "the server serves back the saved settings");
 
     // Settings are per-account: a second account keeps its own copy.
-    using (var other = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(url) })
+    using (var other = new GameTestClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(url) })
     {
         await other.PostAsync("/api/auth/signup",
             new StringContent("""{"name":"Wing","password":"hunter2-test-passphrase"}""", Encoding.UTF8, "application/json"));
@@ -2230,7 +2258,7 @@ await UnrankedLobbyTests.Check(Check);
             ratings: ratings);
         await app.StartAsync();
         var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
-        using var http = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() })
+        using var http = new GameTestClient(new HttpClientHandler { CookieContainer = new CookieContainer() })
             { BaseAddress = new Uri(url) };
         await http.PostAsync("/api/auth/signup",
             new StringContent("""{"name":"Racer","password":"pw12345-test-passphrase"}""", Encoding.UTF8, "application/json"));
@@ -2283,7 +2311,7 @@ await UnrankedLobbyTests.Check(Check);
         async Task<string> SignUpCookie(string name)
         {
             var cookies = new CookieContainer();
-            using var client = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
+            using var client = new GameTestClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
             var up = await client.PostAsync("/api/auth/signup",
                 new StringContent($$"""{"name":"{{name}}","password":"pw12345-test-passphrase"}""", Encoding.UTF8, "application/json"));
             if (!up.IsSuccessStatusCode)
@@ -2348,7 +2376,7 @@ await UnrankedLobbyTests.Check(Check);
     string cookie = $"{Accounts.CookieName}={signup.Token}";
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
 
-    using var adminHttp = new HttpClient { BaseAddress = new Uri(url) };
+    using var adminHttp = new GameTestClient { BaseAddress = new Uri(url) };
     var admin = accounts.ProvisionAdmin("Matt", "pw12345-test-passphrase");
     adminHttp.DefaultRequestHeaders.Add("Cookie", $"{Accounts.CookieName}={admin.Token}");
     async Task<JsonElement> ActiveGames() =>
@@ -2479,7 +2507,7 @@ await UnrankedLobbyTests.Check(Check);
         await hard.CloseOutput(timeout.Token);
     }
 
-    using var http = new HttpClient { BaseAddress = new Uri(url) };
+    using var http = new GameTestClient { BaseAddress = new Uri(url) };
     http.DefaultRequestHeaders.Add("Cookie", cookie);
     var legacy = await http.PostAsJsonAsync("/api/score", new { score = 999999, flaps = 999999, difficulty = "easy" });
     Check(legacy.StatusCode == HttpStatusCode.Gone
@@ -2577,13 +2605,17 @@ file sealed class WsClient : IDisposable
 {
     private readonly ClientWebSocket _ws = new();
 
-    public Task Connect(Uri uri) => _ws.ConnectAsync(uri, CancellationToken.None);
+    public async Task Connect(Uri uri)
+    {
+        _ws.Options.SetRequestHeader(ClientBuild.Header, await GameTestClient.ReadBuild(uri));
+        await _ws.ConnectAsync(uri, CancellationToken.None);
+    }
 
     /// <summary>Connect with a raw Cookie header (mirrors a signed-in browser's WS handshake).</summary>
     public Task Connect(Uri uri, string cookie)
     {
         _ws.Options.SetRequestHeader("Cookie", cookie);
-        return _ws.ConnectAsync(uri, CancellationToken.None);
+        return Connect(uri);
     }
 
     public Task Send(Protocol.Message msg) => SendRaw(Protocol.Serialize(msg));
