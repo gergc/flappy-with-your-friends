@@ -587,7 +587,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             StartYOffset = Random.Shared.Next(-spread, spread + 1),
             Spectate = true,
             FixedDifficulty = fixedDifficulty,
-            NpcTargetLevel = client.IsNpc ? NpcDifficultyRandom.Next(GameSim.MinNpcLevel, GameSim.MaxNpcLevel + 1) : null,
+            NpcTargetScore = client.IsNpc ? NpcDifficultyRandom.Next(GameSim.MinNpcScore, GameSim.MaxNpcScore + 1) : null,
         };
         sim.BeginMultiplayerRound(round.Seed);
         return new Racer(client, sim);

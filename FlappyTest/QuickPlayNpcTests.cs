@@ -19,22 +19,24 @@ internal static class QuickPlayNpcTests
     {
         var fast = GameplayTuning.Race with { StartSpeed = 650, MaxSpeed = 650, StartSpacing = 160,
             MinSpacing = 160, PipesPerLevel = 1, StartGap = 90, MinGap = 60 };
-        foreach (var tuning in new[] { GameplayTuning.Race, fast, fast with { Gravity = 2200, FlapStrength = 80, MinGap = 42 } })
+        foreach (var tuning in new[] { GameplayTuning.Race, fast, fast with { Gravity = 2200, FlapStrength = 80, MinGap = 42, PipesPerLevel = 50 } })
         {
             for (int target = 5; target <= 30; target++)
             {
-                var sim = new GameSim(target, tuning) { NpcTargetLevel = target, Spectate = true };
+                var sim = new GameSim(target, tuning) { NpcTargetScore = target, Spectate = true };
                 sim.BeginMultiplayerRound(target);
                 while (sim.State != GameSim.Phase.Dead && sim.Frame < 100_000)
                 {
                     if (sim.WantsNpcFlap()) sim.Flap();
                     sim.Step();
+                    if (sim.Score >= 30 && sim.State != GameSim.Phase.Dead)
+                        throw new InvalidOperationException($"NPC still alive at displayed score {sim.Score}");
                 }
-                if (sim.State != GameSim.Phase.Dead || sim.Level < target || sim.Level > 30 || sim.Flaps == 0)
-                    throw new InvalidOperationException($"NPC target {target}: level {sim.Level}, phase {sim.State}");
+                if (sim.State != GameSim.Phase.Dead || sim.Score < target || sim.Score > 30 || sim.Flaps == 0)
+                    throw new InvalidOperationException($"NPC target {target}: score {sim.Score}, difficulty level {sim.Level}, phase {sim.State}");
             }
         }
-        check(true, "all 26 NPC difficulty rolls survive to their target and die by level 30 across three tunings");
+        check(true, "all 26 NPC rolls reach their target pipe score and die by score 30 at 1, 4 and 50 pipes per difficulty level");
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
         var token = timeout.Token;
@@ -89,7 +91,7 @@ internal static class QuickPlayNpcTests
                 "a replacement NPC waits for the next round");
             var result = await pilot.Receive("roundResult", token);
             var bots = result.GetProperty("standings").EnumerateArray().Where(p => p.GetProperty("isNpc").GetBoolean()).ToArray();
-            check(bots.Length == 2 && bots.All(b => b.GetProperty("score").GetInt32() > 0 && b.GetProperty("finished").GetBoolean())
+            check(bots.Length == 2 && bots.All(b => b.GetProperty("score").GetInt32() is >= 5 and <= 30 && b.GetProperty("finished").GetBoolean())
                 && result.GetProperty("state").GetProperty("players").EnumerateArray().Count(p => p.GetProperty("isNpc").GetBoolean()) == 2,
                 "only participating NPCs appear in final snapshots and standings with their simulated scores");
             check(board.Top(20).Count == 0 && stats.Flaps == 0 && bots.All(b => stats.GetUser(b.GetProperty("name").GetString()) is null)

@@ -111,15 +111,15 @@ public class GameSim
     public bool WideViewport { get; init; }
     public bool FixedDifficulty { get; init; }
     // Only assigned by the server when it creates a Quick Play NPC racer.
-    public int? NpcTargetLevel { get; init; }
-    public const int MinNpcLevel = 5, MaxNpcLevel = 30;
+    public int? NpcTargetScore { get; init; }
+    public const int MinNpcScore = 5, MaxNpcScore = 30;
 
     public bool WantsNpcFlap()
     {
-        if (NpcTargetLevel is not int target || Level >= target || State != Phase.Playing || BirdV < 0)
+        if (NpcTargetScore is not int target || Score >= target || State != Phase.Playing || BirdV < 0)
             return false;
         // Stronger pilots react more frequently (every 1–13 simulation ticks).
-        if (Frame % (1 + (MaxNpcLevel - target) / 2) != 0) return false;
+        if (Frame % (1 + (MaxNpcScore - target) / 2) != 0) return false;
         var pipe = _pipes.Find(p => p.X + Tuning.PipeWidth >= Tuning.BirdX - BirdHitbox.RearClearance);
         double center = pipe is null ? BaseY : pipe.GapY + pipe.Gap / 2;
         // Aim below center on the downstroke so the apex is inside the opening.
@@ -261,9 +261,10 @@ public class GameSim
 
         if (State != Phase.Playing) return; // spectating: world keeps scrolling, no collisions
 
-        if (NpcTargetLevel is int target)
+        if (NpcTargetScore is int target)
         {
-            if (Level >= MaxNpcLevel)
+            // Score is the number of pipes this racer cleared, as shown in the HUD and standings.
+            if (Score >= MaxNpcScore)
             {
                 Crash("exhausted", BirdY);
                 return;
@@ -271,7 +272,7 @@ public class GameSim
             // Extreme admin tuning can make a gap unreachable by flapping.
             // Assist this bird inside the opening until its rolled difficulty
             // expires. From there gravity and the normal collision path take over.
-            if (Level < target)
+            if (Score < target)
             {
                 double low = BirdRadius, high = WorldHeight - GroundHeight - BirdRadius - 1;
                 foreach (var pipe in _pipes)
