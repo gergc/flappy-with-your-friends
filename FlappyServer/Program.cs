@@ -49,7 +49,7 @@ if (args is ["--create-admin", var username])
     return;
 }
 if (args.Length != 0) throw new ArgumentException("Unknown Flappy command.");
-using var storage = new GameDatabase(connectionString);
+using var storage = new GameDatabase(connectionString, migrateOnStartup: true);
 RelationalStore Store(string name) => new(storage, name);
 var leaderboard = new Leaderboard(Store("Leaderboard"));
 var chat = new Chat(Store("Chat"));

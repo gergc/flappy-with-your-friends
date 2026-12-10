@@ -67,7 +67,13 @@ docker exec "$pg_id" pg_dump -Fc -U postgres -d flappy -f /tmp/cutover.dump
 docker exec "$pg_id" createdb -U postgres flappy_stage_test
 docker exec "$pg_id" pg_restore --single-transaction --exit-on-error -U postgres -d flappy_stage_test /tmp/cutover.dump
 connect_fixture flappy_stage_test
-docker run --rm -e FLAPPY_POSTGRES "$candidate_image" --migrate
+# A normal candidate start must upgrade the restored copy before serving.
+bad=$(docker run -d --name "$name" -p 127.0.0.1::8080 -e FLAPPY_POSTGRES "$candidate_image")
+binding=$(docker port "$bad" 8080/tcp)
+wait_game "${binding##*:}" ready
+docker stop "$bad" >/dev/null
+docker rm -v "$bad" >/dev/null
+bad=
 # A staged schema change followed by startup failure must leave the previous
 # database immediately serviceable, even when the old binary rejects the new history.
 docker exec "$pg_id" psql -v ON_ERROR_STOP=1 -U postgres -d flappy_stage_test -c 'INSERT INTO "__EFMigrationsHistory" VALUES ('"'"'99999999999999_Rehearsal'"'"','"'"'10.0'"'"')' >/dev/null
