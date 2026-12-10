@@ -646,7 +646,7 @@ public class Accounts
             var fields = items.Select(i => $"{(singlePrice ? "Price" : i.Name)}: {i.Price} -> {prices[i.Id].Price} coins").ToList();
             foreach (var (category, order) in orders)
             {
-                var label = category == "themes" ? "Themes" : "Accessories";
+                var label = category switch { "themes" => "Themes", "trails" => "Trails", _ => "Accessories" };
                 fields.Add($"{label} order: {ItemNames(order.Previous)} -> {ItemNames(order.ItemIds)}");
             }
             var summary = string.Join(", ", fields);

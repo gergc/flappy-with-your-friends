@@ -35,6 +35,7 @@ export class Sim {
     this.startYOffset = startYOffset;
     this.multiplayer = false;
     this.widePipeHistory = false;
+    this.visibleWidth = W;
     this.predictOnly = false;
     this.fixedDifficulty = false;
     this.reset();
@@ -154,7 +155,8 @@ export class Sim {
     }
     // Widescreen reveals course behind the bird. Keep enough history for the
     // widest viewport so a resize can still reveal pipes already passed.
-    const cullAt = this.multiplayer || this.widePipeHistory ? -PIPE_HISTORY : W - MAX_VIEW_WIDTH - 10;
+    const history = this.multiplayer || this.widePipeHistory ? PIPE_HISTORY : MAX_VIEW_WIDTH - W + 10;
+    const cullAt = -Math.max(history, this.visibleWidth - W + 10);
     this.pipes = this.pipes.filter(p => p.X + pipeWidth >= cullAt);
 
     // Solo players preview collisions. Observers and multiplayer clients

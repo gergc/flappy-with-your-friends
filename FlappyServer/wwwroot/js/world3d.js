@@ -4,6 +4,38 @@ import { DEPTH_Y, bakeMeshSprite, makeMesh } from './mesh.js';
 
 import { snowPine, kelp, drawThemeHorizon, drawRoadside, drawThemeAtmosphere, drawCityPipe } from './theme-scenery.js';
 
+// Particle geometry is shared across birds and frames in both rendering backends.
+const trails = [
+  [256, 'spark', ['#fff2aa', '#ffba48']],
+  [16384, 'ember', ['#ff713a', '#ffd050']],
+  [32768, 'bubble', ['#74e4ef', '#a3bcff']],
+  [65536, 'aurora', ['#47f1be', '#8994ff', '#f698e4']],
+  [131072, 'petal', ['#ff97b1', '#ffcfdf']],
+  [262144, 'pulse', ['#5af9ff', '#ff69db']],
+].map(([flag, shape, colors]) => ({ flag, shape, meshes: colors.map(color => makeMesh(m => {
+  if (shape === 'pulse') {
+    m.box(-2,-2,0,4,4,2,color);
+  } else if (shape === 'spark') {
+    m.oval(0,0,0,4,1,1,color);
+    m.oval(0,0,0,1,4,1,color);
+  } else if (shape === 'bubble') {
+    m.oval(0,0,0,3,3,2,color);
+    m.oval(-1,-1,2,1,.7,.5,'#f6ffff');
+  } else {
+    const length = shape === 'aurora' ? 8 : 4;
+    m.oval(0,0,0,length,2,1.5,color);
+  }
+})) }));
+const trailMeshes = new Set(trails.flatMap(trail => trail.meshes));
+const snowman = makeMesh(m => {
+  m.oval(0,-7,0,10,8,9,'#e9f9ff');
+  m.oval(0,-18,0,7,7,6,'#fbffff');
+  m.oval(0,-13,2,7,2,6,'#c4394a');
+  m.box(-5,-29,-3,10,7,7,'#263952');
+  m.box(-8,-24,-4,16,2,9,'#263952');
+  for (const x of [-2,3]) m.oval(x,-20,5,1,1,1,'#243349');
+  m.wedge([0,-19,5],[2,-16,6],[0,-17,7],[8,-18,7],'#ef8c34');
+});
 const FLOOR = H - GROUND;
 const RIM_HEIGHT = 19;
 const TUBE_INSET = 12;
@@ -363,6 +395,10 @@ export class WorldRenderer {
         this.plantPine(x + 39, FLOOR, -5, 0.64, width);
         this.plantPine(x + 104, FLOOR, -11, 0.93, width);
       }
+      if (this.theme === 'winter') {
+        for (let x = 85 - wrap(cameraX * 0.29, 456); x < width + 15; x += 456)
+          this.add(snowman, x, FLOOR, -4, .92, .92, .92);
+      }
       for (let x = -wrap(cameraX, 54); x < width + 12; x += 54) {
         this.add(stone, x, 562, 19);
         this.add(stone, x + 30, 582, 19, 0.68, 0.75);
@@ -426,6 +462,24 @@ export class WorldRenderer {
     this.add(band, x, bottom + 18, 0, scale, 4);
   }
 
+  addTrail(flags, x, y, z, scale, time) {
+    const trail = trails.find(effect => flags & effect.flag);
+    if (!trail) return;
+    const count = trail.shape === 'aurora' ? 15 : 9;
+    for (let i = 0; i < count; i++) {
+      const age = (time * .9 + i / count) % 1;
+      const phase = age * 7 + time * 2;
+      let dy = Math.sin(phase + i) * age * 9;
+      if (trail.shape === 'bubble' || trail.shape === 'ember') dy -= age * age * 15;
+      if (trail.shape === 'petal') dy += age * age * 14;
+      if (trail.shape === 'aurora') dy = Math.sin(phase) * 7;
+      if (trail.shape === 'pulse') dy = (i % 2 ? 1 : -1) * Math.sin(phase) * 7;
+      const size = scale * (1 - .85 * age);
+      this.add(trail.meshes[i % trail.meshes.length], x - (16 + age * 54) * scale,
+        y + dy * scale, z - 2, size, size, size, trail.shape === 'aurora' ? 0 : phase, 1 - age * .75);
+    }
+  }
+
   drawPreview(skin, admin, accessories, theme, now) {
     this.theme = theme;
     const width = H * this.canvas.width / this.canvas.height;
@@ -436,7 +490,9 @@ export class WorldRenderer {
       const cloudX = wrap(width * 0.16 + 150 - seconds * 12, width + 300) - 150;
       this.add(cloud, cloudX, 170, -175, 2, 2, 2);
     }
-    const scale = 5;
+    this.addPipe(width * .8, 200, 372, 1.25);
+    const scale = Math.min(5, width / 160);
+    this.addTrail(accessories, width / 2, 288, 28, scale, seconds);
     drawThemeAtmosphere(this, width, now / 1000);
     const wing = wingBeat((now % 420) * TICK / 1000, 0);
     this.add(birdModel(skin, admin, wing, accessories), width / 2, 288, 28, scale, scale, scale, -0.10);
@@ -470,12 +526,14 @@ export class WorldRenderer {
       const x = worldX == null ? width - (W - sim.birdX) : worldX - cameraX;
       const y = sim.renderY ?? sim.birdY;
       const visibleY = sim.multiplayer && sim.state === PHASE.Playing ? Math.max(-BIRD_R, Math.min(FLOOR - BIRD_R, y)) : y;
+      this.addTrail(accessories, x, visibleY - 28 * DEPTH_Y, 28, 1, time);
       this.add(birdModel(skin, admin, wing, accessories), x, visibleY - 28 * DEPTH_Y, 28, 1, 1, 1, clampBirdAngle(sim.renderAngle ?? sim.birdAngle));
     }
     for (const ghost of ghosts) {
       // Rivals are solid birds, not translucent ghosts — and they sit well
       // behind the local bird (player z=28) so overlaps read as depth,
       // never as "am I in front of myself?" confusion.
+      this.addTrail(ghost.Accessories, ghost.ScreenX, ghost.Y - 12 * DEPTH_Y, 12, 1, time);
       this.add(birdModel(ghost.Skin, ghost.Admin, ghost.Wing, ghost.Accessories), ghost.ScreenX, ghost.Y - 12 * DEPTH_Y, 12, 1, 1, 1, ghost.Angle);
     }
     this.paint(width);
@@ -548,7 +606,7 @@ export class WorldRenderer {
   paintSprite(ctx, item) {
     // Rays and banking birds can reuse an unscaled projection while they animate.
     // Pipes and scenery keep their separately scaled horizontal and depth axes.
-    const animate = item.mesh === sunRays || item.angle !== 0;
+    const animate = item.mesh === sunRays || item.angle !== 0 || trailMeshes.has(item.mesh);
     const sx = animate ? 1 : item.sx, sy = animate ? 1 : item.sy, sz = animate ? 1 : item.sz;
     const key = `${sx}/${sy}/${sz}`;
     let variants = this.sprites.get(item.mesh);

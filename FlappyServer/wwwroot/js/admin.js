@@ -1,3 +1,4 @@
+import { WorldRenderer } from './world3d.js';
 import { playerName, setPlayerName } from './player-name.js';
 import { ACCESSORY_OPTIONS, drawBirdSprite } from './birds.js';
 
@@ -131,14 +132,115 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   }
   function updateStoreSave() {
     const changed = changedPrices().length || Object.keys(changedOrders()).length;
+    for (const input of storeForm.querySelectorAll('input'))
+      input.classList.toggle('is-edited', input.valueAsNumber !== Number(input.defaultValue));
+    for (const group of storeItems.children) {
+      const list = group.querySelector('[data-store-category]');
+      Array.from(list.children).forEach((row, i) =>
+        row.classList.toggle('is-edited', savedStoreOrders[list.dataset.storeCategory][i] !== row.dataset.item));
+    }
+    storeForm.classList.toggle('has-edits', !!changed);
     storeSave.disabled = !!storeWrite || !changed || !storeForm.checkValidity();
   }
-  function updateMoveButtons(group) {
-    for (const row of group.children) {
-      row.querySelector('.store-move-up').disabled = !row.previousElementSibling;
-      row.querySelector('.store-move-down').disabled = !row.nextElementSibling;
-    }
+  const preview = $('store-preview');
+  let storeRenderer, previewItem, previewFrame;
+  function showStorePreview(item) {
+    previewItem = item;
+    preview.querySelector('figcaption').textContent = item.name;
+    if (previewFrame) return;
+    const draw = now => {
+      previewFrame = 0;
+      if (!preview.getClientRects().length) return;
+      storeRenderer ??= new WorldRenderer(preview.querySelector('canvas'));
+      const theme = previewItem.slot === 'theme' ? previewItem.id : 'classic';
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      storeRenderer.drawPreview('default', false, previewItem.accessory, theme, reduced ? 0 : now);
+      if (!reduced) previewFrame = requestAnimationFrame(draw);
+    };
+    previewFrame = requestAnimationFrame(draw);
   }
+
+  function moveStoreRow(group, row, before) {
+    if (before === row || row.nextElementSibling === before) return;
+    const animate = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const positions = animate ? Array.from(group.children, el => [el, el.getBoundingClientRect().top]) : [];
+    group.insertBefore(row, before);
+    for (const [el, top] of positions) {
+      if (el.classList.contains('dragging')) continue;
+      el.getAnimations().forEach(animation => animation.cancel());
+      const delta = top - el.getBoundingClientRect().top;
+      if (delta) el.animate([{ transform: `translateY(${delta}px)` }, { transform: 'none' }],
+        { duration: 180, easing: 'ease-out' });
+    }
+    updateStoreSave();
+  }
+
+  function reorderHandle(row, group, item) {
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.className = 'store-grip';
+    handle.textContent = '⠿';
+    handle.title = 'Drag to reorder ' + item.name + ' or use the up and down arrow keys';
+    handle.setAttribute('aria-label', handle.title);
+    handle.onkeydown = event => {
+      if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      const up = event.key === 'ArrowUp';
+      const next = up ? row.previousElementSibling : row.nextElementSibling;
+      if (!next) return;
+      moveStoreRow(group, row, up ? next : next.nextElementSibling);
+      handle.focus();
+    };
+    handle.onpointerdown = event => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      event.preventDefault();
+      const id = event.pointerId;
+      const start = row.getBoundingClientRect();
+      const grabX = event.clientX - start.left, grabY = event.clientY - start.top;
+      const originalNext = row.nextElementSibling;
+      const panel = $('admin');
+      let x = event.clientX, y = event.clientY, frame;
+      row.getAnimations().forEach(animation => animation.cancel());
+      row.classList.add('dragging');
+      group.setPointerCapture(id);
+
+      const position = () => {
+        const bounds = group.getBoundingClientRect();
+        const top = Math.min(bounds.bottom - row.offsetHeight, Math.max(bounds.top, y - grabY));
+        const middle = top + row.offsetHeight / 2;
+        const before = Array.from(group.children).find(el =>
+          el !== row && middle < bounds.top + el.offsetTop + el.offsetHeight / 2) ?? null;
+        moveStoreRow(group, row, before);
+        row.style.transform = `translate(${x - grabX - bounds.left}px, ${top - bounds.top - row.offsetTop}px)`;
+      };
+      const tick = () => {
+        const bounds = panel.getBoundingClientRect();
+        if (y < bounds.top + 40) panel.scrollTop -= 8;
+        else if (y > bounds.bottom - 40) panel.scrollTop += 8;
+        position();
+        frame = requestAnimationFrame(tick);
+      };
+      frame = requestAnimationFrame(tick);
+      group.onpointermove = move => {
+        if (move.pointerId !== id) return;
+        x = move.clientX;
+        y = move.clientY;
+        position();
+      };
+      group.onpointercancel = () => moveStoreRow(group, row, originalNext);
+      group.onlostpointercapture = () => {
+        cancelAnimationFrame(frame);
+        const release = row.style.transform;
+        row.style.transform = '';
+        row.classList.remove('dragging');
+        if (release && !window.matchMedia('(prefers-reduced-motion: reduce)').matches)
+          row.animate([{ transform: release }, { transform: 'none' }], { duration: 150, easing: 'ease-out' });
+        group.onpointermove = group.onpointercancel = group.onlostpointercapture = null;
+      };
+    };
+    return handle;
+  }
+
   function storeRow(item, group) {
     const row = document.createElement('div');
     row.className = 'store-item';
@@ -152,29 +254,13 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
         name: item.id, defaultValue: item.price });
       label.append(input);
     }
-    const actions = document.createElement('div');
-    actions.className = 'store-move';
-    for (const [direction, symbol] of [['up', '↑'], ['down', '↓']]) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'admin-button store-move-' + direction;
-      button.textContent = symbol;
-      button.title = `Move ${item.name} ${direction}`;
-      button.setAttribute('aria-label', button.title);
-      button.onclick = () => {
-        const up = direction === 'up';
-        const neighbor = up ? row.previousElementSibling : row.nextElementSibling;
-        if (!neighbor) return;
-        group.insertBefore(row, up ? neighbor : neighbor.nextElementSibling);
-        updateMoveButtons(group);
-        const focusTarget = button.disabled ? actions.querySelector('button:enabled') : button;
-        focusTarget?.focus({ preventScroll: true });
-        status('');
-        updateStoreSave();
-      };
-      actions.append(button);
-    }
-    row.append(label, actions);
+    const show = document.createElement('button');
+    show.type = 'button';
+    show.className = 'admin-button store-look';
+    show.textContent = 'Preview';
+    show.setAttribute('aria-label', 'Preview ' + item.name);
+    show.onclick = () => showStorePreview(item);
+    row.append(reorderHandle(row, group, item), label, show);
     return row;
   }
   storeForm.oninput = updateStoreSave;
@@ -211,27 +297,40 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     const active = () => visit === storeVisit && !$('admin-store').hidden;
     storeItems.replaceChildren();
     savedStoreOrders = {};
+    storeForm.classList.remove('has-edits');
     storeSave.disabled = true;
     try {
       if (storeWrite) await storeWrite.catch(() => {});
       const { items } = await adminRequest('/api/customization', { cache: 'no-store' });
       if (!active()) return;
-      for (const [category, title] of [['accessories', 'Accessories'], ['themes', 'Themes']]) {
+      showStorePreview(items[0]);
+      for (const [category, title] of [['accessories', 'Accessories'], ['trails', 'Trails'], ['themes', 'Themes']]) {
         const group = document.createElement('fieldset');
         const legend = document.createElement('legend');
         legend.textContent = title;
         const rows = document.createElement('div');
         rows.className = 'store-item-list';
         rows.dataset.storeCategory = category;
-        const categoryItems = items.filter(i => (i.slot === 'theme') === (category === 'themes'));
+        const categoryItems = items.filter(i => (i.slot === 'theme' ? 'themes' : i.slot === 'trail' ? 'trails' : 'accessories') === category);
         savedStoreOrders[category] = categoryItems.map(item => item.id);
         rows.append(...categoryItems.map(item => storeRow(item, rows)));
-        updateMoveButtons(rows);
+
         group.append(legend, rows);
         storeItems.append(group);
       }
     } catch (error) { if (active()) status(error.message); }
   };
+
+  function updateGameplayEdits() {
+    let dirty = false;
+    for (const input of gameplayFields.querySelectorAll('input')) {
+      const changed = input.valueAsNumber !== profiles[modePicker.value][input.name];
+      input.classList.toggle('is-edited', changed);
+      dirty ||= changed;
+    }
+    gameplayForm.classList.toggle('has-edits', dirty);
+  }
+  gameplayFields.addEventListener('input', updateGameplayEdits);
 
   function renderSettings(values) {
     gameplayFields.replaceChildren();
@@ -264,6 +363,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
       label.append(input);
       group.append(label);
     }
+    updateGameplayEdits();
   }
 
   function settingsBusy(busy) {
@@ -273,6 +373,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   async function loadSettings() {
     settingsBusy(true);
     gameplayFields.replaceChildren();
+    updateGameplayEdits();
     status('Loading game settings…');
     try {
       ({ modes: profiles, defaults, fields } = await adminRequest('/api/admin/gameplay'));
@@ -361,18 +462,36 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
 
   const rankedHistory = createRankedHistory($('admin-ranked-history'), '/api/admin/users/ranked-history');
 
+  function updateUserEdits() {
+    let dirty = false;
+    for (const field of userForm.querySelectorAll('input, select')) {
+      let changed;
+      if (field.type === 'checkbox') changed = field.checked !== field.defaultChecked;
+      else if (field.tagName === 'SELECT') changed = field.value !== field.dataset.saved;
+      else changed = field.value !== field.defaultValue || field.validity.badInput;
+      changed = !!selectedUser && !field.disabled && changed;
+      field.classList.toggle('is-edited', changed);
+      dirty ||= changed;
+    }
+    userForm.classList.toggle('has-edits', dirty);
+  }
+  userForm.addEventListener('input', updateUserEdits);
+  userForm.addEventListener('change', updateUserEdits);
+
   async function loadScores(name) {
     const id = ++scoreId;
     eloInput.value = '';
     eloInput.disabled = true;
     for (const input of Object.values(scoreInputs)) { input.disabled = true; input.value = ''; }
     for (const button of saveButtons) button.disabled = true;
+    updateUserEdits();
     try {
       const scores = await adminRequest('/api/admin/users/scores?name=' + encodeURIComponent(name));
       if (id !== scoreId || selectedUser?.name !== name) return;
       for (const [key, input] of Object.entries(scoreInputs)) { input.disabled = false; input.defaultValue = input.value = scores[key] ?? ''; }
       eloInput.defaultValue = eloInput.value = scores.rating;
       eloInput.disabled = false;
+      updateUserEdits();
       for (const button of saveButtons) button.disabled = false;
     } catch (error) { if (id === scoreId) status(error.message); }
   }
@@ -395,17 +514,17 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
       return;
     }
     setPlayerName($('admin-edit-name'), user.name, user.admin);
-    $('admin-user-newname').value = user.name;
+    $('admin-user-newname').defaultValue = $('admin-user-newname').value = user.name;
     $('admin-edit-summary').textContent = `Level ${user.level} · ${user.xp.toLocaleString()} XP${user.banned ? ' · Banned' : ''}`;
     xpInput.defaultValue = xpInput.value = String(user.xp);
-    grantAdmin.checked = user.admin;
+    grantAdmin.defaultChecked = grantAdmin.checked = user.admin;
     grantAdmin.disabled = user.admin && me?.().toLowerCase() === user.name.toLowerCase();
     $('admin-grant-label').textContent = 'Admin access';
     // Banning yourself is rejected server-side; don't even offer it.
     banButton.disabled = false;
     banButton.hidden = me?.().toLowerCase() === user.name.toLowerCase();
     banButton.textContent = user.banned ? 'Unban user' : 'Ban user';
-    for (const input of choices.querySelectorAll('input')) input.checked = Boolean(user.accessories & Number(input.value));
+    for (const input of choices.querySelectorAll('input')) input.defaultChecked = input.checked = Boolean(user.accessories & Number(input.value));
     loadout.selectUser(user);
     updatePreview();
     loadScores(user.name);

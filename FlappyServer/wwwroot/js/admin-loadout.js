@@ -6,7 +6,7 @@ export function createAdminLoadout(controls, inventory, canvas, specialChoices, 
   const slots = new Map();
   const ownership = new Map();
   let skins, items, renderer, catalog;
-  const labels = { skin: 'Bird', head: 'Headwear', face: 'Eyewear', trail: 'Trail', theme: 'Theme' };
+  const labels = { skin: 'Bird', hand: 'Hand-held', head: 'Headwear', face: 'Eyewear', trail: 'Trail', theme: 'Theme' };
 
   function addSlot(slot, options) {
     const label = document.createElement('label');

@@ -22,9 +22,11 @@ const palettes = {
 const models = new Map(), portrait = new Map();
 const WING_POSES_PER_RADIAN = 8;
 const DETROIT_CAP = 1, MAGIC_WAND = 2, BACON = 8, COFFEE = 16;
-const CLOUD_CAP = 32, BERRY_BEANIE = 64, FLIGHT_GOGGLES = 128, STARDUST = 256;
-const HELD_ACCESSORIES = MAGIC_WAND | BACON | COFFEE;
-const MESH_ACCESSORIES = DETROIT_CAP | HELD_ACCESSORIES | CLOUD_CAP | BERRY_BEANIE | FLIGHT_GOGGLES | STARDUST;
+const CLOUD_CAP = 32, BERRY_BEANIE = 64, FLIGHT_GOGGLES = 128;
+const DAWNBLADE = 512, LANTERN = 1024, LOLLIPOP = 2048, PENNANT = 4096, SUNFLOWER = 8192;
+const SHOP_HANDHELD = DAWNBLADE | LANTERN | LOLLIPOP | PENNANT | SUNFLOWER;
+const HELD_ACCESSORIES = MAGIC_WAND | BACON | COFFEE | SHOP_HANDHELD;
+const MESH_ACCESSORIES = DETROIT_CAP | HELD_ACCESSORIES | CLOUD_CAP | BERRY_BEANIE | FLIGHT_GOGGLES;
 export const LIOPLEURODON = 4;
 // The Liopleurodon accessory no longer replaces the bird on its own: it
 // unlocks the matching "Special" skin (see Skins.cs), which the player can
@@ -111,6 +113,38 @@ function coffeeCup(m, x, y, z) {
   m.oval(cupX, cupY - 4.8, z, 4.6, 1.4, 3.8, '#573222');
 }
 
+function shopHandheld(m, flags, x, y, z) {
+  if (flags & DAWNBLADE) {
+    m.box(x-1, y-6, z, 2, 10, 2, '#784733');
+    m.box(x-5, y-7, z, 10, 2, 3, '#f6bb4b');
+    m.wedge([x-2,y-7,z], [x+2,y-7,z], [x,y-7,z+3], [x+2,y-24,z+1], '#b9efff');
+  } else if (flags & LANTERN) {
+    m.oval(x, y+2, z, 4, 5, 2, '#6f5442');
+    m.box(x-4, y+4, z, 8, 10, 5, '#ffce63');
+    for (const dx of [-4,3]) m.box(x+dx, y+4, z+5, 1, 10, 1, '#573c3e');
+    for (const dy of [3,14]) m.box(x-5, y+dy, z, 10, 2, 6, '#354755');
+  } else if (flags & LOLLIPOP) {
+    m.box(x-1, y-12, z, 2, 16, 2, '#fff4cf');
+    m.oval(x, y-15, z, 7, 7, 2.6, '#d8336a');
+    for (let i=0; i<25; i++) {
+      const a=i*0.32, radius=0.7+i*0.19;
+      m.oval(x+Math.cos(a)*radius, y-15+Math.sin(a)*radius, z+2.1, 1, 1, .65, '#ffdfc0', 0, 3, 6);
+    }
+  } else if (flags & PENNANT) {
+    m.box(x-1, y-22, z, 2, 26, 2, '#be8e64');
+    m.wedge([x+1,y-21,z], [x+1,y-10,z], [x+1,y-16,z+2], [x+17,y-17,z], '#ff5862');
+    m.box(x+4,y-20,z+1,2,9,1,'#fff4bd');
+  } else if (flags & SUNFLOWER) {
+    m.box(x-1,y-16,z,2,20,2,'#367b49');
+    m.oval(x+3,y-5,z,4,2,1,'#62b45a',-.6);
+    for (let i=0; i<8; i++) {
+      const a=i*Math.PI/4;
+      m.oval(x+Math.cos(a)*5,y-16+Math.sin(a)*5,z,4,2,1.3,'#ffcc3c',a);
+    }
+    m.oval(x,y-16,z+1.5,3.8,3.8,2,'#70462d');
+  }
+}
+
 function bill(m, x, y, length, width, color, hook = 0) {
   m.wedge([x, y - 3, -width], [x, y - 3, width], [x - 1, y + 2, 0], [x + length, y + hook, 0], color);
 }
@@ -143,12 +177,6 @@ function buildBird(id, admin, accessories) {
     ? ['#286a6b', '#327d7c', '#327778', '#e9ce94'] : palettes[id];
   const hinges = [];
   const mesh = makeMesh(m => {
-    if (accessories & STARDUST) {
-      for (const [x, y, size] of [[-23, 0, 2.7], [-29, -3, 1.8], [-34, 2, 1.2]]) {
-        m.oval(x, y, 1, size, size * 0.52, 0.6, '#ffdf75', 0, 4, 8);
-        m.oval(x, y, 1, size * 0.44, size * 1.2, 0.6, '#ffe6a1', 0, 4, 8);
-      }
-    }
     const drawEye = (x, y, z, pale) => {
       eye(m, x, y, z, pale);
       if (accessories & FLIGHT_GOGGLES) {
@@ -171,6 +199,7 @@ function buildBird(id, admin, accessories) {
       if (holdAccessory && z > 0 && (accessories & HELD_ACCESSORIES)) {
         const start = m.vertices.length;
         const gripX = x + 1, gripY = y + 4, gripZ = z + 8;
+        shopHandheld(m, accessories, gripX, gripY, gripZ);
         if (accessories & MAGIC_WAND) magicWand(m, gripX, gripY, gripZ, wing);
         if (accessories & BACON) baconSlice(m, gripX, gripY + 3, gripZ + 2);
         if (accessories & COFFEE) coffeeCup(m, gripX, gripY + 1, gripZ);

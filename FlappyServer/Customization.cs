@@ -21,6 +21,16 @@ public static class Customization
         new("berry-beanie", "Berry Beanie", "head", 450, BirdAccessory.BerryBeanie),
         new("flight-goggles", "Flight Goggles", "face", 400, BirdAccessory.FlightGoggles),
         new("stardust", "Stardust Trail", "trail", 650, BirdAccessory.Stardust),
+        new("dawnblade", "Dawnblade", "hand", 750, BirdAccessory.Dawnblade),
+        new("lantern", "Firefly Lantern", "hand", 600, BirdAccessory.Lantern),
+        new("lollipop", "Berry Swirl Pop", "hand", 350, BirdAccessory.Lollipop),
+        new("pennant", "Race Pennant", "hand", 450, BirdAccessory.Pennant),
+        new("sunflower", "Sunflower", "hand", 400, BirdAccessory.Sunflower),
+        new("ember", "Ember Wake", "trail", 650, BirdAccessory.Ember),
+        new("bubble", "Bubble Parade", "trail", 500, BirdAccessory.Bubble),
+        new("aurora", "Aurora Ribbon", "trail", 850, BirdAccessory.Aurora),
+        new("petal", "Cherry Petals", "trail", 650, BirdAccessory.Petal),
+        new("pulse", "Arcade Pulse", "trail", 750, BirdAccessory.Pulse),
         new(ClassicTheme, "Classic", "theme", 0),
         new("golden-hour", "Golden Hour", "theme", 550),
         new("winter", "Winter", "theme", 800),
@@ -50,10 +60,10 @@ public static class Customization
 
     public static Item? Find(string? id) => Items.FirstOrDefault(item => item.Id == id);
 
-    internal static string StoreCategory(Item item) => item.Slot == "theme" ? "themes" : "accessories";
+    internal static string StoreCategory(Item item) => item.Slot switch { "theme" => "themes", "trail" => "trails", _ => "accessories" };
 
     internal static Item[] OrderStoreItems(IEnumerable<Item> items, IReadOnlyDictionary<string, string[]> orders) =>
-        items.OrderBy(item => item.Slot == "theme").ThenBy(item =>
+        items.OrderBy(item => item.Slot switch { "theme" => 2, "trail" => 1, _ => 0 }).ThenBy(item =>
         {
             var index = orders.TryGetValue(StoreCategory(item), out var ids) ? Array.IndexOf(ids, item.Id) : -1;
             return index < 0 ? int.MaxValue : index;

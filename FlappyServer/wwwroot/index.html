@@ -17,6 +17,7 @@
     <!-- account widget, top right -->
     <div id="account">
       <button id="btn-logout" class="glossy alt small" hidden>Log out</button>
+      <button id="btn-admin" class="glossy small" aria-controls="admin" hidden><span aria-hidden="true">♛</span> Admin</button>
     </div>
 
     <!-- live server plates, top left: users online + the all-time flap count
@@ -154,6 +155,7 @@
             <div id="customization-tabs" role="group" aria-label="Customization categories">
               <button class="glossy menu-button" type="button" data-category="skins" aria-pressed="true">Skins</button>
               <button class="glossy alt menu-button" type="button" data-category="accessories" aria-pressed="false">Accessories</button>
+              <button class="glossy alt menu-button" type="button" data-category="trails" aria-pressed="false">Trails</button>
               <button class="glossy alt menu-button" type="button" data-category="themes" aria-pressed="false">Themes</button>
             </div>
             <p id="customization-status" role="status"></p>
@@ -249,10 +251,6 @@
         </div>
       </section>
     </main>
-
-    <div class="menu-corner">
-      <button id="btn-admin" class="glossy menu-button" aria-controls="admin" hidden><span aria-hidden="true">♛</span> Admin</button>
-    </div>
 
     <!-- global chat (menu only) -->
     <button id="chat-toggle" class="glossy" title="Chat" aria-label="Open chat">💬</button>
@@ -444,9 +442,10 @@
       <p id="admin-err" class="admin-status" role="status"></p>
       <section id="admin-store" class="admin-card" aria-labelledby="store-heading" hidden>
         <h2 id="store-heading">Store</h2>
+        <figure id="store-preview"><canvas width="720" height="320"></canvas><figcaption></figcaption></figure>
         <form id="store-form">
           <div id="store-items"></div>
-          <button type="submit" id="store-save" class="admin-button admin-primary" disabled>Save changes</button>
+          <span class="admin-save-group"><button type="submit" id="store-save" class="admin-button admin-primary" disabled>Save changes</button><span class="unsaved-label" role="status">Unsaved Changes</span></span>
         </form>
       </section>
       <section id="admin-audit" class="admin-card" aria-label="Admin audit log" hidden>
@@ -480,7 +479,7 @@
             <div id="changelog-preview"></div>
           </section>
           <div class="admin-actions">
-            <button id="changelog-publish" class="admin-button admin-primary">Publish changelog</button>
+            <span class="admin-save-group"><button id="changelog-publish" class="admin-button admin-primary">Publish changelog</button><span class="unsaved-label" role="status">Unsaved Changes</span></span>
             <button id="changelog-delete" class="admin-button admin-danger" type="button" hidden>Delete entry</button>
           </div>
           <p id="changelog-publish-status" role="status"></p>
@@ -506,7 +505,7 @@
             <button id="btn-import-gameplay" type="button" class="admin-button" disabled>Import all modes</button>
             <input id="gameplay-file" type="file" accept=".json,application/json" hidden>
             <button id="btn-admin-reset-gameplay" type="button" class="admin-button" disabled>Load Defaults</button>
-            <button id="btn-admin-save-gameplay" class="admin-button admin-primary" disabled>Save Settings</button>
+            <span class="admin-save-group"><button id="btn-admin-save-gameplay" class="admin-button admin-primary" disabled>Save Settings</button><span class="unsaved-label" role="status">Unsaved Changes</span></span>
           </div>
         </form>
       </section>
@@ -529,7 +528,7 @@
           <p id="admin-select-hint">Select a user to edit their name, XP, access, accessories, and leaderboard scores.</p>
           <form id="admin-user-form" hidden>
             <div class="admin-user-actions">
-              <button type="submit" class="admin-button admin-primary">Save</button>
+              <span class="admin-save-group"><button type="submit" class="admin-button admin-primary">Save</button><span class="unsaved-label" role="status">Unsaved Changes</span></span>
               <button id="btn-admin-ban" class="admin-button admin-danger" type="button">Ban user</button>
             </div>
             <div class="admin-user-preview">
@@ -574,7 +573,7 @@
               <p>Leave a score blank to clear its leaderboard entry.</p>
             </fieldset>
             <div class="admin-actions">
-              <button id="btn-admin-save-user" type="submit" class="admin-button admin-primary">Save</button>
+              <span class="admin-save-group"><button id="btn-admin-save-user" type="submit" class="admin-button admin-primary">Save</button><span class="unsaved-label" role="status">Unsaved Changes</span></span>
             </div>
           </form>
         </section>
