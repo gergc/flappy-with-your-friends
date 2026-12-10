@@ -174,40 +174,45 @@ function renderLevelPlate() {
     : 'MAX LEVEL';
 }
 
+async function syncAccount() {
+  const res = await apiFetch('/api/auth/me');
+  if (!res.ok && res.status !== 401) throw new Error('Account lookup failed.');
+  const d = res.ok ? await res.json() : null;
+  accountName = d?.name || '';
+  setAdmin(!!accountName && d.admin === true);
+  account = accountName ? {
+    name: d.name,
+    level: d.level || 0,
+    xp: d.xp || 0,
+    xpIntoLevel: d.xpIntoLevel || 0,
+    xpForNextLevel: d.xpForNextLevel || 0,
+    skin: d.skin || 'default',
+    admin: d.admin === true,
+    accessories: d.accessories ?? 0,
+    wallet: d.wallet ?? null,
+    rating: d.rating ?? null,
+    rank: d.rank ?? null,
+    ratedGames: d.ratedGames ?? 0,
+  } : null;
+  if (!accountName) {
+    settingsSyncedFor = '';
+  } else if (settingsSyncedFor !== accountName) {
+    const owner = accountName;
+    const response = await apiFetch('/api/settings/me');
+    if (!response.ok) throw new Error('Account settings unavailable.');
+    const settings = await response.json();
+    if (owner === accountName) {
+      applyRemoteSettings(settings);
+      settingsSyncedFor = owner;
+    }
+  }
+}
+
 async function refreshAccount() {
-  try {
-    const res = await apiFetch('/api/auth/me');
-    if (res.ok) {
-      const d = await res.json();
-      accountName = d.name || '';
-      setAdmin(!!accountName && d.admin === true);
-      account = accountName ? {
-        name: d.name,
-        level: d.level || 0,
-        xp: d.xp || 0,
-        xpIntoLevel: d.xpIntoLevel || 0,
-        xpForNextLevel: d.xpForNextLevel || 0,
-        skin: d.skin || 'default',
-        admin: d.admin === true,
-        accessories: d.accessories ?? 0,
-        wallet: d.wallet ?? null,
-        rating: d.rating ?? null,       // competitive rating (server-authoritative)
-        rank: d.rank ?? null,           // bird-rank name for the rating
-        ratedGames: d.ratedGames ?? 0,
-      } : null;
-    } else { accountName = ''; account = null; setAdmin(false); }
-  } catch { accountName = ''; account = null; setAdmin(false); }
+  try { await syncAccount(); }
+  catch { showToast('Could not refresh your account or preferences.'); }
   applyAccountUI();
   changelog.refresh();
-  // When the account changes (sign-in, or already signed in on page load):
-  // pull its server settings so they follow the account to this browser.
-  // The synced-for guard keeps later refreshes (XP credit after a round,
-  // …) from clobbering local tweaks with a stale server copy.
-  if (accountName && settingsSyncedFor !== accountName) {
-    settingsSyncedFor = accountName;
-    pullSettings();
-  }
-  if (!accountName) settingsSyncedFor = '';
 }
 
 // Small floating notice (XP earned, level up, skin problems).
@@ -291,8 +296,8 @@ $('btn-logout').addEventListener('click', async () => {
   setAdmin(false);
   myName = '';
   settingsSyncedFor = '';
-  restoreLocalSettings();   // guests play on this browser's local copy
   applyAccountUI();
+  await restoreGuestSettings();
   changelog.refresh();
 });
 
@@ -770,9 +775,6 @@ function openChatStream() {
     // On error the browser reconnects on its own; nothing to do here.
   } catch { /* no EventSource: the fallback poll below covers chat */ }
 }
-refreshChat();
-refreshAccount();
-openChatStream();
 setInterval(() => {
   if (!$('menu').hidden && Date.now() - lastChatPush > 10000) refreshChat();
 }, 4000);
@@ -803,8 +805,6 @@ async function refreshStats() {
     if (res.ok) paintStats(await res.json());
   } catch { /* server unreachable: keep whatever is on screen */ }
 }
-openStatsStream();
-refreshStats();
 setInterval(() => {
   if (!$('menu').hidden && Date.now() - lastStatsPush > 10000) refreshStats();
 }, 5000);
@@ -1992,8 +1992,6 @@ function drawMenuWorld(now) {
     menuBirds.drawMenuForeground(width, menuSeconds, !stationary, theme);
   }
 }
-requestAnimationFrame(loop);
-
 // ---------- menu wiring ----------
 $('btn-sp').addEventListener('click', () => {
   for (const canvas of $('solo').querySelectorAll('canvas[data-skin]')) {
@@ -2341,22 +2339,11 @@ function applyRemoteSettings(d) {
   muted = d.muted === true;
   applyVolumes(); applyFpsSetting(); applyLiveSetting(); applyFlapSetting(); applyMute();
 }
-async function pullSettings() {
-  if (!accountName) return;
-  try {
-    const name = accountName;
-    const res = await apiFetch('/api/settings/me');
-    if (res.ok) {
-      const profile = await res.json();
-      if (name === accountName) applyRemoteSettings(profile);
-    }
-  } catch { }                  // server unreachable: keep the local copy
+async function restoreGuestSettings() {
+  try { await ensureDevice(); }
+  catch { /* A guest can still play with this device's local defaults. */ }
+  if (!accountName) applyRemoteSettings(deviceSettings);
 }
-// Back to this browser's local copy after signing out.
-function restoreLocalSettings() {
-  applyRemoteSettings(deviceSettings);
-}
-ensureDevice().then(() => { if (!accountName) restoreLocalSettings(); }).catch(() => {});
 
 
 // The account widget's name opens your own profile page.
@@ -2383,11 +2370,6 @@ function firstGesture() {
   window.removeEventListener('keydown', firstGesture);
   kickIn();
 }
-window.addEventListener('pointerdown', firstGesture);
-window.addEventListener('keydown', firstGesture);
-audio.init().then(() => {
-  if (audio.ctx && audio.ctx.state === 'running' && titleViews.has(screen)) audio.setTrack('title');
-}).catch(() => { });
 
 // ---------- testing hooks ----------
 // ?musicLevel=N pins the gameplay music to phase N+1's difficulty target —
@@ -2402,6 +2384,27 @@ function gameplayMusicLevel() {
 }
 // Console access for debugging: flappyAudio.debugState()
 window.flappyAudio = audio;
+
+// The session cookie is HttpOnly. Resolve it on the server and apply the
+// owner's settings before the first title frame or any autoplay attempt.
+await syncAccount();
+if (!accountName) await restoreGuestSettings();
+applyAccountUI();
+changelog.refresh();
+refreshChat();
+openChatStream();
+refreshStats();
+openStatsStream();
+requestAnimationFrame(now => {
+  loop(now);
+  document.body.removeAttribute('data-loading');
+  $('startup-status').hidden = true;
+});
+window.addEventListener('pointerdown', firstGesture);
+window.addEventListener('keydown', firstGesture);
+audio.init().then(() => {
+  if (audio.ctx && audio.ctx.state === 'running' && titleViews.has(screen)) audio.setTrack('title');
+}).catch(() => { });
 
 // ?autotest=1 — scripted verification of the audio transition rules
 // (normal phase change, multi-level jump during an entry, death + restart).

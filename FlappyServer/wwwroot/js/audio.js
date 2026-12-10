@@ -74,8 +74,10 @@ export class AudioEngine {
   async _doInit() {
     this.ctx = new (window.AudioContext || window.webkitAudioContext)();
     this.musicGain = this.ctx.createGain();
-    this.musicGain.connect(this.ctx.destination);
     this.sfxGain = this.ctx.createGain();
+    // Preferences can arrive before the context exists. Both new gains default to 1.
+    this._applyVolumes();
+    this.musicGain.connect(this.ctx.destination);
     this.sfxGain.connect(this.ctx.destination);
 
     // Phase list is derived from the recorded files (server scans the folder,

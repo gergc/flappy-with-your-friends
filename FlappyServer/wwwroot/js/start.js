@@ -9,7 +9,7 @@ if (!clientBuild || clientBuild !== new URL(import.meta.url).searchParams.get('b
     status.hidden = false;
     await new Promise(resolve => setTimeout(resolve, 3000));
   }
-  status.hidden = true;
+  status.textContent = 'Loading your preferences…';
   window.addEventListener('pageshow', checkBuild);
   window.addEventListener('focus', checkBuild);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) checkBuild(); });
