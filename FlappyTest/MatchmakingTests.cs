@@ -20,11 +20,13 @@ internal static class MatchmakingTests
         await AsManyLobbiesAsNeeded(check);
         await ThirdPlayerWaitsForOpponent(check);
         await QueueCancellationReleasesAccount(check);
-        await ShortHandedLobbyIsToppedUp(check);
+        await ShortHandedLobbyIsToppedUp(check, closeRating: true);
+        await ShortHandedLobbyIsToppedUp(check, closeRating: false);
         await EmptyLobbiesAreRetired(check);
         await DuelResult(check, forfeit: true);
         await DuelResult(check, forfeit: false);
         await CountdownDeparture(check);
+        await ReadyRoomForfeit(check);
     }
 
     // ---- 1. two nearby ratings fly together right away ----
@@ -222,11 +224,11 @@ internal static class MatchmakingTests
     }
 
     // ---- 6. a lobby left with one player is topped up, not stranded ----
-    private static async Task ShortHandedLobbyIsToppedUp(Action<bool, string> check)
+    private static async Task ShortHandedLobbyIsToppedUp(Action<bool, string> check, bool closeRating)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var store = Store(("Alice", 1500), ("Bob", 1510), ("Cara", 2050));
-        using var mm = NewMatchmaker(store, widenAfter: TimeSpan.FromSeconds(30));
+        var store = Store(("Alice", 1500), ("Bob", 1800), ("Cara", closeRating ? 2100 : 1499.9));
+        using var mm = NewMatchmaker(store, widenAfter: TimeSpan.FromSeconds(closeRating ? 30 : 1));
         using var alice = new MultiplayerTimingTests.TestSocket();
         using var bob = new MultiplayerTimingTests.TestSocket();
         using var cara = new MultiplayerTimingTests.TestSocket();
@@ -241,19 +243,29 @@ internal static class MatchmakingTests
             await alice.Receive("joined", timeout.Token);
             await bob.Receive("joined", timeout.Token);
 
-            // Alice leaves: Bob's lobby drops to one player.
+            // A player who already readied can leave the waiting room without a pre-ready forfeit.
+            alice.Input(new Protocol.ReadyMsg { Ready = true });
+            await alice.Receive("lobby", timeout.Token, m => m.GetProperty("players").EnumerateArray()
+                .Any(p => p.GetProperty("name").GetString() == "Alice" && p.GetProperty("ready").GetBoolean()));
             alice.Dispose();
             await bob.Receive("lobby", timeout.Token,
                 m => m.GetProperty("players").GetArrayLength() == 1);
 
-            // Cara (far from Bob's band) joins. She cannot form a close match,
-            // but the short-handed lobby takes her instead of stranding Bob.
             cara.Input(Join("Cara"));
+            if (!closeRating)
+            {
+                using var early = new CancellationTokenSource(TimeSpan.FromMilliseconds(350));
+                bool matchedEarly;
+                try { await cara.Receive("joined", early.Token); matchedEarly = true; }
+                catch (OperationCanceledException) when (early.IsCancellationRequested) { matchedEarly = false; }
+                check(!matchedEarly, "a replacement 300.1 Elo from the remaining player waits for widening");
+            }
             await cara.Receive("joined", timeout.Token);
             var roster = await cara.Receive("lobby", timeout.Token,
                 m => m.GetProperty("players").GetArrayLength() == 2);
             check(Names(roster).SetEquals(new[] { "Bob", "Cara" }) && mm.LobbyCount() == 1,
-                "a departing player's lobby is topped up from the queue instead of stranding the last player");
+                closeRating ? "a replacement exactly 300 Elo from the remaining player matches immediately"
+                            : "a short-handed lobby accepts a distant replacement after widening");
         }
         finally { await CleanUpAsync(mm, store, timeout.Token, [alice, bob, cara], sessions); }
     }
@@ -285,6 +297,36 @@ internal static class MatchmakingTests
                 "a lobby whose last player left is retired, keeping the lobby count at zero while idle");
         }
         finally { await CleanUpAsync(mm, store, timeout.Token, [alice, bob], sessions); }
+    }
+
+    private static async Task ReadyRoomForfeit(Action<bool, string> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var token = timeout.Token;
+        var store = new DuelSnapshot();
+        var ratings = new Ratings(store);
+        var hub = new GameHub(_ => { }, new Leaderboard(), new Accounts(), ratings: ratings);
+        using var alice = new MultiplayerTimingTests.TestSocket();
+        using var bob = new MultiplayerTimingTests.TestSocket();
+        var a = hub.HandleAsync(alice, "Alice");
+        var b = hub.HandleAsync(bob, "Bob");
+        try
+        {
+            alice.Input(Join("Alice"));
+            bob.Input(Join("Bob"));
+            await alice.Receive("lobby", token, m => m.GetProperty("players").GetArrayLength() == 2);
+            alice.Dispose();
+            var result = await bob.Receive("roundResult", token);
+            check(result.GetProperty("rankedRecord").GetProperty("wins").GetInt32() == 1
+                && ratings.Get("Alice").Rating < Glicko2State.DefaultRating && ratings.Games("Bob") == 1
+                && !hub.CanTopUp, "leaving a matched ready room before ready forfeits once and closes the duel");
+        }
+        finally
+        {
+            alice.Dispose();
+            bob.Dispose();
+            await Task.WhenAll(a, b).WaitAsync(token);
+        }
     }
 
     private static async Task DuelResult(Action<bool, string> check, bool forfeit)

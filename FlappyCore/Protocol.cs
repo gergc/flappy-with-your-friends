@@ -220,7 +220,8 @@ public static class Protocol
     public class RoundResultMsg : Message
     {
         public override string Type => "roundResult";
-        public required RoundStateMsg State { get; set; }
+        // A forfeit in the ready room has no simulated round state.
+        public RoundStateMsg? State { get; set; }
         public List<PlayerInfo> Standings { get; set; } = new();
         public int NextRoundInMs { get; set; }
         public int? ForfeitedPlayerId { get; set; }

@@ -46,6 +46,7 @@ public sealed class Matchmaker : IDisposable
     private readonly Ratings _ratings;
     private readonly TimeSpan _widenAfter;
     private readonly TimeSpan _tick;
+    private readonly CancellationToken _stopping;
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _loop;
     private bool _disposed;
@@ -67,21 +68,18 @@ public sealed class Matchmaker : IDisposable
         public TaskCompletionSource<bool> Dispatched { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
 
-    /// <summary>One live lobby: a freshly created Competitive hub plus the
-    /// rating center of the group it was matched with (approximate after
-    /// departures — it only steers top-up picks).</summary>
-    private sealed class Lobby(GameHub hub, double centerRating)
+    private sealed class Lobby(GameHub hub)
     {
         public string Id { get; } = Guid.NewGuid().ToString("N");
         public GameHub Hub { get; } = hub;
-        public double CenterRating { get; } = centerRating;
-        public int Seats;
+        public List<Ticket> Players { get; } = [];
+        public long VacancySinceMs { get; set; }
     }
 
     public Matchmaker(Action<string> log, Leaderboard leaderboard, Accounts accounts,
         CrewRecords? records = null, Stats? stats = null, string? serverVersion = null,
         GameplaySettings? gameplay = null, Ratings? ratings = null,
-        TimeSpan? widenAfter = null, TimeSpan? tick = null)
+        TimeSpan? widenAfter = null, TimeSpan? tick = null, CancellationToken stopping = default)
     {
         _log = log;
         _leaderboard = leaderboard;
@@ -93,6 +91,7 @@ public sealed class Matchmaker : IDisposable
         _ratings = ratings ?? throw new ArgumentNullException(nameof(ratings));
         _widenAfter = widenAfter ?? DefaultWidenAfter;
         _tick = tick ?? DefaultTick;
+        _stopping = stopping;
         _loop = Task.Run(LoopAsync);
     }
 
@@ -100,7 +99,7 @@ public sealed class Matchmaker : IDisposable
     /// the live lobbies (for the online counter and /health).</summary>
     public int PlayerCount()
     {
-        lock (_gate) return _queue.Count + _lobbies.Sum(l => l.Seats);
+        lock (_gate) return _queue.Count + _lobbies.Sum(l => l.Players.Count);
     }
 
     /// <summary>Live lobbies right now — the "as many as we need" count.</summary>
@@ -197,7 +196,11 @@ public sealed class Matchmaker : IDisposable
             {
                 _queue.Remove(ticket);
                 _activeAccounts.Remove(accountName!);
-                if (ticket.Lobby is { } lobby) lobby.Seats--;
+                if (ticket.Lobby is { } lobby)
+                {
+                    lobby.Players.Remove(ticket);
+                    if (lobby.Players.Count == 1) lobby.VacancySinceMs = Environment.TickCount64;
+                }
             }
         }
     }
@@ -233,7 +236,7 @@ public sealed class Matchmaker : IDisposable
         List<Lobby> empty;
         lock (_gate)
         {
-            empty = _lobbies.Where(l => l.Seats == 0).ToList();
+            empty = _lobbies.Where(l => l.Players.Count == 0).ToList();
             foreach (var lobby in empty) _lobbies.Remove(lobby);
         }
         if (empty.Count > 0) _log("Retired an emptied competitive lobby.");
@@ -287,15 +290,16 @@ public sealed class Matchmaker : IDisposable
                     ticket.Dispatched.TrySetCanceled();
                 }
 
-                // 1) Top-up first: a lobby left with a single player by a
-                //    departure would otherwise wait forever — no new players
-                //    are routed to an existing lobby. Hand it the closest
-                //    queued player (any rating: getting them flying beats a
-                //    purer match).
+                // The remaining player's replacement search starts when the seat opens.
+                // As with a new pair, the longer of the two waits determines the window.
                 foreach (var lobby in _lobbies.ToArray())
                 {
-                    if (lobby.Seats != 1 || !lobby.Hub.CanTopUp) continue;
-                    var pick = _queue.OrderBy(t => Math.Abs(t.Rating - lobby.CenterRating))
+                    if (lobby.Players.Count != 1 || !lobby.Hub.CanTopUp || _queue.Count == 0) continue;
+                    var remainingRating = _ratings.Get(lobby.Players[0].AccountName).Rating;
+                    var pick = _queue
+                        .Where(t => Math.Abs(t.Rating - remainingRating) <= MatchWindow
+                            || now - Math.Min(t.EnqueuedAtMs, lobby.VacancySinceMs) >= _widenAfter.TotalMilliseconds)
+                        .OrderBy(t => Math.Abs(t.Rating - remainingRating))
                         .ThenBy(t => t.EnqueuedAtMs)
                         .FirstOrDefault();
                     if (pick is null) continue;
@@ -326,7 +330,7 @@ public sealed class Matchmaker : IDisposable
 
                     var group = new[] { seed }.Concat(mates).ToArray();
                     foreach (var ticket in group) _queue.Remove(ticket);
-                    var lobby = new Lobby(CreateHub(), group.Average(t => t.Rating));
+                    var lobby = new Lobby(CreateHub());
                     _lobbies.Add(lobby);
                     foreach (var ticket in group) Dispatch(ticket, lobby);
                     _log($"Matched {group.Length} players ({string.Join(", ", group.Select(t => t.AccountName))}) " +
@@ -344,12 +348,12 @@ public sealed class Matchmaker : IDisposable
     private static void Dispatch(Ticket ticket, Lobby lobby)
     {
         ticket.Lobby = lobby;
-        lobby.Seats++;
+        lobby.Players.Add(ticket);
         ticket.Dispatched.TrySetResult(true);
     }
 
     private GameHub CreateHub() =>
-        new(_log, _leaderboard, _accounts, _records, _stats, _serverVersion, _gameplay, _ratings);
+        new(_log, _leaderboard, _accounts, _records, _stats, _serverVersion, _gameplay, _ratings, stopping: _stopping);
 
     public void Dispose()
     {
