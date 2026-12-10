@@ -16,9 +16,6 @@
 
     <!-- account widget, top right -->
     <div id="account">
-      <button id="btn-login" class="glossy alt small">Log in</button>
-      <span id="account-rank" hidden></span>
-      <span id="account-name" hidden></span>
       <button id="btn-logout" class="glossy alt small" hidden>Log out</button>
     </div>
 
@@ -39,16 +36,28 @@
 
     <main id="menu-content">
       <div id="main-menu-buttons">
-        <div id="level-plate" hidden>
-          <span id="level-badge">LV 0</span>
-          <div id="xp-bar"><div id="xp-fill"></div></div>
-          <span id="xp-text">0 / 100 XP</span>
+        <div id="title-profile" class="menu-card" hidden>
+          <canvas id="title-bird" width="200" height="160" aria-label="Equipped bird" role="img"></canvas>
+          <div class="title-identity">
+            <button type="button" id="account-name" aria-controls="profile"></button>
+            <div class="title-rating"><span id="account-rank"></span><span id="title-elo"></span></div>
+          </div>
+          <div class="title-progress">
+            <span id="level-badge">LV 0</span><span id="xp-text">0 / 100 XP</span>
+            <div id="xp-bar"><div id="xp-fill"></div></div>
+          </div>
+          <button id="btn-profile" class="glossy alt menu-button" aria-controls="profile" hidden>Profile</button>
+          <div class="guest-invitation" hidden>
+            <h2>Make this bird yours</h2>
+            <p>For the best experience we recommend logging in</p>
+          </div>
+          <button id="btn-login" class="glossy" type="button" aria-controls="auth" aria-haspopup="dialog" hidden>Log in</button>
         </div>
         <nav class="menu-choices" aria-label="Main menu">
           <button id="btn-sp" class="glossy" aria-controls="solo">Single Player</button>
           <button id="btn-mp" class="glossy" aria-controls="multiplayer">Multiplayer</button>
-          <button id="btn-customization" class="glossy alt" aria-controls="customization">Customization</button>
-          <button id="btn-lb" class="glossy alt" aria-controls="leaderboard">Leaderboard</button>
+          <button id="btn-customization" class="glossy alt" aria-controls="customization">Customize</button>
+          <button id="btn-lb" class="glossy alt" aria-controls="leaderboard">Leaderboards</button>
           <button id="btn-settings" class="glossy alt" aria-controls="settings">Settings</button>
         </nav>
       </div>
@@ -152,19 +161,42 @@
         </div>
       </section>
 
+      <section id="profile" aria-labelledby="profile-title" hidden>
+        <header class="menu-heading">
+          <h2 id="profile-title">Player profile</h2>
+          <button id="btn-profile-back" class="glossy alt menu-button">Back</button>
+        </header>
+        <div id="profile-card" class="menu-card">
+          <canvas id="profile-bird" width="144" height="144" aria-hidden="true"></canvas>
+          <div id="profile-id">
+            <div id="profile-name">…</div>
+            <div id="profile-rating" class="title-rating" hidden></div>
+            <div id="profile-level" hidden>
+              <span id="profile-badge">LV 0</span>
+              <div id="profile-xp-bar"><div id="profile-xp-fill"></div></div>
+              <span id="profile-xp-text">0 / 100 XP</span>
+            </div>
+          </div>
+        </div>
+        <h3 id="profile-stats-head">Player stats</h3>
+        <div id="profile-stats"></div>
+        <section id="profile-ranked-history" class="ranked-history menu-card" hidden></section>
+        <p id="profile-status" role="status" hidden></p>
+      </section>
+
       <section id="leaderboard" aria-labelledby="leaderboard-title" hidden>
         <header class="menu-heading">
-          <h2 id="leaderboard-title">Leaderboard</h2>
+          <h2 id="leaderboard-title">Leaderboards</h2>
           <button id="btn-lb-back" class="glossy alt menu-button">Back</button>
         </header>
         <div class="menu-card">
           <div id="lb-categories" role="group" aria-label="Leaderboard categories">
             <button type="button" class="glossy alt menu-button" data-category="multiplayer" aria-pressed="true">Multiplayer Race</button>
-            <button type="button" class="glossy alt menu-button" data-category="level" aria-pressed="false">Level</button>
+            <button type="button" class="glossy alt menu-button" data-category="endurance" aria-pressed="false">Endurance</button>
+            <button type="button" class="glossy alt menu-button" data-category="competitive" aria-pressed="false">Rank &amp; Rating</button>
             <button type="button" class="glossy alt menu-button" data-category="single-player-easy" aria-pressed="false">Single Player - Easy</button>
             <button type="button" class="glossy alt menu-button" data-category="single-player-hard" aria-pressed="false">Single Player - Hard</button>
-            <button type="button" class="glossy alt menu-button" data-category="competitive" aria-pressed="false">Rank &amp; Rating</button>
-            <button type="button" class="glossy alt menu-button" data-category="endurance" aria-pressed="false">Endurance</button>
+            <button type="button" class="glossy alt menu-button" data-category="level" aria-pressed="false">Level</button>
           </div>
           <div id="lb-content">
             <div>
@@ -527,30 +559,6 @@
     </div>
   </div>
 
-  <!-- ============ player profile (opens from any clickable name:
-       leaderboard, chat, lobby cards, the account widget) ============ -->
-  <div id="profile" class="screen" hidden>
-    <h1 class="title small">PROFILE</h1>
-    <div id="profile-card">
-      <canvas id="profile-bird" width="144" height="144" aria-hidden="true"></canvas>
-      <div id="profile-id">
-        <div id="profile-name">…</div>
-        <div id="profile-level" hidden>
-          <span id="profile-badge">LV 0</span>
-          <div id="profile-xp-bar"><div id="profile-xp-fill"></div></div>
-          <span id="profile-xp-text">0 / 100 XP</span>
-        </div>
-      </div>
-    </div>
-    <h2 id="profile-stats-head">User Stats</h2>
-    <div id="profile-stats"></div>
-    <section id="profile-ranked-history" class="ranked-history" hidden></section>
-    <p id="profile-status" class="foot" role="status" hidden></p>
-    <div class="menu-buttons">
-      <button id="btn-profile-back" class="glossy">Back</button>
-    </div>
-  </div>
-
   <!-- mute button + version badge, bottom-left of EVERY screen (menu, game,
        overlays): they live outside the screen divs so screen switches never
        hide them, and the mute toggle stays one tap away everywhere -->
@@ -574,19 +582,27 @@
   <dialog id="game-settings" class="menu-dialog menu-card" aria-labelledby="settings-title"></dialog>
 
   <!-- ============ account sign-in / sign-up overlay ============ -->
-  <div id="auth" class="overlay" hidden>
-    <h1 class="title small">ACCOUNT</h1>
-    <div class="auth-card">
-      <input id="auth-user" maxlength="16" placeholder="Username" autocomplete="username" spellcheck="false" aria-label="Username">
-      <input id="auth-pass" type="password" maxlength="128" placeholder="Password" autocomplete="current-password" aria-label="Password">
-      <p id="auth-err" class="auth-err"></p>
-      <div class="auth-buttons">
-        <button id="btn-auth-login" class="glossy">Log in</button>
-        <button id="btn-auth-signup" class="glossy alt">Sign up</button>
-      </div>
-      <button id="btn-auth-back" class="glossy alt menu-button auth-back">Back</button>
+  <dialog id="auth" class="menu-dialog menu-card" aria-labelledby="auth-title">
+    <header class="menu-heading">
+      <h2 id="auth-title">Sign in</h2>
+      <button id="btn-auth-back" type="button" class="glossy alt menu-button">Back</button>
+    </header>
+    <form id="auth-login-form">
+      <label>Username<input name="username" autocomplete="username" maxlength="16" spellcheck="false" required></label>
+      <label>Password<input type="password" name="password" autocomplete="current-password" maxlength="128" required></label>
+      <button type="submit" class="glossy">Sign in</button>
+    </form>
+    <form id="auth-signup-form" hidden>
+      <label>Username<input name="username" autocomplete="username" maxlength="16" spellcheck="false" required></label>
+      <label>Password<input type="password" name="password" autocomplete="new-password" maxlength="128" required></label>
+      <button type="submit" class="glossy">Create account</button>
+    </form>
+    <p id="auth-err" role="alert"></p>
+    <div class="auth-switch">
+      <span id="auth-switch-label">New player?</span>
+      <button id="btn-auth-switch" type="button" class="glossy alt menu-button">Sign up</button>
     </div>
-  </div>
+  </dialog>
 
 <script type="module" src="js/main.js"></script>
 </body>

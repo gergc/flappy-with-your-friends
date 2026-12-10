@@ -110,6 +110,7 @@ body { background: #123; }
 @media (min-width: 900px) {
   #menu-content { width: min(540px, calc(100% - var(--menu-chat-width) - var(--menu-chat-width) - 40px)); }
 }
+#menu-content:has(#main-menu-buttons:not([hidden])) { scrollbar-gutter: stable both-edges; }
 @media (max-width: 899px) {
   #menu { padding-bottom: 94px; }
 }
@@ -131,7 +132,7 @@ body { background: #123; }
   #menu { gap: 12px; padding-bottom: 88px; }
   #main-menu-buttons .menu-choices { gap: 7px; margin-block: 8px; }
   #main-menu-buttons .glossy { padding-block: 5px; }
-  #main-menu-buttons #level-plate { margin-bottom: 9px; }
+  #main-menu-buttons #title-profile { margin-bottom: 9px; }
 }
 .menu-button.glossy { min-height: 38px; padding: 6px 11px; border-width: 2px; border-radius: 9px; font-size: 13px; }
 .menu-button.glossy:disabled { opacity: .55; cursor: default; }
@@ -308,8 +309,9 @@ body:has(#menu:not([hidden]) #btn-admin:not([hidden])) #btn-changelog { bottom: 
    mute button clear of it instead of covering the first player chip. */
 @media (max-width: 719px) {
   #btn-mute { bottom: 145px; }
-  body:has(#menu:not([hidden]) :is(#solo, #multiplayer):not([hidden])) #btn-mute { bottom: 40px; }
+  body:has(#menu:not([hidden]) :is(#solo, #multiplayer, #customization, #profile):not([hidden])) #btn-mute { bottom: 40px; }
   #btn-changelog, body:has(#menu:not([hidden]) #btn-admin:not([hidden])) #btn-changelog { bottom: 145px; }
+  body:has(#menu:not([hidden]) #main-menu-buttons:not([hidden]) #btn-login:not([hidden])) :is(#btn-mute, #btn-changelog) { bottom: 40px; }
 }
 
 /* ---------- global chat (main menu) ---------- */
@@ -423,15 +425,13 @@ body:has(#menu:not([hidden]) #btn-admin:not([hidden])) #btn-changelog { bottom: 
 }
 #account .glossy.small:active { transform: translateY(2px); box-shadow: 0 1px 0 #4d5a63, 0 2px 6px rgba(0,0,0,.25); }
 #account-name {
-  font: 800 14px "Segoe UI", sans-serif; color: #5b3c10;
-  background: linear-gradient(#fffbe8, #ffe9b8);
-  border: 3px solid #a85a10; border-radius: 12px; padding: 7px 14px;
-  box-shadow: 0 3px 0 #a85a10, 0 6px 10px rgba(0,0,0,.25), inset 0 2px 3px rgba(255,255,255,.8);
-  max-width: 42vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 800 clamp(18px, 3vmin, 23px) "Segoe UI", sans-serif; color: #5b3c10;
+  background: transparent; border: 0; text-align: start; display: block;
+  padding-inline: 3px;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 @media (max-width: 440px) {
   #account { max-width: calc(100% - 150px); }
-  #account-name { min-width: 0; padding-inline: 9px; }
   #account .glossy.small { white-space: nowrap; }
 }
 
@@ -460,50 +460,58 @@ button.stat-plate:not(:disabled):active { transform: translateY(2px); box-shadow
 button.stat-plate:disabled { cursor: default; }
 
 /* ---------- account sign-in / sign-up overlay ---------- */
-.auth-card {
-  margin-top: 4vmin; z-index: 1;
-  width: min(88vw, 380px);
-  display: flex; flex-direction: column; gap: 12px; align-items: stretch;
-  background: linear-gradient(#fffbe8, #ffe9b8);
-  border: 3px solid #a85a10; border-radius: 14px;
-  box-shadow: 0 5px 0 #a85a10, 0 10px 18px rgba(0,0,0,.35), inset 0 2px 3px rgba(255,255,255,.7);
-  padding: 22px 22px 16px;
-}
-.auth-card input {
-  font: 600 16px "Segoe UI", sans-serif;
-  padding: 10px 14px; border-radius: 10px; border: 2px solid #a85a10;
-  background: #fffbe8; color: #5b3c10; outline: none; text-align: center;
-}
-.auth-card input:focus { border-color: #ff9d2e; }
-.auth-card input::placeholder { color: rgba(91,60,16,.45); }
-.auth-err { color: #a12626; font: 600 13px "Segoe UI", sans-serif; text-align: center; min-height: 16px; }
-.auth-buttons { display: flex; gap: 10px; justify-content: center; }
-.auth-buttons .glossy { padding: 10px 22px; font-size: 16px; border-radius: 12px; }
-/* The exit from the account overlay (logging in OR signing up): a real,
-   visible button — it used to be near-invisible light text on the cream
-   card, so players could get stuck with no obvious way out. */
-.auth-back { align-self: center; min-width: 130px; margin-top: 2px; }
+#auth { max-height: calc(100dvh - 28px); color: #5b3c10; }
+#auth form { margin-top: 20px; }
+#auth label { display: grid; gap: 4px; font-weight: 700; }
+#auth input { width: 100%; padding: 10px 12px; font: inherit; border: 1px solid #b88037; border-radius: 8px; }
+#auth form button { padding: 8px 14px; font-size: 18px; }
+#auth-err:not(:empty) { margin-top: 14px; color: #962e1e; }
+.auth-switch { margin-top: 22px; padding-top: 14px; border-top: 1px solid #cfa96c;
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; font-weight: 650; }
 
-/* ---------- level / XP plate (main menu, signed-in only) ---------- */
-/* Same cream-and-gold arcade language as the name plate: level badge,
-   XP progress bar, and the raw numbers, all in one pill under the title. */
-#level-plate {
-  width: fit-content; max-width: 100%; margin: 2px auto 18px;
-  display: flex; align-items: center; gap: clamp(7px, 2vw, 12px);
-  background: linear-gradient(#fffbe8, #ffe9b8);
-  border: 3px solid #a85a10; border-radius: 999px;
-  box-shadow: 0 4px 0 #a85a10, 0 8px 14px rgba(0,0,0,.25), inset 0 2px 3px rgba(255,255,255,.8);
-  padding: 7px 12px 7px 8px;
+/* ---------- title profile ---------- */
+#title-profile {
+  display: grid; grid-template-columns: 72px minmax(0, 1fr) auto;
+  grid-template-areas: "bird identity identity" "progress progress customize";
+  align-items: center; gap: 8px 12px; width: min(100%, 370px); margin: 2px auto 18px;
+  padding: 12px;
+}
+#title-bird {
+  grid-area: bird; width: 72px; height: 58px; border-radius: 9px; border: 2px solid #a87837;
+  background: linear-gradient(#90d7ec, #d5ecd0);
+}
+#title-bird[data-theme="night-flight"] { background: linear-gradient(#29365a, #939bc4); }
+#title-bird[data-theme="winter"] { background: linear-gradient(#91c8e5, #f5faff); }
+#title-bird[data-theme="underwater"] { background: linear-gradient(#31b6c4, #145a75); }
+#title-bird[data-theme="cityscape"] { background: linear-gradient(#62bfe9, #d6ebed); }
+#title-bird[data-theme="golden-hour"] { background: linear-gradient(#ac7b99, #ffd78d); }
+.title-identity { grid-area: identity; min-width: 0; padding-inline-start: 4px; }
+.guest-invitation { grid-area: identity; min-width: 0; }
+.guest-invitation h2 { font-size: 20px; line-height: 1.15; color: #704310; }
+.guest-invitation p { margin-top: 4px; font-size: 14px; line-height: 1.35; }
+#title-profile #btn-login {
+  grid-row: 2; grid-column: 1 / -1; padding: 8px 14px; font-size: 16px;
+  border-width: 2px; border-radius: 9px; min-height: 40px;
+}
+.title-rating { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; font-size: 14px; font-weight: 700; }
+#title-elo { font-variant-numeric: tabular-nums; }
+.title-progress {
+  grid-area: progress; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 3px 7px;
+}
+#title-profile #btn-profile { grid-area: profile; }
+#title-profile:has(#btn-profile:not([hidden])) { grid-template-areas: "bird identity identity" "progress progress progress" "profile customize customize"; }
+#title-profile #btn-customization {
+  grid-area: customize; padding: 8px 10px; font-size: 15px; border-width: 2px; border-radius: 9px;
 }
 #level-badge {
-  font: 900 15px "Segoe UI", sans-serif; letter-spacing: 1px; color: #fff;
+  font: 900 13px "Segoe UI", sans-serif; letter-spacing: .5px; color: #fff;
   text-shadow: 0 1px 2px rgba(0,0,0,.45);
   background: linear-gradient(#ffcf7d 0%, #ff9d2e 45%, #f28018 50%, #ff9d2e 100%);
-  border: 2px solid #a85a10; border-radius: 999px; padding: 5px 12px;
+  border: 2px solid #a85a10; border-radius: 999px; padding: 2px 6px;
   white-space: nowrap;
 }
 #xp-bar {
-  width: clamp(90px, 22vw, 180px); height: 12px;
+  grid-column: 1 / -1; width: 100%; height: 10px;
   background: rgba(91,60,16,.18);
   border: 2px solid #a85a10; border-radius: 999px; overflow: hidden;
 }
@@ -703,18 +711,8 @@ button.stat-plate:disabled { cursor: default; }
 }
 
 /* ---------- player profile (opens from any clickable name) ---------- */
-/* Same sky as the skins/admin screens; the card and stat rows wear the
-   cream/gold plate language so the page reads as part of the game. */
-#profile { background: linear-gradient(#8ed6df, #c9eef2 70%, #dfe8c8 100%); padding: 16px; overflow-y: auto; }
-#profile > .foot { max-width: min(88vw, 560px); text-align: center; margin-top: 2vmin; color: #8a4a12; }
-#profile-card {
-  margin-top: 2vmin; z-index: 1;
-  display: flex; align-items: center; gap: 16px;
-  background: linear-gradient(#fffbe8, #ffe9b8);
-  border: 3px solid #a85a10; border-radius: 14px; padding: 12px 18px;
-  box-shadow: 0 4px 0 #a85a10, 0 8px 14px rgba(0,0,0,.25), inset 0 2px 3px rgba(255,255,255,.8);
-}
-#profile-bird { width: 72px; height: 72px; }
+#profile-card { display: flex; align-items: center; gap: 12px; padding: 12px; }
+#profile-bird { width: 66px; height: 66px; border: 1px solid #b88037; border-radius: 10px; background: linear-gradient(#94d6e7,#d5ebc9); }
 #profile-id { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 #profile-name { font: 800 clamp(20px, 4vmin, 30px) "Segoe UI", sans-serif; color: #5b3c10; letter-spacing: .5px; overflow-wrap: anywhere; }
 #profile-level { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -722,26 +720,13 @@ button.stat-plate:disabled { cursor: default; }
 #profile-xp-bar { width: 140px; height: 10px; background: rgba(91,60,16,.25); border-radius: 999px; overflow: hidden; }
 #profile-xp-fill { height: 100%; width: 0%; background: linear-gradient(#ffce54, #ff9d2e); border-radius: 999px; }
 #profile-xp-text { font: 600 11px "Segoe UI", sans-serif; color: #77583a; font-variant-numeric: tabular-nums; }
-#profile-stats-head {
-  margin-top: 3vmin; z-index: 1; text-transform: uppercase;
-  font: 800 clamp(16px, 3vmin, 22px) "Segoe UI", sans-serif; letter-spacing: 2px; color: #234d58;
-}
-#profile-stats {
-  margin-top: 1.5vmin; z-index: 1;
-  width: min(100%, 420px);
-  display: flex; flex-direction: column; gap: 6px;
-}
-.ustat {
-  display: flex; justify-content: space-between; align-items: center; gap: 10px;
-  background: rgba(255, 251, 232, .8); border: 2px solid #a85a10; border-radius: 10px;
-  padding: 7px 12px; color: #3a2a10; font-size: clamp(13px, 2.6vmin, 16px); font-weight: 600;
-}
-.ustat-value { font-variant-numeric: tabular-nums; color: #5b3c10; }
-#profile .menu-buttons { margin-top: 3vmin; }
-#profile-ranked-history {
-  z-index: 1; width: min(100%, 420px); margin-top: 3vmin;
-  color: #234d58;
-}
+#profile-stats-head { margin: 16px 0 7px; font-size: 18px; }
+#profile-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr)); gap: 8px; }
+.ustat { display: grid; align-content: start; gap: 4px; padding: 9px 12px; border: 1px solid #b88037;
+  border-radius: 10px; color: #573b18; background: #fff3cf; font-size: 14px; }
+.ustat-value { font-size: 18px; font-variant-numeric: tabular-nums; }
+#profile-ranked-history { margin-top: 14px; display: grid; gap: 8px; }
+#profile-status { margin: 10px 0; padding: 8px; background: #fff3cf; border-radius: 8px; }
 .ranked-history h2 { font-size: 18px; }
 .ranked-history ul { display: grid; gap: 6px; padding: 0; list-style: none; }
 .ranked-history li {
@@ -996,7 +981,16 @@ button.stat-plate:disabled { cursor: default; }
 #btn-ready.on:active, #btn-readyup.on:active { box-shadow: 0 1px 0 #1e5c33, 0 4px 8px rgba(0,0,0,.3); }
 
 /* ---------- leaderboard ---------- */
-#lb-categories { display: flex; flex-wrap: wrap; gap: 9px 7px; padding-bottom: 5px; }
+#menu-content:has(#leaderboard:not([hidden])) { height: 100%; }
+#leaderboard { container-type: inline-size; height: 100%; display: flex; flex-direction: column; }
+#leaderboard > .menu-card { display: flex; flex-direction: column; min-height: min(180px, 100%); max-height: 100%; overflow: hidden; }
+#lb-categories { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px;
+  padding: 2px 2px 12px; border-bottom: 1px solid #cfa96c; }
+#lb-categories button { min-height: 44px; line-height: 1.15; }
+@container (max-width: 390px) {
+  #lb-categories { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+#lb-content { overflow-y: auto; min-height: 52px; padding-inline-end: 3px; scrollbar-gutter: stable; overscroll-behavior: contain; }
 :is(#lb-categories, .settings-box) button[aria-pressed="true"] {
   background: #ffd23e; border-color: #9a6b00; color: #3a2a10; text-shadow: none;
   box-shadow: 0 3px 0 #9a6b00, 0 5px 8px rgba(0,0,0,.2);
@@ -1107,10 +1101,6 @@ button.stat-plate:disabled { cursor: default; }
   width: 1.65em;
   height: 1.65em;
   flex: none;
-}
-#account-rank {
-  flex: none;
-  font-size: 21px;
 }
 
 /* Admin names read as gold everywhere — chat, the roster beside the MP

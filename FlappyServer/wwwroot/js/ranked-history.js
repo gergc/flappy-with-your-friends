@@ -13,7 +13,7 @@ export function createRankedHistory(panel, endpoint) {
   const pageLabel = document.createElement('span');
   for (const [button, label] of [[previous, 'Previous'], [next, 'Next']]) {
     button.type = 'button';
-    button.className = 'admin-button';
+    button.className = panel.id === 'profile-ranked-history' ? 'glossy alt menu-button' : 'admin-button';
     button.textContent = label;
   }
   controls.append(previous, pageLabel, next);
