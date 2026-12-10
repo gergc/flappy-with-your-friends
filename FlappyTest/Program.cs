@@ -1307,6 +1307,23 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         reloaded[Protocol.Endurance] == endurance && reloaded[Protocol.Competitive] == competitive,
         "all five tuning profiles persist independently");
 
+    const string settingsRoute = "/api/admin/gameplay";
+    var export = (await admin.GetFromJsonAsync<JsonElement>(settingsRoute)).GetProperty("modes");
+    var importedModes = reloaded.ToDictionary(pair => pair.Key, pair => pair.Value);
+    importedModes["easy"] = easy with { StartSpeed = 190 };
+    importedModes["competitive"] = competitive with { StartSpeed = 1000 };
+    Check((await rando.PutAsJsonAsync(settingsRoute, new { modes = export })).StatusCode == HttpStatusCode.Forbidden
+        && (await admin.PutAsJsonAsync(settingsRoute, new { modes = new { easy } })).StatusCode == HttpStatusCode.BadRequest
+        && (await admin.PutAsJsonAsync(settingsRoute, new { modes = importedModes })).StatusCode == HttpStatusCode.BadRequest
+        && new GameplaySettings(new TestSnapshot(TestFile("gameplay.json"))).Snapshot()["easy"] == easy,
+        "settings import rejects unauthorized, incomplete and invalid files without partial writes");
+    importedModes["competitive"] = competitive with { StartSpeed = 244 };
+    Check((await admin.PutAsJsonAsync(settingsRoute, new { modes = importedModes })).IsSuccessStatusCode
+        && new GameplaySettings(new TestSnapshot(TestFile("gameplay.json"))).Snapshot().All(pair => importedModes[pair.Key] == pair.Value)
+        && (await admin.PutAsJsonAsync(settingsRoute, new { modes = export })).IsSuccessStatusCode
+        && new GameplaySettings(new TestSnapshot(TestFile("gameplay.json"))).Snapshot().All(pair => reloaded[pair.Key] == pair.Value),
+        "settings import persists all modes together and restores a previous export");
+
     chat.Post("Matt", "keep me");
     var duplicateOne = chat.Post("Matt", "same message")!;
     var duplicateTwo = chat.Post("Matt", "same message")!;

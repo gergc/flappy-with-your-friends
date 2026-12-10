@@ -769,22 +769,34 @@ public static class Bootstrap
             if (RequireAdmin(ctx, accounts) is { } denied) return denied;
             return Results.Json(new { modes = gameplay.Snapshot(), defaults = GameplaySettings.DefaultProfiles, fields = GameplaySettings.Fields });
         });
+        app.MapPut("/api/admin/gameplay", async (HttpContext ctx) =>
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            JsonElement file;
+            try { file = await ctx.Request.ReadFromJsonAsync<JsonElement>(); }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return Results.BadRequest(new { error = "Invalid gameplay settings file." }); }
+            var expected = GameplaySettings.DefaultProfiles.Keys.ToArray();
+            if (file.ValueKind != JsonValueKind.Object || !file.TryGetProperty("modes", out var modes)
+                || modes.ValueKind != JsonValueKind.Object || modes.EnumerateObject().Count() != expected.Length)
+                return Results.BadRequest(new { error = "Include settings for all game modes." });
+            var profiles = new Dictionary<string, GameplayTuning>();
+            foreach (var mode in expected)
+            {
+                if (!modes.TryGetProperty(mode, out var json)) return Results.BadRequest(new { error = $"Missing mode: {mode}." });
+                if (ReadTuning(mode, json, out var tuning) is { } error) return Results.BadRequest(new { error = $"{mode}: {error}" });
+                profiles.Add(mode, tuning!);
+            }
+            gameplay.ReplaceAll(profiles);
+            return Results.Json(new { modes = profiles });
+        });
         app.MapPut("/api/admin/gameplay/{mode}", async (HttpContext ctx, string mode) =>
         {
             if (RequireAdmin(ctx, accounts) is { } denied) return denied;
-            GameplayTuning? tuning;
-            try
-            {
-                var json = await ctx.Request.ReadFromJsonAsync<JsonElement>();
-                if (json.ValueKind != JsonValueKind.Object || GameplaySettings.Fields.Any(f => !json.TryGetProperty(f.Key, out _)))
-                    return Results.BadRequest(new { error = "Enter a value for every setting." });
-                tuning = json.Deserialize<GameplayTuning>(WebJson);
-            }
-            catch { return Results.BadRequest(new { error = "Settings must be valid numbers." }); }
-            if (tuning is null) return Results.BadRequest();
-            if (GameplaySettings.Validate(mode, tuning) is { } error)
-                return Results.BadRequest(new { error });
-            try { gameplay.Save(mode, tuning); }
+            JsonElement json;
+            try { json = await ctx.Request.ReadFromJsonAsync<JsonElement>(); }
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return Results.BadRequest(new { error = "Settings must be valid numbers." }); }
+            if (ReadTuning(mode, json, out var tuning) is { } error) return Results.BadRequest(new { error });
+            try { gameplay.Save(mode, tuning!); }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 return Results.Problem("Could not persist the gameplay settings.");
@@ -917,6 +929,16 @@ public static class Bootstrap
         hard = leaderboard.Best(name, Leaderboard.ScoreMode.SinglePlayerHard)?.Score,
         race = leaderboard.Best(name, Leaderboard.ScoreMode.Multiplayer)?.Score,
     };
+
+    private static string? ReadTuning(string mode, JsonElement json, out GameplayTuning? tuning)
+    {
+        tuning = null;
+        if (json.ValueKind != JsonValueKind.Object || GameplaySettings.Fields.Any(f => !json.TryGetProperty(f.Key, out _)))
+            return "Enter a value for every setting.";
+        try { tuning = json.Deserialize<GameplayTuning>(WebJson); }
+        catch (JsonException) { return "Settings must be valid numbers."; }
+        return tuning == null ? "Missing settings." : GameplaySettings.Validate(mode, tuning);
+    }
 
     private sealed record ChatPost(string? Name, string? Text);
     private sealed record ChatDeletePost(int? Id);

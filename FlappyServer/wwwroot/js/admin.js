@@ -31,6 +31,9 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   const gameplayForm = $('admin-gameplay-form');
   const gameplayFields = $('admin-gameplay-fields');
   const saveSettings = $('btn-admin-save-gameplay');
+  const exportSettings = $('btn-export-gameplay');
+  const importSettings = $('btn-import-gameplay');
+  const settingsFile = $('gameplay-file');
   const loadDefaults = $('btn-admin-reset-gameplay');
   const userForm = $('admin-user-form');
   const userList = $('admin-user-list');
@@ -103,17 +106,55 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     }
   }
 
+  function settingsBusy(busy) {
+    for (const control of [modePicker, saveSettings, loadDefaults, exportSettings, importSettings]) control.disabled = busy;
+  }
+
   async function loadSettings() {
-    saveSettings.disabled = loadDefaults.disabled = true;
+    settingsBusy(true);
     gameplayFields.replaceChildren();
     status('Loading game settings…');
     try {
       ({ modes: profiles, defaults, fields } = await adminRequest('/api/admin/gameplay'));
       renderSettings(profiles[modePicker.value]);
-      saveSettings.disabled = loadDefaults.disabled = false;
+      settingsBusy(false);
       status('');
     } catch (error) { status(error.message); }
   }
+
+  exportSettings.addEventListener('click', async () => {
+    settingsBusy(true);
+    try {
+      const { modes } = await adminRequest('/api/admin/gameplay', { cache: 'no-store' });
+      const file = new Blob([JSON.stringify({ modes }, null, 2)], { type: 'application/json' });
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(file);
+      link.download = 'flappy-game-settings.json';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+      status('Exported saved settings for all modes.');
+    } catch (error) { status(error.message); }
+    finally { settingsBusy(false); }
+  });
+
+  importSettings.addEventListener('click', () => settingsFile.click());
+  settingsFile.addEventListener('change', async () => {
+    const file = settingsFile.files[0];
+    settingsFile.value = '';
+    if (!file || !confirm('Replace the saved game settings for all modes with this file?')) return;
+    settingsBusy(true);
+    try {
+      const data = await adminRequest('/api/admin/gameplay', {
+        method: 'PUT', headers: jsonHeaders, body: await file.text(),
+      });
+      profiles = data.modes;
+      renderSettings(profiles[modePicker.value]);
+      status('Imported settings for all modes. New runs will use them.');
+    } catch (error) { status(error.message); }
+    finally { settingsBusy(false); }
+  });
 
   modePicker.addEventListener('change', () => {
     if (profiles) renderSettings(profiles[modePicker.value]);
@@ -128,7 +169,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     const mode = modePicker.value;
     const tuning = { ...profiles[mode] };
     for (const [key, value] of new FormData(gameplayForm)) tuning[key] = Number(value);
-    saveSettings.disabled = loadDefaults.disabled = modePicker.disabled = true;
+    settingsBusy(true);
     try {
       profiles[mode] = await adminRequest(`/api/admin/gameplay/${mode}`, {
         method: 'PUT', headers: jsonHeaders, body: JSON.stringify(tuning),
@@ -136,7 +177,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
       renderSettings(profiles[mode]);
       status('Settings saved for new runs.');
     } catch (error) { status(error.message); }
-    finally { saveSettings.disabled = loadDefaults.disabled = modePicker.disabled = false; }
+    finally { settingsBusy(false); }
   });
 
   function selectedAccessories() {
