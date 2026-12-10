@@ -86,6 +86,13 @@ const stone = makeMesh(m => m.oval(0, 0, 0, 7, 2.5, 1.5, '#b39376', 0.16, 3, 6))
 const tube = makeMesh(m => m.cylinder(30, 18, '#47ac83'));
 const rim = makeMesh(m => m.cylinder(33, 21, '#7bc792'));
 const band = makeMesh(m => m.cylinder(31, 19, '#2b806b'));
+// Cylinder radius, depth, aqua tint strength, and edge reflection strength.
+const glassMaterials = new Map([
+  [tube, [30, 18, 0.24, 0.31]],
+  [rim, [33, 21, 0.44, 0.59]],
+  [band, [31, 19, 0.44, 0.59]],
+]);
+const noGlass = [0, 0, 0, 0];
 const moon = makeMesh(m => {
   m.oval(0, 0, 0, 24, 24, 10, '#dceaff', 0, 10, 24);
   m.oval(-7, -7, 9, 4.8, 3.5, 1, '#acbfe4');
@@ -164,8 +171,10 @@ function createProgram(gl) {
     uniform vec2 u_roll;
     uniform vec2 u_view;
     uniform vec3 u_fogColor;
-    varying vec3 v_color;
+    varying mediump vec3 v_color;
+    varying mediump vec3 v_pipePoint;
     void main() {
+      v_pipePoint = a_point;
       vec3 p = a_point * u_size;
       p.xy = vec2(p.x * u_roll.x - p.y * u_roll.y, p.x * u_roll.y + p.y * u_roll.x);
       p += u_origin;
@@ -178,10 +187,49 @@ function createProgram(gl) {
     }
   `);
   const fragment = shader(gl, gl.FRAGMENT_SHADER, `
-    precision mediump float;
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+      precision highp float;
+    #else
+      precision mediump float;
+    #endif
     uniform float u_alpha;
-    varying vec3 v_color;
-    void main() { gl_FragColor = vec4(v_color, u_alpha); }
+    uniform vec4 u_glass;
+    uniform vec4 u_backdropScale;
+    uniform sampler2D u_backdrop;
+    varying mediump vec3 v_color;
+    varying mediump vec3 v_pipePoint;
+
+    float reflection(float position, float center, float width) {
+      float distance = (position - center) / width;
+      return exp(-distance * distance);
+    }
+
+    void main() {
+      if (u_glass.x == 0.0) {
+        gl_FragColor = vec4(v_color, u_alpha);
+        return;
+      }
+
+      float across = v_pipePoint.x / u_glass.x;
+      float cap = step(v_pipePoint.y, 0.0001) + step(0.9999, v_pipePoint.y);
+      float radius = length(vec2(across, v_pipePoint.z / u_glass.y));
+      float edge = mix(abs(across), radius, cap);
+      float rimLight = reflection(edge, 0.91, 0.055);
+      float shine = (reflection(across, -0.52, 0.075) * 0.63
+        + reflection(across, -0.43, 0.23) * 0.09
+        + reflection(across, 0.77, 0.11) * 0.22) * (1.0 - cap);
+
+      // Sample the water behind the pipe, bending it more toward the curved edges.
+      vec2 offset = vec2(-across * (5.0 + abs(across) * 10.0), v_pipePoint.z * 0.19);
+      vec2 samplePoint = gl_FragCoord.xy * u_backdropScale.xy + offset * u_backdropScale.zw;
+      vec3 water = texture2D(u_backdrop, samplePoint).rgb;
+      vec3 color = mix(water * vec3(0.83, 1.01, 1.02), vec3(0.17, 0.76, 0.79), u_glass.z);
+      color = mix(color, vec3(0.045, 0.35, 0.42), cap * (1.0 - rimLight) * 0.28);
+      color = mix(color, vec3(0.81, 1.0, 0.99), shine);
+      color = mix(color, vec3(0.81, 1.0, 0.99), rimLight * u_glass.w);
+      color = mix(color, vec3(0.05, 0.43, 0.50), smoothstep(0.97, 1.0, edge) * 0.44);
+      gl_FragColor = vec4(color, 1.0);
+    }
   `);
   const program = gl.createProgram();
   gl.attachShader(program, vertex);
@@ -191,6 +239,25 @@ function createProgram(gl) {
   gl.deleteShader(fragment);
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
   return program;
+}
+
+function finishGlassSprite({ sprite }, tint) {
+  const ctx = sprite.getContext('2d');
+  const gradient = ctx.createLinearGradient(1, 0, sprite.width - 1, 0);
+  const pane = `rgba(43, 194, 201, ${tint})`;
+  gradient.addColorStop(0, 'rgba(38, 141, 152, 0.75)');
+  gradient.addColorStop(0.06, 'rgba(188, 250, 249, 0.52)');
+  gradient.addColorStop(0.16, pane);
+  gradient.addColorStop(0.24, 'rgba(205, 255, 252, 0.77)');
+  gradient.addColorStop(0.34, pane);
+  gradient.addColorStop(0.84, pane);
+  gradient.addColorStop(0.95, 'rgba(188, 250, 249, 0.56)');
+  gradient.addColorStop(1, 'rgba(38, 141, 152, 0.75)');
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-in';
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, sprite.width, sprite.height);
+  ctx.restore();
 }
 
 export class WorldRenderer {
@@ -220,8 +287,16 @@ export class WorldRenderer {
     this.point = gl.getAttribLocation(this.program, 'a_point');
     this.color = gl.getAttribLocation(this.program, 'a_color');
     this.uniform = {};
-    for (const field of ['origin', 'size', 'roll', 'view', 'alpha', 'fogColor'])
+    for (const field of ['origin', 'size', 'roll', 'view', 'alpha', 'fogColor', 'glass', 'backdropScale'])
       this.uniform[field] = gl.getUniformLocation(this.program, 'u_' + field);
+    const format = this.transparent ? gl.RGBA : gl.RGB;
+    this.backdrop = { texture: gl.createTexture(), format, width: 1, height: 1 };
+    gl.bindTexture(gl.TEXTURE_2D, this.backdrop.texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, format, 1, 1, 0, format, gl.UNSIGNED_BYTE, null);
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
@@ -230,7 +305,8 @@ export class WorldRenderer {
   }
 
   add(mesh, x, y, z, sx = 1, sy = 1, sz = 1, angle = 0, alpha = 1) {
-    this.objects.push({ mesh: worldThemes[this.theme]?.get(mesh) ?? mesh, x, y, z, sx, sy, sz, angle, alpha });
+    const glass = this.theme === 'underwater' ? glassMaterials.get(mesh) : undefined;
+    this.objects.push({ mesh: worldThemes[this.theme]?.get(mesh) ?? mesh, x, y, z, sx, sy, sz, angle, alpha, glass });
   }
 
   get usesSunAndClouds() {
@@ -419,7 +495,20 @@ export class WorldRenderer {
     gl.enableVertexAttribArray(this.color);
     gl.uniform2f(this.uniform.view, width, H);
     gl.uniform3fv(this.uniform.fogColor, this.theme === 'cityscape' ? cityFog : daylightFog);
+    let glass = noGlass;
+    let copiedBackdrop = false;
+    gl.uniform4fv(this.uniform.glass, glass);
     for (const item of this.objects) {
+      const material = item.glass ?? noGlass;
+      if (material !== glass) {
+        glass = material;
+        gl.uniform4fv(this.uniform.glass, glass);
+      }
+      if (item.glass && !copiedBackdrop) {
+        gl.uniform4f(this.uniform.backdropScale, 1 / this.canvas.width, 1 / this.canvas.height, 1 / width, 1 / H);
+        this.copyBackdrop();
+        copiedBackdrop = true;
+      }
       let buffer = this.buffers.get(item.mesh);
       if (!buffer) {
         buffer = gl.createBuffer();
@@ -441,6 +530,21 @@ export class WorldRenderer {
     gl.depthMask(true);
   }
 
+  copyBackdrop() {
+    const gl = this.gl;
+    const { width, height } = this.canvas;
+    const backdrop = this.backdrop;
+    // Reuse the same scene for all the pipes and keep their normal depth testing.
+    gl.bindTexture(gl.TEXTURE_2D, backdrop.texture);
+    if (backdrop.width === width && backdrop.height === height) {
+      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+    } else {
+      gl.copyTexImage2D(gl.TEXTURE_2D, 0, backdrop.format, 0, 0, width, height, 0);
+      backdrop.width = width;
+      backdrop.height = height;
+    }
+  }
+
   paintSprite(ctx, item) {
     // Rays and banking birds can reuse an unscaled projection while they animate.
     // Pipes and scenery keep their separately scaled horizontal and depth axes.
@@ -455,7 +559,9 @@ export class WorldRenderer {
     if (!variants.has(key)) {
       const limit = item.mesh === terrain || item.mesh === worldThemes[this.theme]?.get(terrain) ? 2 : SPRITE_VARIANTS;
       if (variants.size >= limit) variants.delete(variants.keys().next().value);
-      variants.set(key, bakeMeshSprite(this.canvas.ownerDocument, item.mesh, sx, sy, sz));
+      const baked = bakeMeshSprite(this.canvas.ownerDocument, item.mesh, sx, sy, sz);
+      if (item.glass) finishGlassSprite(baked, item.glass[2]);
+      variants.set(key, baked);
     }
     const { sprite, left, top, width, height } = variants.get(key);
     ctx.save();
