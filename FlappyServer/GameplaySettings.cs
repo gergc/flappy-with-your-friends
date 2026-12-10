@@ -131,37 +131,43 @@ public sealed class GameplaySettings
 
     public void Save(string mode, GameplayTuning tuning)
     {
-        lock (_gate)
-        {
-            var next = new Dictionary<string, GameplayTuning>(_profiles) { [mode] = tuning };
-            if (_store is RelationalStore rows)
-                rows.Save(db => rows.Gameplay.Stage(db, next.Select(e => new FlappyGameplay
-                {
-                    Mode = e.Key,
-                    StartSpeed = e.Value.StartSpeed,
-                    MaxSpeed = e.Value.MaxSpeed,
-                    SpeedGain = e.Value.SpeedGain,
-                    PipesPerLevel = e.Value.PipesPerLevel,
-                    StartGap = e.Value.StartGap,
-                    MinGap = e.Value.MinGap,
-                    GapReduction = e.Value.GapReduction,
-                    PipeMargin = e.Value.PipeMargin,
-                    MaxGapShift = e.Value.MaxGapShift,
-                    MinGapShift = e.Value.MinGapShift,
-                    PipeWidth = e.Value.PipeWidth,
-                    StartSpacing = e.Value.StartSpacing,
-                    MinSpacing = e.Value.MinSpacing,
-                    SpacingReduction = e.Value.SpacingReduction,
-                    FirstPipeLead = e.Value.FirstPipeLead,
-                    Gravity = e.Value.Gravity,
-                    FlapStrength = e.Value.FlapStrength,
-                    MaxFallSpeed = e.Value.MaxFallSpeed,
-                    BirdX = e.Value.BirdX,
-                    StartY = e.Value.StartY,
-                    StartYspread = e.Value.StartYSpread,
-                })));
-            else _store.Write(JsonSerializer.Serialize(next, Json));
-            _profiles = next;
-        }
+        lock (_gate) Persist(new Dictionary<string, GameplayTuning>(_profiles) { [mode] = tuning });
+    }
+
+    public void ReplaceAll(Dictionary<string, GameplayTuning> profiles)
+    {
+        lock (_gate) Persist(new(profiles));
+    }
+
+    private void Persist(Dictionary<string, GameplayTuning> next)
+    {
+        if (_store is RelationalStore rows)
+            rows.Save(db => rows.Gameplay.Stage(db, next.Select(e => new FlappyGameplay
+            {
+                Mode = e.Key,
+                StartSpeed = e.Value.StartSpeed,
+                MaxSpeed = e.Value.MaxSpeed,
+                SpeedGain = e.Value.SpeedGain,
+                PipesPerLevel = e.Value.PipesPerLevel,
+                StartGap = e.Value.StartGap,
+                MinGap = e.Value.MinGap,
+                GapReduction = e.Value.GapReduction,
+                PipeMargin = e.Value.PipeMargin,
+                MaxGapShift = e.Value.MaxGapShift,
+                MinGapShift = e.Value.MinGapShift,
+                PipeWidth = e.Value.PipeWidth,
+                StartSpacing = e.Value.StartSpacing,
+                MinSpacing = e.Value.MinSpacing,
+                SpacingReduction = e.Value.SpacingReduction,
+                FirstPipeLead = e.Value.FirstPipeLead,
+                Gravity = e.Value.Gravity,
+                FlapStrength = e.Value.FlapStrength,
+                MaxFallSpeed = e.Value.MaxFallSpeed,
+                BirdX = e.Value.BirdX,
+                StartY = e.Value.StartY,
+                StartYspread = e.Value.StartYSpread,
+            })));
+        else _store.Write(JsonSerializer.Serialize(next, Json));
+        _profiles = next;
     }
 }
