@@ -831,10 +831,24 @@ public static class Bootstrap
         var info = System.Reflection.CustomAttributeExtensions
             .GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(asm)?.InformationalVersion;
         if (string.IsNullOrWhiteSpace(info)) info = asm.GetName().Version?.ToString();
-        info ??= "dev";
-        var plus = info.IndexOf('+');           // strip any source-revision suffix
-        if (plus >= 0) info = info[..plus];
-        return info;
+        return FormatBuildVersion(info ?? "dev");
+    }
+
+    internal static string FormatBuildVersion(string info)
+    {
+        var plus = info.IndexOf('+');
+        if (plus < 0) return info;
+        var version = info[..plus];
+        // The SDK appends the source revision after any existing build metadata.
+        var metadata = info[(plus + 1)..];
+        var revision = metadata[(metadata.LastIndexOf('.') + 1)..];
+        if (revision.Length is not (40 or 64) || !revision.All(Uri.IsHexDigit)) return version;
+
+        // Release labels can already end in a seven-character commit.
+        var dash = version.LastIndexOf('-');
+        if (dash >= 0 && version.Length - dash == 8 && version[(dash + 1)..].All(Uri.IsHexDigit))
+            version = version[..dash];
+        return $"{version}-{revision[..7].ToLowerInvariant()}";
     }
 
     private static async Task<IResult> PostChatAsync(HttpContext ctx, Chat chat, Accounts accounts, Ratings ratings)

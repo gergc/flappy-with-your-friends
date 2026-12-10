@@ -7,7 +7,9 @@ COPY FlappyCore/FlappyCore.csproj FlappyCore/
 COPY FlappyServer/FlappyServer.csproj FlappyServer/
 RUN dotnet restore FlappyServer/FlappyServer.csproj
 COPY . .
-RUN dotnet publish FlappyServer/FlappyServer.csproj -c Release -o /app --no-restore
+ARG SOURCE_REVISION_ID
+RUN dotnet publish FlappyServer/FlappyServer.csproj -c Release -o /app --no-restore \
+    ${SOURCE_REVISION_ID:+-p:SourceRevisionId="$SOURCE_REVISION_ID"}
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app

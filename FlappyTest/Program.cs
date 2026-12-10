@@ -20,6 +20,15 @@ void Check(bool ok, string name)
 if (Environment.GetEnvironmentVariable("FLAPPY_TEST_POSTGRES_MIGRATION") is { Length: > 0 } postgres)
     PostgresMigrationTests.Run(postgres, Check);
 
+const string buildRevision = "ABCDEF1234567890ABCDEF1234567890ABCDEF12";
+Check(Bootstrap.FormatBuildVersion("2.1.6+" + buildRevision) == "2.1.6-abcdef1" &&
+    Bootstrap.FormatBuildVersion("2.1.6-3252dbc+" + buildRevision) == "2.1.6-abcdef1" &&
+    Bootstrap.FormatBuildVersion("2.1.6-rc.1+ci." + buildRevision) == "2.1.6-rc.1-abcdef1",
+    "a source build includes its actual revision once and preserves prerelease labels");
+Check(Bootstrap.FormatBuildVersion("2.1.6-3252dbc") == "2.1.6-3252dbc" &&
+    Bootstrap.FormatBuildVersion("2.1.6+build.123") == "2.1.6",
+    "a build without a source revision keeps its configured display version");
+
 // Drive the replica on the server timeline and inject ordered uplink jitter.
 async Task AutoFlyAsync(WsClient client, JsonElement start, int flyMs, CancellationToken ct)
 {
