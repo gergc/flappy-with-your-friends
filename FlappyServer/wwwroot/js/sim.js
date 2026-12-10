@@ -2,12 +2,14 @@
 // Every MP client runs this with the shared seed, so everyone sees the
 // identical course.
 
+import { BirdHitbox, BIRD_PIPE_REACH, BIRD_REAR_CLEARANCE } from './bird-hitbox.js';
+
 export const W = 360, H = 600, GROUND = 80;
 export const MAX_VIEW_WIDTH = 1280;
 export const TICK = 240, DT = 1 / TICK;
 export const GRAV = 792, FLAP = -340, TERM = 450;
 export const PIPE_W = 60, PIPE_GAP = 160, PIPE_SPACING = 420, PIPE_SPEED = 210;
-export const BIRD_X = 90, BIRD_R = 14;
+export const BIRD_X = 90, BIRD_R = 14; // playfield boundaries and landing
 export const COUNTDOWN = 240 * 3, GO_SHOW = 144;
 export const PHASE = { Ready: 0, Countdown: 1, Playing: 2, Dead: 3 };
 const PIPE_HISTORY = 1600;
@@ -102,7 +104,7 @@ export class Sim {
     this.rngState = course.rngState;
     const { birdX, pipeWidth } = this.tuning;
     this.pipes = course.pipes.map(p => ({ X: p.x, GapY: p.gapY, Gap: p.gap,
-      passed: p.x + pipeWidth < birdX - BIRD_R }));
+      passed: p.x + pipeWidth < birdX - BIRD_REAR_CLEARANCE }));
   }
 
   fallAfterDeath() {
@@ -145,7 +147,7 @@ export class Sim {
     this.distance += dx;
     for (const p of this.pipes) {
       p.X -= dx;
-      if (!this.multiplayer && !this.predictOnly && !p.passed && p.X + pipeWidth < birdX - BIRD_R) {
+      if (!this.multiplayer && !this.predictOnly && !p.passed && p.X + pipeWidth < birdX - BIRD_REAR_CLEARANCE) {
         p.passed = true;
         this.score++;
       }
@@ -164,11 +166,16 @@ export class Sim {
       else this.crash('ground', H - GROUND);
       return;
     }
+    let hitbox;
     for (const p of this.pipes) {
-      const withinX = birdX + BIRD_R > p.X && birdX - BIRD_R < p.X + pipeWidth;
-      if (withinX && (this.birdY - BIRD_R < p.GapY || this.birdY + BIRD_R > p.GapY + p.Gap)) {
-        const upper = this.birdY - BIRD_R < p.GapY;
-        this.crash(upper ? 'upperPipe' : 'lowerPipe', upper ? p.GapY : p.GapY + p.Gap, this.distance + p.X);
+      const left = p.X - birdX, right = p.X + pipeWidth - birdX;
+      if (left >= BIRD_PIPE_REACH || right <= -BIRD_REAR_CLEARANCE) continue;
+
+      hitbox ??= new BirdHitbox(this.birdAngle);
+      const gapBottom = p.GapY + p.Gap;
+      const upper = hitbox.overlaps(left, -BIRD_PIPE_REACH, right, p.GapY - this.birdY);
+      if (upper || hitbox.overlaps(left, gapBottom - this.birdY, right, BIRD_PIPE_REACH)) {
+        this.crash(upper ? 'upperPipe' : 'lowerPipe', upper ? p.GapY : gapBottom, this.distance + p.X);
         return;
       }
     }

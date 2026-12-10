@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import { PHASE, Sim, COUNTDOWN, TICK, BIRD_X, BIRD_R, PIPE_W, PIPE_SPEED, PIPE_SPACING, W, H, GROUND, MAX_VIEW_WIDTH } from '../FlappyServer/wwwroot/js/sim.js';
+import { BIRD_REAR_CLEARANCE } from '../FlappyServer/wwwroot/js/bird-hitbox.js';
 import { MULTIPLAYER_VERSION, ServerClock, RoundPrediction, ghostPosition, ghostFlapFrame, updateGhosts } from '../FlappyServer/wwwroot/js/netcode.js';
 import { drawOverlay, ScoreFeedback } from '../FlappyServer/wwwroot/js/render.js';
 import { birdModel, wingBeat } from '../FlappyServer/wwwroot/js/birds.js';
@@ -130,7 +131,7 @@ test('solo can recover from a provisional collision and previews only newly pass
   server.setBirdVelocity(0);
   server.pipes = [
     { X: -120, GapY: 160, Gap: 200 },
-    { X: BIRD_X - BIRD_R - PIPE_W + 4, GapY: 160, Gap: 200 },
+    { X: BIRD_X - BIRD_REAR_CLEARANCE - PIPE_W + 4, GapY: 160, Gap: 200 },
   ];
   assert.ok(round.reconcile(capture(server, { playerId: 0, inputAck: 1, score: 4 }), startAt + at(20)));
   assert.equal(round.sim.state, PHASE.Playing);
@@ -421,10 +422,10 @@ test('Endurance prediction uses a single score and discards commands when pilot 
   assert.equal(b.team.bestScore, 9);
 });
 
-test('the solo crash marker identifies the pipe edge that hit the original bird radius', () => {
+test('the solo crash marker identifies the pipe edge that hit the bird', () => {
   const sim = new Sim(42);
   sim.state = PHASE.Playing;
-  sim.birdY = 300 + BIRD_R - 1;
+  sim.birdY = 313;
   sim.pipes = [{ X: BIRD_X, GapY: 300, Gap: 160, passed: false }];
   sim.step();
   assert.equal(sim.state, PHASE.Dead);
@@ -434,6 +435,44 @@ test('the solo crash marker identifies the pipe edge that hit the original bird 
   const impact = sim.impact;
   sim.step();
   assert.equal(sim.impact, impact);
+});
+
+test('pipe collision follows the body, head and beak as the bird pitches', () => {
+  const cases = [
+    { name: 'empty upper corner', left: 12, edge: -12 },
+    { name: 'head', left: 12, edge: -10, surface: 'upperPipe' },
+    { name: 'beak beyond the old square', left: 17, edge: -1, surface: 'upperPipe' },
+    { name: 'empty corner beside the beak', left: 17, edge: -4 },
+    { name: 'level bird clears the pipe', left: 6, edge: -14 },
+    { name: 'nose-up bird hits the same pipe', left: 6, edge: -14, velocity: -200, surface: 'upperPipe' },
+    { name: 'body', left: -8, edge: 13, surface: 'lowerPipe' },
+    { name: 'body just touching the pipe', left: -8, edge: 14.5, lower: true },
+  ];
+  for (const { name, left, edge, velocity = 0, surface, lower = surface === 'lowerPipe' } of cases) {
+    const sim = new Sim(42);
+    sim.profile = { ...sim.tuning, gravity: 0, startSpeed: TICK };
+    sim.state = PHASE.Playing;
+    sim.setBirdVelocity(velocity);
+    sim.birdY = 260 - velocity / TICK;
+    sim.pipes = [{ X: BIRD_X + left + 1, GapY: 260 + edge - (lower ? 160 : 0), Gap: 160 }];
+    sim.step();
+    assert.equal(sim.impact?.surface, surface, name);
+    if (surface) assert.equal(sim.impact.edgeY, 260 + edge, name);
+  }
+});
+
+test('a checkpoint restores scoring at the same rear clearance as the live step', () => {
+  const sim = new Sim(42);
+  sim.profile = { ...sim.tuning, gravity: 0, startSpeed: TICK };
+  sim.state = PHASE.Playing;
+  sim.restoreCourse(0, { distance: 0, spawned: 0, rngState: 42, pipes: [
+    { x: BIRD_X - BIRD_REAR_CLEARANCE - PIPE_W + 1, gapY: 160, gap: 200 },
+  ] });
+  assert.equal(sim.pipes[0].passed, false);
+  sim.step();
+  assert.equal(sim.score, 0);
+  sim.step();
+  assert.equal(sim.score, 1);
 });
 
 test('impact rays spread from the contact point into open space and fade', () => {

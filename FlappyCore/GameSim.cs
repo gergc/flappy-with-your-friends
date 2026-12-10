@@ -28,7 +28,7 @@ public class GameSim
     public const double PipeSpacing = 420;
     public const double PipeSpeed = 210;
     public const double BirdX = 90;
-    public const double BirdRadius = 14;
+    public const double BirdRadius = 14; // playfield boundaries and landing
 
     public enum Phase { Ready, Countdown, Playing, Dead }
 
@@ -233,7 +233,7 @@ public class GameSim
         foreach (var p in _pipes)
         {
             p.X -= dx;
-            if (State == Phase.Playing && !p.Passed && p.X + pipeWidth < birdX - BirdRadius)
+            if (State == Phase.Playing && !p.Passed && p.X + pipeWidth < birdX - BirdHitbox.RearClearance)
             {
                 p.Passed = true;
                 Score++;
@@ -250,13 +250,18 @@ public class GameSim
             else Crash("ground", WorldHeight - GroundHeight);
             return;
         }
+        BirdHitbox? hitbox = null;
         foreach (var p in _pipes)
         {
-            bool withinX = birdX + BirdRadius > p.X && birdX - BirdRadius < p.X + pipeWidth;
-            if (withinX && (BirdY - BirdRadius < p.GapY || BirdY + BirdRadius > p.GapY + p.Gap))
+            double left = p.X - birdX, right = p.X + pipeWidth - birdX;
+            if (left >= BirdHitbox.Reach || right <= -BirdHitbox.RearClearance) continue;
+
+            hitbox ??= new BirdHitbox(BirdAngle);
+            double gapBottom = p.GapY + p.Gap;
+            bool upper = hitbox.Value.Overlaps(left, -BirdHitbox.Reach, right, p.GapY - BirdY);
+            if (upper || hitbox.Value.Overlaps(left, gapBottom - BirdY, right, BirdHitbox.Reach))
             {
-                bool upper = BirdY - BirdRadius < p.GapY;
-                Crash(upper ? "upperPipe" : "lowerPipe", upper ? p.GapY : p.GapY + p.Gap, _distance + p.X);
+                Crash(upper ? "upperPipe" : "lowerPipe", upper ? p.GapY : gapBottom, _distance + p.X);
                 return;
             }
         }

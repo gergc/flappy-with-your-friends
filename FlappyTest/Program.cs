@@ -190,6 +190,47 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 }
 
 {
+    var cases = new (string Name, double Left, double Edge, double Velocity, bool Lower, string? Surface)[]
+    {
+        ("empty upper corner", 12, -12, 0, false, null),
+        ("head", 12, -10, 0, false, "upperPipe"),
+        ("beak beyond the old square", 17, -1, 0, false, "upperPipe"),
+        ("empty corner beside the beak", 17, -4, 0, false, null),
+        ("level bird clears the pipe", 6, -14, 0, false, null),
+        ("nose-up bird hits the same pipe", 6, -14, -200, false, "upperPipe"),
+        ("body", -8, 13, 0, true, "lowerPipe"),
+        ("body just touching the pipe", -8, 14.5, 0, true, null),
+    };
+    foreach (var (name, left, edge, velocity, lower, surface) in cases)
+    {
+        var tuning = GameplayTuning.Race with
+        {
+            Gravity = 0, FlapStrength = -velocity, StartY = 260 - velocity * GameSim.Dt, StartSpeed = GameSim.TickRate,
+        };
+        var sim = new GameSim(42, tuning);
+        sim.Flap();
+        ((List<GameSim.Pipe>)sim.Pipes).Add(new()
+        {
+            X = GameSim.BirdX + left + 1, GapY = 260 + edge - (lower ? 160 : 0), Gap = 160,
+        });
+        sim.Step();
+        Check(sim.Impact?.Surface == surface && (surface is null || sim.Impact?.EdgeY == 260 + edge),
+            $"pipe hitbox: {name}");
+    }
+
+    var scoring = new GameSim(42, GameplayTuning.Race with { Gravity = 0, FlapStrength = 0, StartSpeed = GameSim.TickRate });
+    scoring.Flap();
+    ((List<GameSim.Pipe>)scoring.Pipes).Add(new()
+    {
+        X = GameSim.BirdX - GameSim.PipeWidth - 15, GapY = 160, Gap = 200,
+    });
+    scoring.Step();
+    Check(scoring.Score == 0, "the trailing pipe must leave the full hitbox before scoring");
+    scoring.Step();
+    Check(scoring.Score == 1, "the trailing pipe scores after clearing the hitbox");
+}
+
+{
     var s = new GameSim(9);
     s.Flap();
     for (int i = 0; i < 240 * 3 && s.State != GameSim.Phase.Dead; i++) s.Step();
