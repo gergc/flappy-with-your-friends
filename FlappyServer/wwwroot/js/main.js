@@ -1805,7 +1805,7 @@ $('btn-force-start-rs').addEventListener('click', forceStart);
 // simulation bit-identical; it is not a frame-rate target.
 let lastFrameAt = performance.now();
 const scoreFeedback = new ScoreFeedback();
-let lastImpact = null, impactAt = 0;
+let lastImpactEvent = null, impactAt = 0;
 let scoreSoundRun = null, lastScore = 0;
 const IMPACT_MS = 390;
 const STILL_IMPACT_MS = 220;
@@ -1849,16 +1849,18 @@ function loop(now) {
   scoreSoundRun = sim;
   lastScore = sim.score;
   const awaitingSoloResult = solo?.status === 'playing' && sim.state === PHASE.Dead;
-  const confirmedImpact = awaitingSoloResult ? null : sim.impact;
-  if (lastImpact !== confirmedImpact) {
-    lastImpact = confirmedImpact;
+  // Solo reconciliation replaces the impact coordinates, but one continuous
+  // fall should only play the bonk and start the rays once.
+  const impactEvent = sim.impact && (solo?.prediction?.soloFall ?? sim.impact);
+  if (lastImpactEvent !== impactEvent) {
+    lastImpactEvent = impactEvent;
     impactAt = now;
-    if (playGameSounds && lastImpact?.pipeX != null) audio.pipeBonk();
+    if (playGameSounds && sim.impact?.pipeX != null) audio.pipeBonk();
   }
   const impactAge = now - impactAt;
   const reducedMotion = !!motionPreference?.matches;
   const impactDuration = reducedMotion ? STILL_IMPACT_MS : IMPACT_MS;
-  const impact = lastImpact && impactAge < impactDuration ? lastImpact : null;
+  const impact = impactAge < impactDuration ? sim.impact : null;
 
   let leader = null;
   const watching = !!round && !round.endurance && (round.spectating || sim.state === PHASE.Dead);

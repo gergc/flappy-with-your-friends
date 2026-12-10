@@ -70,7 +70,7 @@ export class RoundPrediction {
     this.angleOffset = 0;
     this.visualTime = null;
     this.soloClockAt = null;
-    this.soloEndedAt = null;
+    this.soloFall = null;
   }
 
   get controlsBird() {
@@ -128,13 +128,24 @@ export class RoundPrediction {
   advance(now) {
     this.decayVisual(now);
     if (!this.finished) this.advanceTo(this.targetFrame(now));
-    else if (this.solo) {
-      // The result fixes the course and score. Animate only the dead bird.
-      const target = this.checkpointFrame + Math.floor(Math.max(0, now - this.soloEndedAt) * TICKS_PER_MS);
-      while (this.sim.frame < target && this.sim.birdY < H - GROUND - BIRD_R) {
-        this.sim.fallAfterDeath();
-        this.sim.frame++;
-      }
+    if (this.solo) this.advanceSoloFall(now);
+  }
+
+  advanceSoloFall(now) {
+    if (this.sim.state !== PHASE.Dead) {
+      this.soloFall = null;
+      return;
+    }
+    // Keep the course at the collision frame. Only the bird's pose advances
+    // while waiting for the server, using the same gravity as a confirmed fall.
+    const pipeHit = this.sim.impact?.pipeX != null;
+    if (!this.soloFall || this.soloFall.pipeHit !== pipeHit)
+      this.soloFall = { startedAt: now, ticks: 0, pipeHit };
+    const fall = this.soloFall;
+    const target = Math.floor((now - fall.startedAt) * TICKS_PER_MS);
+    while (fall.ticks < target && this.sim.birdY < H - GROUND - BIRD_R) {
+      this.sim.fallAfterDeath();
+      fall.ticks++;
     }
   }
 
@@ -226,9 +237,14 @@ export class RoundPrediction {
     this.applied = 0;
     if (final) {
       this.finished = true;
-      if (this.solo) this.soloEndedAt = now;
     } else {
       this.advanceTo(Math.max(previousFrame, this.targetFrame(now)));
+    }
+    if (this.solo) {
+      // The restored pose is back at contact if replay still ends in a hit.
+      // Reapply elapsed fall time so checkpoints and confirmation don't rewind it.
+      if (this.soloFall) this.soloFall.ticks = 0;
+      this.advanceSoloFall(now);
     }
 
     const smoothPose = (wasFlying && sim.state === PHASE.Playing && (!this.spectating || this.solo))
