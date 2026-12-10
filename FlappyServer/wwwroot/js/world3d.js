@@ -315,9 +315,11 @@ export class WorldRenderer {
   drawPreview(skin, admin, accessories, theme, now) {
     this.theme = theme;
     const width = H * this.canvas.width / this.canvas.height;
-    this.landscape(width, 0);
-    this.addSun(width, 0, 0.92, 95);
-    this.add(cloud, width * 0.16, 170, -175, 2, 2, 2);
+    const seconds = now / 1000;
+    this.landscape(width, seconds * 72);
+    this.addSun(width, seconds, 0.92, 95);
+    const cloudX = wrap(width * 0.16 + 150 - seconds * 12, width + 300) - 150;
+    this.add(cloud, cloudX, 170, -175, 2, 2, 2);
     const scale = 5;
     const wing = wingBeat((now % 420) * TICK / 1000, 0);
     this.add(birdModel(skin, admin, wing, accessories), width / 2, 288, 28, scale, scale, scale, -0.10);
