@@ -122,13 +122,20 @@ function setAdmin(isAdmin) {
 function applyAccountUI() {
   const rankSlot = $('account-rank');
   rankSlot.replaceChildren();
-  if (account?.rank) rankSlot.append(rankBadge(account.rank));
+  if (account?.rank) rankSlot.append(rankBadge(account.rank, true));
   rankSlot.hidden = !account?.rank;
   const signedIn = !!accountName;
   $('btn-login').hidden = signedIn;
-  $('account-name').hidden = !signedIn;
+  $('btn-profile').hidden = !signedIn;
+  const profile = $('title-profile');
+  profile.querySelector('.title-identity').hidden = !signedIn;
+  profile.querySelector('.title-progress').hidden = !signedIn;
+  profile.querySelector('.guest-invitation').hidden = signedIn;
   $('btn-logout').hidden = !signedIn;
-  $('level-plate').hidden = !signedIn;
+  profile.hidden = false;
+  const customize = $('btn-customization');
+  if (signedIn && customize.parentElement !== profile) profile.append(customize);
+  else if (!signedIn && customize.parentElement === profile) $('btn-mp').after(customize);
   if (!$('multiplayer').hidden) syncMultiplayerName();
   // The global chat is signed-in only: guests can read the transcript, but
   // the composer is locked until they log in (the server rejects guest posts).
@@ -138,12 +145,26 @@ function applyAccountUI() {
     setPlayerName($('account-name'), accountName, myAdmin);
     myName = accountName;
     renderLevelPlate();
-  }
+  } else renderTitleBird();
   customization.render();
+}
+
+function renderTitleBird() {
+  const bird = $('title-bird');
+  bird.dataset.theme = account?.wallet?.theme ?? 'classic';
+  const ctx = bird.getContext('2d');
+  ctx.clearRect(0, 0, bird.width, bird.height);
+  ctx.save();
+  ctx.translate(bird.width / 2, bird.height * .54);
+  ctx.scale(3.3, 3.3);
+  drawBirdSprite(ctx, mySkin(), account?.admin, (account?.accessories ?? 0) | (account?.wallet?.equipped ?? 0));
+  ctx.restore();
 }
 
 function renderLevelPlate() {
   if (!account) return;
+  renderTitleBird();
+  $('title-elo').textContent = account.rating == null ? '' : leaderboardNumber.format(account.rating) + ' Elo';
   $('level-badge').textContent = 'LV ' + account.level;
   const need = account.xpForNextLevel;
   const pct = need > 0 ? Math.min(100, Math.round((account.xpIntoLevel / need) * 100)) : 100;
@@ -199,42 +220,64 @@ function showToast(text, ms = 3500) {
   toastTimer = setTimeout(() => { el.hidden = true; }, ms);
 }
 
-async function authSubmit(kind) {
-  const user = $('auth-user').value.trim();
-  const pass = $('auth-pass').value;
+const authDialog = $('auth');
+const loginForm = $('auth-login-form');
+const signupForm = $('auth-signup-form');
+let submittingAuth = false;
+
+function showAuthForm(signup) {
+  loginForm.hidden = signup;
+  signupForm.hidden = !signup;
+  $('auth-title').textContent = signup ? 'Create an account' : 'Sign in';
+  $('auth-switch-label').textContent = signup ? 'Already have an account?' : 'New player?';
+  $('btn-auth-switch').textContent = signup ? 'Sign in' : 'Sign up';
   $('auth-err').textContent = '';
-  if (!user || !pass) { $('auth-err').textContent = 'Enter a username and password.'; return; }
-  try {
-    const res = await fetch('/api/auth/' + kind, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: user, password: pass }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.name) {
-      accountName = data.name;
-      setAdmin(data.admin === true);
-      $('auth-pass').value = '';
-      $('auth').hidden = true;
-      openChatStream();
-      refreshAccount();     // pull level/XP/skin for the new session
-    } else {
-      $('auth-err').textContent = data.error || 'Something went wrong.';
-    }
-  } catch {
-    $('auth-err').textContent = 'Could not reach the server.';
-  }
+  (signup ? signupForm : loginForm).elements.username.focus();
 }
 
 function openAuth() {
-  $('auth-err').textContent = '';
-  $('auth').hidden = false;
-  $('auth-user').focus();
+  authDialog.showModal();
+  showAuthForm(false);
 }
 $('btn-login').addEventListener('click', openAuth);
-$('btn-auth-back').addEventListener('click', () => { $('auth').hidden = true; });
-$('btn-auth-login').addEventListener('click', () => authSubmit('login'));
-$('btn-auth-signup').addEventListener('click', () => authSubmit('signup'));
+$('btn-auth-back').addEventListener('click', () => authDialog.close());
+$('btn-auth-switch').addEventListener('click', () => showAuthForm(signupForm.hidden));
+authDialog.addEventListener('cancel', event => { if (submittingAuth) event.preventDefault(); });
+authDialog.addEventListener('close', () => { loginForm.reset(); signupForm.reset(); });
+
+for (const form of [loginForm, signupForm]) {
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submittingAuth) return;
+    const name = form.elements.username.value.trim();
+    if (!name) { $('auth-err').textContent = 'Enter a username.'; form.elements.username.focus(); return; }
+    submittingAuth = true;
+    const buttons = authDialog.querySelectorAll('button');
+    for (const button of buttons) button.disabled = true;
+    $('auth-err').textContent = '';
+    try {
+      const res = await fetch(form === loginForm ? '/api/auth/login' : '/api/auth/signup', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, password: form.elements.password.value }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.name) {
+        $('auth-err').textContent = data.error || 'Could not complete the request.';
+        return;
+      }
+      accountName = data.name;
+      setAdmin(data.admin === true);
+      authDialog.close();
+      openChatStream();
+      refreshAccount();
+    } catch {
+      $('auth-err').textContent = 'Could not reach the server.';
+    } finally {
+      submittingAuth = false;
+      for (const button of buttons) button.disabled = false;
+    }
+  });
+}
 $('btn-logout').addEventListener('click', async () => {
   try { await fetch('/api/auth/logout', { method: 'POST' }); } catch { }
   accountName = '';
@@ -246,8 +289,7 @@ $('btn-logout').addEventListener('click', async () => {
   applyAccountUI();
   changelog.refresh();
 });
-for (const id of ['auth-user', 'auth-pass'])
-  $(id).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); authSubmit('login'); } });
+
 
 // ---------- canvas ----------
 const cv = $('cv');
@@ -323,6 +365,7 @@ function show(name) {
     if (gameSettings.open) gameSettings.close();
     restoreSettingsPanel();
   }
+  if (screen === 'profile' && mp && name !== 'profile' && name !== 'game') closeGame();
   const changed = screen !== name;
   screen = name;
   const inTitleMenu = titleViews.has(name);
@@ -334,8 +377,7 @@ function show(name) {
   $('game').hidden = name !== 'game';
   $('btn-changelog').hidden = name !== 'menu';
   $('admin').hidden = name !== 'admin';
-  $('profile').hidden = name !== 'profile';
-  if (inTitleMenu) {
+  if (inTitleMenu && !(name === 'profile' && mp)) {
     $('results').hidden = true;
     $('sidebar').hidden = true;
     $('readyup').hidden = true;
@@ -418,6 +460,7 @@ function showLeaderboard(category = leaderboardCategory) {
 
 async function loadLeaderboard(category) {
   leaderboardCategory = category;
+  $('lb-content').scrollTop = 0;
   for (const button of leaderboardButtons) {
     button.setAttribute('aria-pressed', String(button.dataset.category === category));
   }
@@ -514,15 +557,18 @@ let profileOpener;
 async function openProfile(name) {
   name = (name || '').trim();
   if (!name) return;
-  profileOrigin = adminObserverId ? 'admin-games' : titleViews.has(screen) ? screen : 'menu';
+  if (screen !== 'profile') {
+    profileOrigin = adminObserverId ? 'admin-games' : screen === 'game' ? 'game' : titleViews.has(screen) ? screen : 'menu';
+    profileOpener = document.activeElement;
+  }
   if (adminObserverId) closeGame();
-  profileOpener = document.activeElement;
   show('profile');
   $('btn-profile-back').focus();
   const request = ++profileRequest;
   profileHistory.reset();
   const status = $('profile-status');
   $('profile-stats').replaceChildren();
+  $('profile-card').hidden = $('profile-stats-head').hidden = true;
   $('profile-level').hidden = true;
   setPlayerName($('profile-name'), name, false);
   status.hidden = false;
@@ -542,6 +588,7 @@ async function openProfile(name) {
 }
 
 function renderProfile(d) {
+  $('profile-card').hidden = $('profile-stats-head').hidden = false;
   $('profile-status').hidden = true;
   setPlayerName($('profile-name'), d.name, d.admin);
   // The bird wearing the player's equipped skin — the same sprite the game
@@ -580,25 +627,17 @@ function renderProfile(d) {
     row.append(lab, val);
     wrap.append(row);
   });
-  // Competitive track: the bird rank and rating, once the player has a
-  // rated round on the books.
-  if (d.ratedGames > 0 && d.rank) {
-    const row = document.createElement('div');
-    row.className = 'ustat';
-    row.title = 'Elo from ' + d.ratedGames + ' rated round' + (d.ratedGames === 1 ? '' : 's');
-    const lab = document.createElement('span');
-    lab.className = 'ustat-label';
-    lab.textContent = '🪶 Competitive rank';
-    const val = document.createElement('strong');
-    val.className = 'ustat-value';
-    val.append(rankBadge(d.rank, true), ' · ' + leaderboardNumber.format(d.rating));
-    row.append(lab, val);
-    wrap.append(row);
+  const rating = $('profile-rating');
+  rating.hidden = !d.rank || (d.level == null && !d.ratedGames);
+  if (!rating.hidden) {
+    rating.replaceChildren(rankBadge(d.rank, true), leaderboardNumber.format(d.rating) + ' Elo');
+    rating.title = d.ratedGames + ' rated matches';
   }
 }
 $('btn-profile-back').addEventListener('click', () => {
-  if (profileOrigin === 'admin-games') returnToAdminGames();
-  else restoreTitleView(profileOrigin);
+  if (profileOrigin === 'game' && mp) { show('game'); fit(); }
+  else if (profileOrigin === 'admin-games') returnToAdminGames();
+  else restoreTitleView(profileOrigin === 'game' ? 'menu' : profileOrigin);
   if (profileOpener?.isConnected && !$('menu').hidden) profileOpener.focus({ preventScroll: true });
 });
 
@@ -969,7 +1008,7 @@ function connect(lobby) {
     if (ws === socket) handleMessage(JSON.parse(e.data), requestedId);
   };
   socket.onclose = () => {
-    if (ws !== socket || screen !== 'game' || !mp) return;
+    if (ws !== socket || !mp) return;
     // Competitive: the server deliberately closes the socket after the round
     // (the lobby is over). The results screen is the exit — don't paint this
     // as a lost connection.
@@ -1038,6 +1077,7 @@ function handleMessage(m, requestedId) {
       break;
     }
     case 'roundStart':
+      if (screen === 'profile' && mp) show('game');
       if (round && m.roundId <= round.id) break;
       clock.observe(m.serverTimeMs, now);
       round = new RoundPrediction(m, myPlayerId, clock);
@@ -1653,13 +1693,7 @@ window.addEventListener('keydown', e => {
   const t = e.target;
   if (gameSettings.open || $('changelog-dialog').open) return;
   if (e.code === 'Escape' && $('mp-rank-guide').matches(':popover-open')) return;
-  // Escape backs out of the account overlay (the exit from login AND sign
-  // up — the visible Back button does the same).
-  if (e.code === 'Escape' && !$('auth').hidden) {
-    e.preventDefault();
-    $('auth').hidden = true;
-    return;
-  }
+  if (authDialog.open) return;
   const editing = t instanceof HTMLElement && (t.matches('input, textarea, select') || t.isContentEditable);
   if (e.code === 'KeyP' && !editing && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey
     && screen === 'game' && passControl()) {
@@ -1670,9 +1704,10 @@ window.addEventListener('keydown', e => {
     (['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(t.tagName) || t.isContentEditable);
   if (e.code === 'Space' && !typing) { e.preventDefault(); if (screen === 'game') flapInput(); }
   if (e.code === 'Escape' && !typing && screen === 'game') leaveToMenu();
-  if (e.code === 'Escape' && screen !== 'menu' && t instanceof HTMLElement && menuContent.contains(t) && !editing && $('auth').hidden) {
+  if (e.code === 'Escape' && screen !== 'menu' && t instanceof HTMLElement && menuContent.contains(t) && !editing) {
     e.preventDefault();
-    backToMainMenu();
+    if (screen === 'profile') $('btn-profile-back').click();
+    else backToMainMenu();
   }
 });
 // Only the primary (left) mouse button flies — right/middle clicks do
@@ -2290,7 +2325,8 @@ ensureDevice().then(() => { if (!accountName) restoreLocalSettings(); }).catch((
 
 
 // The account widget's name opens your own profile page.
-$('account-name').addEventListener('click', () => openProfile(accountName));
+for (const id of ['account-name', 'btn-profile'])
+  $(id).addEventListener('click', () => openProfile(accountName));
 
 // ---------- version badge (bottom-left of the landing page) ----------
 // Numeric versions get the "v" prefix (v2.0.2); named releases like
