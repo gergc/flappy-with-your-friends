@@ -111,7 +111,6 @@ public sealed class Stats : IDisposable
             Interlocked.Add(ref _flaps, count);
             if (string.IsNullOrWhiteSpace(name)) return;
             var displayName = name.Trim();
-            if (displayName.Length > Accounts.MaxNameLength) displayName = displayName[..Accounts.MaxNameLength];
             var stat = _users.GetOrAdd(displayName, _ => new UserCounters());
             Interlocked.Add(ref stat.Flaps, count);
             Interlocked.Increment(ref _userRevision);

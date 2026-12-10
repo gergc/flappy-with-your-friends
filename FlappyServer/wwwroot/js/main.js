@@ -283,7 +283,13 @@ for (const form of [loginForm, signupForm]) {
   });
 }
 $('btn-logout').addEventListener('click', async () => {
-  try { await fetch('/api/auth/logout', { method: 'POST' }); } catch { }
+  try {
+    const response = await fetch('/api/auth/logout', { method: 'POST' });
+    if (!response.ok) throw new Error();
+  } catch {
+    showToast('Sign-out failed. Please try again.');
+    return;
+  }
   accountName = '';
   account = null;
   setAdmin(false);
@@ -1151,6 +1157,7 @@ function handleMessage(m, requestedId) {
       $('readyup').hidden = true;
       if (rankedTrack) compRoundOver = true;   // the lobby is over: server kicks everyone out
       renderResults(m.standings, m.forfeitedPlayerId, m.rankedRecord);
+      if (m.saveWarning) showToast(m.saveWarning, 8000);
       renderCoinAward('round-coins', adminObserverId ? 0 : m.coinsGained);
       refreshModeControls();
       refreshCrew();

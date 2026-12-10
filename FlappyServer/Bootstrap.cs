@@ -1,3 +1,6 @@
+using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.RateLimiting;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
@@ -28,7 +31,32 @@ public static class Bootstrap
         var port = Environment.GetEnvironmentVariable("PORT") ?? "8080";
         builder.WebHost.UseUrls(url ?? $"http://0.0.0.0:{port}");
 
+        builder.Services.AddRateLimiter(options =>
+        {
+            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            options.AddPolicy("auth-source", ctx => RateLimitPartition.GetFixedWindowLimiter(
+                ctx.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = 90, Window = TimeSpan.FromMinutes(1) }));
+        });
         var app = builder.Build();
+        // Deployments can probe a candidate before opening public admission. A failed candidate
+        // can be discarded without accepting player writes into the staged database.
+        var activationFile = Environment.GetEnvironmentVariable("FLAPPY_ACTIVATION_FILE");
+        if (!string.IsNullOrEmpty(activationFile))
+        {
+            bool activated = false;
+            app.Use(async (ctx, next) =>
+            {
+                if (!Volatile.Read(ref activated) && ctx.Request.Path != "/ready" && ctx.Request.Path != "/health")
+                {
+                    if (!File.Exists(activationFile)) { ctx.Response.StatusCode = 503; return; }
+                    Volatile.Write(ref activated, true);
+                }
+                await next();
+            });
+        }
+        app.UseRateLimiter();
+        var passwordWorkers = new SemaphoreSlim(Math.Clamp(Environment.ProcessorCount / 2, 2, 8));
         leaderboard ??= new Leaderboard();
         chat ??= new Chat();
         accounts ??= new Accounts();
@@ -114,18 +142,20 @@ public static class Bootstrap
             // A banned account's session stops resolving (guest), but the
             // game sockets refuse it outright instead of quietly letting the
             // player keep playing under guest status.
-            if (accountName is null && accounts.IsBannedSession(ctx.Request.Cookies[Accounts.CookieName]))
+            using var watch = accountName == null ? null : accounts.WatchSession(ctx.Request.Cookies[Accounts.CookieName], accountName);
+            if (ctx.Request.Cookies.ContainsKey(Accounts.CookieName) && watch is null)
             {
                 ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return;
             }
             var ranked = string.Equals(ctx.Request.Query["track"], "ranked", StringComparison.OrdinalIgnoreCase);
             using var ws = await ctx.WebSockets.AcceptWebSocketAsync();
+            using var disconnect = watch?.Closed.Register(ws.Abort);
             var presence = stats.OpenPresence(accountName is null ? null : ctx.Request.Cookies[Accounts.CookieName]);
             try
             {
-                if (ranked) await matchmaker.AcceptAsync(ws, accountName);
-                else await unranked.AcceptAsync(ws, accountName, ctx.RequestAborted);
+                if (ranked) await matchmaker.AcceptAsync(ws, accountName, () => watch?.Moderated == true, watch?.Closed ?? default);
+                else await unranked.AcceptAsync(ws, accountName, ctx.RequestAborted, Persistence.GuestPreferences.Key(ctx), watch?.Closed ?? default);
             }
             finally { stats.ClosePresence(presence); }
         });
@@ -139,14 +169,17 @@ public static class Bootstrap
             }
 
             var accountName = ResolveAccountName(ctx, accounts);
-            if (accountName is null && accounts.IsBannedSession(ctx.Request.Cookies[Accounts.CookieName]))
+            using var watch = accountName == null ? null : accounts.WatchSession(ctx.Request.Cookies[Accounts.CookieName], accountName);
+            if (ctx.Request.Cookies.ContainsKey(Accounts.CookieName) && watch is null)
             {
                 ctx.Response.StatusCode = StatusCodes.Status403Forbidden;
                 return;
             }
             using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
+            using var disconnect = watch?.Closed.Register(socket.Abort);
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, watch?.Closed ?? default);
             var presence = stats.OpenPresence(accountName is null ? null : ctx.Request.Cookies[Accounts.CookieName]);
-            try { await solo.PlayAsync(socket, accountName, ctx.RequestAborted); }
+            try { await solo.PlayAsync(socket, accountName, lifetime.Token, Persistence.GuestPreferences.Key(ctx)); }
             finally { stats.ClosePresence(presence); }
         });
         app.MapGet("/api/lobbies", (HttpContext ctx) =>
@@ -161,7 +194,11 @@ public static class Bootstrap
         {
             ctx.Response.Headers.CacheControl = "no-store";
             var name = ResolveAccountName(ctx, accounts);
-            if (name is null) return Results.Unauthorized();
+            if (name is null)
+            {
+                if (ctx.Request.Cookies.ContainsKey(Accounts.CookieName)) ctx.Response.Cookies.Delete(Accounts.CookieName);
+                return Results.Unauthorized();
+            }
             var p = accounts.GetProfile(name)!;
             var rating = ratings.Get(name);
             return Results.Json(new
@@ -220,12 +257,13 @@ public static class Bootstrap
             return Results.Json(new { skin = p.Skin });
         }));
 
-        app.MapPost("/api/auth/signup", (Func<HttpContext, Task<IResult>>)(ctx => AuthAsync(ctx, accounts, signup: true)));
-        app.MapPost("/api/auth/login", (Func<HttpContext, Task<IResult>>)(ctx => AuthAsync(ctx, accounts, signup: false)));
+        app.MapPost("/api/auth/signup", (Func<HttpContext, Task<IResult>>)(ctx => AuthAsync(ctx, accounts, passwordWorkers, signup: true))).RequireRateLimiting("auth-source");
+        app.MapPost("/api/auth/login", (Func<HttpContext, Task<IResult>>)(ctx => AuthAsync(ctx, accounts, passwordWorkers, signup: false))).RequireRateLimiting("auth-source");
 
         app.MapPost("/api/auth/logout", (HttpContext ctx) =>
         {
-            accounts.Logout(ctx.Request.Cookies[Accounts.CookieName]);
+            try { accounts.Logout(ctx.Request.Cookies[Accounts.CookieName]); }
+            catch (IOException) { return Results.StatusCode(503); }
             ctx.Response.Cookies.Delete(Accounts.CookieName);
             return Results.Ok();
         });
@@ -248,7 +286,7 @@ public static class Bootstrap
                 { e.Name, e.Rating, e.Rank, e.Games, Admin = accounts.IsAdmin(e.Name) }), ranks = BirdRanks.All }),
             "level" => Results.Json(new { entries = accounts.TopLevels(10) }),
             "endurance" => Results.Json(new { entries = records.Top(10).Select(e => new
-                { e.Members, e.Score, MemberAdmins = e.Members.Select(accounts.IsAdmin) }) }),
+                { e.Members, e.Score, MemberAdmins = e.Accounts.Select(accounts.IsAdmin) }) }),
             _ => Results.BadRequest(new { error = "Unknown leaderboard category." }),
         });
 
@@ -608,9 +646,13 @@ public static class Bootstrap
                 ctx.Response.StatusCode = StatusCodes.Status404NotFound;
                 return;
             }
+            var account = ResolveAccountName(ctx, accounts);
+            using var watch = account == null ? null : accounts.WatchSession(ctx.Request.Cookies[Accounts.CookieName], account, requireAdmin: true);
+            if (watch == null) { ctx.Response.StatusCode = 403; return; }
             using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
-            if (hub is not null) await hub.ObserveAsync(socket, ResolveAccountName(ctx, accounts), ctx.RequestAborted);
-            else await solo.ObserveAsync(socket, id, ResolveAccountName(ctx, accounts), ctx.RequestAborted);
+            using var disconnect = watch.Closed.Register(socket.Abort);
+            if (hub is not null) await hub.ObserveAsync(socket, account, ctx.RequestAborted);
+            else await solo.ObserveAsync(socket, id, account, ctx.RequestAborted);
         });
 
         app.MapPut("/api/admin/users", async (HttpContext ctx) =>
@@ -628,11 +670,19 @@ public static class Bootstrap
             if (edit.Scores?.Any(pair => !EditableBoards.ContainsKey(pair.Key) || pair.Value is < 0 or > Leaderboard.MaxScore) == true)
                 return Results.BadRequest(new { error = "Invalid leaderboard or score." });
 
+            if (edit.RevokeAdmin && (edit.GrantAdmin || string.Equals(ResolveAccountName(ctx, accounts),
+                edit.Name?.Trim(), StringComparison.OrdinalIgnoreCase)))
+                return Results.BadRequest(new { error = "Another admin must remove your admin access." });
+
             var rename = edit.NewName != null && !string.Equals(edit.NewName.Trim(), edit.Name?.Trim(), StringComparison.OrdinalIgnoreCase);
             (Accounts.Profile? Profile, string? Error) Apply()
             {
+                var actor = ResolveAccountName(ctx, accounts);
+                if (!accounts.IsAdmin(actor)) return (null, "Admin access is required.");
                 var original = accounts.GetProfile(edit.Name);
                 if (original is null) return (null, null);
+                if (edit.RevokeAdmin && string.Equals(actor, original.Name, StringComparison.OrdinalIgnoreCase))
+                    return (null, "Another admin must remove your admin access.");
                 var name = original.Name;
                 if (rename)
                 {
@@ -647,7 +697,7 @@ public static class Bootstrap
                     stats.Flush(requireSuccess: true);
                     name = next;
                 }
-                var updated = accounts.UpdateUser(name, edit.GrantAdmin, accessories, edit.Xp, edit.Appearance);
+                var updated = accounts.UpdateUser(name, edit.GrantAdmin, accessories, edit.Xp, edit.Appearance, edit.RevokeAdmin);
                 if (edit.Rating is int rating) ratings.SetRating(name, rating);
                 foreach (var (board, score) in edit.Scores ?? [])
                     leaderboard.SetScore(name, score, EditableBoards[board]);
@@ -671,6 +721,7 @@ public static class Bootstrap
                     var result = database == null ? Apply() : database.Atomic(Apply);
                     if (result.Error != null) return Results.BadRequest(new { error = result.Error });
                     updated = result.Profile;
+                    if (updated != null && (rename || edit.RevokeAdmin)) accounts.DisconnectAccount(updated.Name);
                 }
                 catch when (database != null)
                 {
@@ -866,14 +917,21 @@ public static class Bootstrap
         return msg is null ? Results.BadRequest() : Results.Json(ChatView(msg, accounts, ratings));
     }
 
-    private static async Task<IResult> AuthAsync(HttpContext ctx, Accounts accounts, bool signup)
+    private static async Task<IResult> AuthAsync(HttpContext ctx, Accounts accounts, SemaphoreSlim workers, bool signup)
     {
+        const int maxAuthBytes = 4096;
+        if (ctx.Request.ContentLength > maxAuthBytes) return Results.StatusCode(413);
+        if (ctx.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodyLimit)
+            bodyLimit.MaxRequestBodySize = maxAuthBytes;
         AuthPost? post;
         try { post = await ctx.Request.ReadFromJsonAsync<AuthPost>(); }
+        catch (BadHttpRequestException ex) when (ex.StatusCode == 413) { return Results.StatusCode(413); }
         catch { return Results.BadRequest(); }
-        var result = signup
-            ? accounts.Signup(post?.Name, post?.Password)
-            : accounts.Login(post?.Name, post?.Password);
+        if (!workers.Wait(0)) return Results.StatusCode(429);
+        Accounts.AuthResult result;
+        try { result = signup ? accounts.Signup(post?.Name, post?.Password) : accounts.Login(post?.Name, post?.Password); }
+        finally { workers.Release(); }
+        if (result.Limited) return Results.Json(new { error = result.Error }, statusCode: 429);
         if (result.Error is not null)
             return Results.Json(new { error = result.Error }, statusCode: signup ? StatusCodes.Status400BadRequest : StatusCodes.Status401Unauthorized);
 
@@ -960,7 +1018,7 @@ public static class Bootstrap
     private sealed record SkinPost(string? Skin);
     private sealed record CustomizationPost(string? Item, string? Action);
     private sealed record AdminPost(string? Name);
-    private sealed record UserEdit(string? Name, bool GrantAdmin, BirdAccessory? Accessories, long? Xp = null, string? NewName = null, Customization.AdminEdit? Appearance = null, int? Rating = null, Dictionary<string, int?>? Scores = null);
+    private sealed record UserEdit(string? Name, bool GrantAdmin, BirdAccessory? Accessories, long? Xp = null, string? NewName = null, Customization.AdminEdit? Appearance = null, int? Rating = null, Dictionary<string, int?>? Scores = null, bool RevokeAdmin = false);
     private sealed record RatingEdit(string? Name, double? Rating);
     private static readonly Dictionary<string, Leaderboard.ScoreMode> EditableBoards = new()
     {

@@ -42,28 +42,11 @@ public class Accounts
         public BirdAccessory EquippedCosmetics { get; set; }
         public string Theme { get; set; } = Customization.ClassicTheme;
         public HashSet<Guid> CoinAwardIds { get; set; } = [];
-        /// <summary>
-        /// Admins get the red force-start buttons and the Admin menu. Seeded
-        /// for the default admins below (on load AND signup) and granted to
-        /// more through the Admin menu; persisted with the account.
-        /// </summary>
         public bool Admin { get; set; }
-        /// <summary>
-        /// Banned accounts cannot sign in and every open session stops
-        /// resolving the moment the flag lands. Set from the Admin menu;
-        /// default admins and the acting admin's own account can never be
-        /// banned (see <see cref="SetBan"/>).
-        /// </summary>
         public bool Banned { get; set; }
+        internal long LoginWindow;
+        internal int LoginAttempts;
     }
-
-    /// <summary>
-    /// Accounts that are admins out of the box, matched case-insensitively on
-    /// every load and signup — the owners keep their keys even if the flag is
-    /// ever lost from accounts.json. More admins are added through the Admin
-    /// menu (POST /api/admin/admins).
-    /// </summary>
-    public static readonly string[] DefaultAdmins = ["Matt", "Greg"];
 
     public sealed class Session
     {
@@ -72,7 +55,7 @@ public class Accounts
     }
 
     /// <summary>Outcome of a sign-in attempt: name + session token on success, error message on failure.</summary>
-    public sealed record AuthResult(string? Name, string Token, string? Error);
+    public sealed record AuthResult(string? Name, string Token, string? Error) { public bool Limited { get; init; } }
 
     /// <summary>Level/skin snapshot for one account (what /api/auth/me serves).</summary>
     public sealed record Profile(string Name, int Level, long Xp, long XpIntoLevel, long XpForNextLevel,
@@ -130,6 +113,8 @@ public class Accounts
     private readonly object _lock = new();
     private readonly Dictionary<string, Account> _accounts = new(StringComparer.OrdinalIgnoreCase);
 
+    private readonly Dictionary<string, HashSet<LiveSession>> _connections = new();
+
     public Accounts() : this(new MemorySnapshot()) { }
 
     internal Accounts(SnapshotStore store)
@@ -140,7 +125,11 @@ public class Accounts
     }
 
     /// <summary>Create an account and open its first session.</summary>
-    public AuthResult Signup(string? name, string? password)
+    public AuthResult Signup(string? name, string? password) => CreateAccount(name, password, admin: false);
+
+    internal AuthResult ProvisionAdmin(string name, string password) => CreateAccount(name, password, admin: true);
+
+    private AuthResult CreateAccount(string? name, string? password, bool admin)
     {
         name = CleanName(name);
         password ??= "";
@@ -148,13 +137,16 @@ public class Accounts
         if (ProfanityFilter.IsProfaneUsername(name))
             return new AuthResult(null, "", "Choose a username without profanity.");
         if (password.Length == 0) return new AuthResult(null, "", "Pick a password.");
-        if (password.Length > MaxPasswordLength) password = password[..MaxPasswordLength];
+        if (password.Length > MaxPasswordLength) return new AuthResult(null, "", "Password is too long.");
+        lock (_lock)
+            if (_accounts.ContainsKey(name)) return new AuthResult(null, "", "That username is taken.");
+        var hash = HashPassword(password);
 
         lock (_lock)
         {
             if (_accounts.ContainsKey(name))
                 return new AuthResult(null, "", "That username is taken.");
-            var acc = new Account { Name = name, PasswordHash = HashPassword(password), Admin = IsDefaultAdmin(name) };
+            var acc = new Account { Name = name, PasswordHash = hash, Admin = admin };
             var token = NewToken();
             acc.Sessions.Add(new Session { TokenHash = HashToken(token), CreatedUtc = DateTime.UtcNow });
             _accounts[name] = acc;
@@ -175,9 +167,19 @@ public class Accounts
         if (name.Length == 0 || password.Length == 0)
             return new AuthResult(null, "", "Enter your username and password.");
 
+        if (password.Length > MaxPasswordLength) return new AuthResult(null, "", "Wrong username or password.");
+        Account candidate;
         lock (_lock)
         {
-            if (!_accounts.TryGetValue(name, out var acc) || !VerifyPassword(password, acc.PasswordHash))
+            if (!_accounts.TryGetValue(name, out candidate!)) return new AuthResult(null, "", "Wrong username or password.");
+            long window = Environment.TickCount64 / 60000;
+            if (candidate.LoginWindow != window) { candidate.LoginWindow = window; candidate.LoginAttempts = 0; }
+            if (++candidate.LoginAttempts > 30) return new AuthResult(null, "", "Too many sign-in attempts.") { Limited = true };
+        }
+        if (!VerifyPassword(password, candidate.PasswordHash)) return new AuthResult(null, "", "Wrong username or password.");
+        lock (_lock)
+        {
+            if (!_accounts.TryGetValue(name, out var acc) || !ReferenceEquals(acc, candidate))
                 return new AuthResult(null, "", "Wrong username or password.");
             // Check the ban only after the password verifies, so the error
             // cannot be used to probe which accounts exist or are banned.
@@ -188,6 +190,8 @@ public class Accounts
                 var sessions = rows.Query(db => SessionWrites.Open(db,acc.Name,HashToken(token),DateTime.UtcNow));
                 if (sessions == null) return new AuthResult(null,"","Could not open the session.");
                 rows.Sessions.ReplaceGroup(s => s.Account == acc.Name, sessions);
+                var retained = sessions.Select(s => s.TokenHash).ToHashSet();
+                foreach (var old in acc.Sessions.Where(s => !retained.Contains(s.TokenHash))) Disconnect(old.TokenHash);
                 acc.Sessions = sessions.Select(s => new Session { TokenHash = s.TokenHash, CreatedUtc = s.CreatedUtc }).ToList();
                 return new AuthResult(acc.Name,token,null);
             }
@@ -199,6 +203,7 @@ public class Accounts
                 acc.Sessions = previous;
                 return new AuthResult(null, "", "Could not save the session.");
             }
+            foreach (var old in previous.Except(acc.Sessions)) Disconnect(old.TokenHash);
             return new AuthResult(acc.Name, token, null);
         }
     }
@@ -218,18 +223,54 @@ public class Accounts
         return null;
     }
 
-    /// <summary>True when the token belongs to a banned account. The game
-    /// sockets use this to refuse a banned player with a clear 403 instead
-    /// of quietly dropping them to guest status.</summary>
-    public bool IsBannedSession(string? token)
+    internal sealed class LiveSession(Action<LiveSession> release) : IDisposable
     {
-        if (string.IsNullOrEmpty(token)) return false;
-        var hash = HashToken(token);
-        lock (_lock)
-            return _accounts.Values.Any(acc => acc.Banned && acc.Sessions.Any(s => s.TokenHash == hash));
+        private readonly CancellationTokenSource _closed = new();
+        public CancellationToken Closed => _closed.Token;
+        public bool Moderated { get; private set; }
+        public void Revoke(bool moderated)
+        {
+            Moderated = moderated;
+            _ = _closed.CancelAsync();
+        }
+        public void Dispose() { release(this); _closed.Dispose(); }
     }
 
-    /// <summary>Close the session a token belongs to (log out).</summary>
+    internal LiveSession? WatchSession(string? token, string name, bool requireAdmin = false)
+    {
+        if (string.IsNullOrEmpty(token)) return null;
+        var hash = HashToken(token);
+        lock (_lock)
+        {
+            if (!_accounts.TryGetValue(name, out var acc) || acc.Banned || (requireAdmin && !acc.Admin) || !acc.Sessions.Any(s => s.TokenHash == hash))
+                return null;
+            if (!_connections.TryGetValue(hash, out var watchers)) _connections.Add(hash, watchers = []);
+            var watch = new LiveSession(w =>
+            {
+                lock (_lock)
+                {
+                    watchers.Remove(w);
+                    if (watchers.Count == 0 && _connections.GetValueOrDefault(hash) == watchers) _connections.Remove(hash);
+                }
+            });
+            watchers.Add(watch);
+            return watch;
+        }
+    }
+
+    private void Disconnect(string hash, bool moderated = false)
+    {
+        if (_connections.Remove(hash, out var watchers))
+            foreach (var watch in watchers) watch.Revoke(moderated);
+    }
+
+    internal void DisconnectAccount(string name)
+    {
+        lock (_lock)
+            if (_accounts.TryGetValue(name, out var acc))
+                foreach (var session in acc.Sessions) Disconnect(session.TokenHash, moderated: true);
+    }
+
     public void Logout(string? token)
     {
         if (string.IsNullOrEmpty(token)) return;
@@ -238,11 +279,17 @@ public class Accounts
         {
             foreach (var acc in _accounts.Values)
             {
-                if (acc.Sessions.RemoveAll(s => s.TokenHash == hash) > 0)
+                var index = acc.Sessions.FindIndex(s => s.TokenHash == hash);
+                if (index < 0) continue;
+                var session = acc.Sessions[index];
+                acc.Sessions.RemoveAt(index);
+                if (!Save(acc, sessionsChanged: true))
                 {
-                    Save(acc, sessionsChanged: true);
-                    return;
+                    acc.Sessions.Insert(index, session);
+                    throw new IOException("Could not revoke the session.");
                 }
+                Disconnect(hash);
+                return;
             }
         }
     }
@@ -283,9 +330,6 @@ public class Accounts
     }
 
     // ---- admins ----
-
-    private static bool IsDefaultAdmin(string name) =>
-        DefaultAdmins.Any(d => string.Equals(name, d, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>True when the account exists and carries the admin flag.</summary>
     public bool IsAdmin(string? name)
@@ -335,7 +379,7 @@ public class Accounts
     private static Profile MakeAdminProfile(Account account) => MakeProfile(account) with { Wallet = MakeWallet(account) };
 
     public Profile? UpdateUser(string? name, bool grantAdmin, BirdAccessory accessories, long? xp = null,
-        Customization.AdminEdit? appearance = null)
+        Customization.AdminEdit? appearance = null, bool revokeAdmin = false)
     {
         lock (_lock)
         {
@@ -346,7 +390,7 @@ public class Accounts
             var oldSkin = account.Skin;
             var oldWallet = MakeWallet(account);
             account.Accessories = accessories;
-            account.Admin |= grantAdmin;
+            account.Admin = !revokeAdmin && (account.Admin || grantAdmin);
             if (xp is { } total)
             {
                 account.Xp = total;
@@ -457,7 +501,11 @@ public class Accounts
             if (acc.Admin)
                 return (false, acc.Name, $"{acc.Name} is already an admin.");
             acc.Admin = true;
-            Save(acc);
+            if (!Save(acc))
+            {
+                acc.Admin = false;
+                return (false, acc.Name, "Could not persist admin access.");
+            }
             return (true, acc.Name, null);
         }
     }
@@ -466,13 +514,12 @@ public class Accounts
     /// Ban or unban an account (the Admin menu's ban button). Banning takes
     /// effect immediately: every open session stops resolving, so the player
     /// is signed out everywhere and cannot sign back in until the ban lifts.
-    /// Default admins and the acting admin's own account can never be banned.
+    /// An admin cannot ban their own account.
     /// </summary>
     public (bool Ok, string? Error) SetBan(string? name, bool banned, string? actor)
     {
         name = CleanName(name);
         if (name.Length == 0) return (false, "Pick a user to ban.");
-        if (IsDefaultAdmin(name)) return (false, "Default admins cannot be banned.");
         if (string.Equals(name, CleanName(actor), StringComparison.OrdinalIgnoreCase))
             return (false, "You cannot ban your own account.");
         lock (_lock)
@@ -480,12 +527,16 @@ public class Accounts
             if (!_accounts.TryGetValue(name, out var acc))
                 return (false, $"No account named '{name}' yet — they need to sign up first.");
             var wasBanned = acc.Banned;
+            var sessions = acc.Sessions;
+            if (banned || wasBanned) acc.Sessions = [];
             acc.Banned = banned;
-            if (!Save(acc))
+            if (!Save(acc, sessionsChanged: banned || wasBanned))
             {
+                acc.Sessions = sessions;
                 acc.Banned = wasBanned;
                 throw new IOException("Could not save changes to the account.");
             }
+            if (banned || wasBanned) foreach (var session in sessions) Disconnect(session.TokenHash, moderated: true);
             return (true, null);
         }
     }
@@ -697,7 +748,7 @@ public class Accounts
                     var accessories = (BirdAccessory)a.Accessories & AvailableAccessories;
                     _accounts.Add(a.Name, new Account
                     {
-                        Name = a.Name, PasswordHash = a.PasswordHash, Xp = a.Xp, Admin = a.Admin || IsDefaultAdmin(a.Name),
+                        Name = a.Name, PasswordHash = a.PasswordHash, Xp = a.Xp, Admin = a.Admin,
                         Banned = a.Banned ?? false, Accessories = accessories, Skin = ResolveSkin(a.Skin, accessories),
                         Coins = a.Coins, CoinPipes = a.CoinPipes, OwnedCosmetics = a.OwnedCosmetics,
                         EquippedCosmetics = (BirdAccessory)a.EquippedCosmetics, Theme = a.Theme,
@@ -709,15 +760,10 @@ public class Accounts
             if (_store.Read() is not { } snapshot) return;
             var list = JsonSerializer.Deserialize<List<Account>>(snapshot);
             if (list is null) return;
-            bool seeded = false;
             foreach (var acc in list)
             {
                 var name = CleanName(acc.Name);
                 if (name.Length == 0 || string.IsNullOrEmpty(acc.PasswordHash)) continue;
-                // Default admins keep their powers even if accounts.json was
-                // hand-edited or restored from an older backup.
-                var admin = acc.Admin || IsDefaultAdmin(name);
-                seeded |= admin && !acc.Admin;
                 var accessories = acc.Accessories & AvailableAccessories;
                 _accounts[name] = new Account
                 {
@@ -735,12 +781,11 @@ public class Accounts
                     EquippedCosmetics = acc.EquippedCosmetics,
                     Theme = acc.Theme,
                     CoinAwardIds = acc.CoinAwardIds,
-                    Admin = admin,
+                    Admin = acc.Admin,
                     Banned = acc.Banned,
                 };
                 TrimSessions(_accounts[name]);
             }
-            if (seeded && _store.IsFixture) Save();
         }
         catch when (_store.IsFixture) { /* corrupt or unreadable fixture: start fresh rather than crash */ }
     }
@@ -777,6 +822,10 @@ public class Accounts
             else _store.Write(JsonSerializer.Serialize(_accounts.Values.ToList()));
             return true;
         }
-        catch { return false; }
+        catch (Exception ex)
+        {
+            ServerLog.Error($"Account save failed ({ex.GetBaseException().GetType().Name}).");
+            return false;
+        }
     }
 }

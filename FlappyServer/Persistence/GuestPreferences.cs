@@ -12,7 +12,7 @@ internal sealed class GuestPreferences(GameDatabase database)
     internal sealed record Enrollment(string? Name, Settings.Profile? Settings, long ReadId);
 
     private static string Hash(string token) => Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(token)));
-    private static string? Key(HttpContext ctx) => ctx.Request.Cookies[Cookie] is { Length: 64 } token && token.All(Uri.IsHexDigit)
+    internal static string? Key(HttpContext ctx) => ctx.Request.Cookies[Cookie] is { Length: 64 } token && token.All(Uri.IsHexDigit)
         ? "device:" + Hash(token) : null;
 
     private static object View(FlappySetting p) => new { p.Music, p.Sfx, p.Fps, p.LiveScores, p.FlapSounds, p.OtherFlapSounds, p.Muted, p.ChangelogReadId };

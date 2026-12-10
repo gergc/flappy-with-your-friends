@@ -29,6 +29,23 @@ if (args is ["--import-json" or "--cleanup-import", var directory])
     LegacyImport.Run(connectionString, directory, args[0] == "--cleanup-import");
     return;
 }
+if (args is ["--schema-status"])
+{
+    using var db = FlappyDbFactory.Open(connectionString);
+    Console.WriteLine(db.Database.GetMigrations().SequenceEqual(db.Database.GetAppliedMigrations()) ? "current" : "migration-required");
+    return;
+}
+if (args is ["--create-admin", var username])
+{
+    if (!Console.IsInputRedirected) throw new ArgumentException("Pipe the new admin password on standard input.");
+    using var adminStorage = new GameDatabase(connectionString);
+    var adminAccounts = new Accounts(new RelationalStore(adminStorage, "Accounts"));
+    var created = adminAccounts.ProvisionAdmin(username, Console.ReadLine() ?? "");
+    if (created.Error != null) throw new InvalidOperationException(created.Error);
+    adminAccounts.Logout(created.Token);
+    Console.WriteLine($"Provisioned admin account {created.Name}.");
+    return;
+}
 if (args.Length != 0) throw new ArgumentException("Unknown Flappy command.");
 using var storage = new GameDatabase(connectionString);
 RelationalStore Store(string name) => new(storage, name);

@@ -26,7 +26,9 @@ internal static class MatchmakingTests
         await DuelResult(check, forfeit: true);
         await DuelResult(check, forfeit: false);
         await CountdownDeparture(check);
-        await ReadyRoomForfeit(check);
+        await ReadyRoomDeparture(check, moderated: false);
+        await ReadyRoomDeparture(check, moderated: true);
+        await ModeratedDeparture(check);
     }
 
     // ---- 1. two nearby ratings fly together right away ----
@@ -299,7 +301,7 @@ internal static class MatchmakingTests
         finally { await CleanUpAsync(mm, store, timeout.Token, [alice, bob], sessions); }
     }
 
-    private static async Task ReadyRoomForfeit(Action<bool, string> check)
+    private static async Task ReadyRoomDeparture(Action<bool, string> check, bool moderated)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var token = timeout.Token;
@@ -308,14 +310,22 @@ internal static class MatchmakingTests
         var hub = new GameHub(_ => { }, new Leaderboard(), new Accounts(), ratings: ratings);
         using var alice = new MultiplayerTimingTests.TestSocket();
         using var bob = new MultiplayerTimingTests.TestSocket();
-        var a = hub.HandleAsync(alice, "Alice");
+        var a = hub.HandleAsync(alice, "Alice", moderated: () => moderated);
         var b = hub.HandleAsync(bob, "Bob");
         try
         {
             alice.Input(Join("Alice"));
             bob.Input(Join("Bob"));
             await alice.Receive("lobby", token, m => m.GetProperty("players").GetArrayLength() == 2);
+            await bob.Receive("lobby", token, m => m.GetProperty("players").GetArrayLength() == 2);
             alice.Dispose();
+            if (moderated)
+            {
+                await bob.Receive("lobby", token, m => m.GetProperty("players").GetArrayLength() == 1);
+                check(store.Duels.Count == 0 && ratings.Games("Bob") == 0 && hub.CanTopUp,
+                    "administrative disconnection from a ranked ready room leaves ratings untouched");
+                return;
+            }
             var result = await bob.Receive("roundResult", token);
             check(result.GetProperty("rankedRecord").GetProperty("wins").GetInt32() == 1
                 && ratings.Get("Alice").Rating < Glicko2State.DefaultRating && ratings.Games("Bob") == 1
@@ -326,6 +336,33 @@ internal static class MatchmakingTests
             alice.Dispose();
             bob.Dispose();
             await Task.WhenAll(a, b).WaitAsync(token);
+        }
+    }
+
+    private static async Task ModeratedDeparture(Action<bool, string> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var store = new DuelSnapshot();
+        var ratings = new Ratings(store);
+        var hub = new GameHub(_ => { }, new Leaderboard(), new Accounts(), ratings: ratings);
+        using var alice = new MultiplayerTimingTests.TestSocket();
+        using var bob = new MultiplayerTimingTests.TestSocket();
+        var a = hub.HandleAsync(alice, "Alice", moderated: () => true);
+        var b = hub.HandleAsync(bob, "Bob");
+        try
+        {
+            await ReadyPair(alice, bob, timeout.Token);
+            await bob.Receive("roundState", timeout.Token, m => m.GetProperty("frame").GetInt32() > GameSim.CountdownTicks);
+            alice.Dispose();
+            await bob.Receive("roundCanceled", timeout.Token);
+            check(store.Duels.Count == 0 && ratings.Games("Alice") == 0 && hub.CanTopUp,
+                "administrative disconnection cancels a ranked game without a forfeit or Elo change");
+        }
+        finally
+        {
+            alice.Dispose();
+            bob.Dispose();
+            await Task.WhenAll(a, b).WaitAsync(timeout.Token);
         }
     }
 
