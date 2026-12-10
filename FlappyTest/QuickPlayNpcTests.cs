@@ -44,6 +44,7 @@ internal static class QuickPlayNpcTests
         var board = new Leaderboard();
         using var stats = new Stats();
         var settings = new GameplaySettings();
+        settings.SaveNpcs(NpcTuning.Default with { Names = "NPC Bird 1\nPip\nWren" });
         settings.Save(Protocol.Race, fast);
         var rolls = new DifficultyRolls();
         var pool = new UnrankedLobbies((mode, editable) => new GameHub(_ => { }, board, accounts, stats: stats,
@@ -75,6 +76,8 @@ internal static class QuickPlayNpcTests
         {
             var pilot = await Join("Pilot");
             Count(1, 3);
+            check(pool.ActiveGames().Single().Players.Where(p => p.IsNpc).Select(p => p.Name).ToHashSet()
+                .SetEquals(["NPC Bird 1", "Pip", "Wren"]), "NPCs use distinct configured names while choices remain");
             for (int i = 2; i <= 4; i++) { await Join($"P{i}"); Count(i, 4 - i); }
             for (int i = 4; i >= 2; i--) { await Leave($"P{i}"); Count(i - 1, 5 - i); }
             pilot.Input(new Protocol.ReadyMsg { Ready = true });

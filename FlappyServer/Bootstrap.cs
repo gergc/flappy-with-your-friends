@@ -971,7 +971,7 @@ public static class Bootstrap
                 profiles.Add(mode, tuning!);
             }
             NpcTuning? npcs = null;
-            if (file.TryGetProperty("npcs", out var npcJson) && ReadNpcs(npcJson, out npcs) is { } npcError)
+            if (file.TryGetProperty("npcs", out var npcJson) && ReadNpcs(npcJson, gameplay.Npcs, out npcs) is { } npcError)
                 return Results.BadRequest(new { error = npcError });
             gameplay.ReplaceAll(profiles, npcs);
             if (npcs is not null) unranked.RefreshNpcSettings();
@@ -985,7 +985,7 @@ public static class Bootstrap
             catch (Exception ex) when (ex is JsonException or InvalidOperationException) { return Results.BadRequest(new { error = "Settings must be valid numbers." }); }
             if (mode == "npcs")
             {
-                if (ReadNpcs(json, out var npcs) is { } npcError) return Results.BadRequest(new { error = npcError });
+                if (ReadNpcs(json, gameplay.Npcs, out var npcs) is { } npcError) return Results.BadRequest(new { error = npcError });
                 gameplay.SaveNpcs(npcs!);
                 unranked.RefreshNpcSettings();
                 return Results.Json(npcs);
@@ -1160,20 +1160,34 @@ public static class Bootstrap
         return tuning == null ? "Missing settings." : GameplaySettings.Validate(mode, tuning);
     }
 
-    private static string? ReadNpcs(JsonElement json, out NpcTuning? tuning)
+    private static string? ReadNpcs(JsonElement json, NpcTuning current, out NpcTuning? tuning)
     {
         tuning = null;
-        if (json.ValueKind != JsonValueKind.Object || json.EnumerateObject().Count() != GameplaySettings.NpcFields.Count)
+        if (json.ValueKind != JsonValueKind.Object) return "Expected NPC settings.";
+        bool includesNames = json.TryGetProperty("names", out var namesValue);
+        if (json.EnumerateObject().Count() != GameplaySettings.NpcFields.Count - (includesNames ? 0 : 1))
             return "Include each NPC setting exactly once.";
         foreach (var field in GameplaySettings.NpcFields)
         {
+            if (field.Key == "names") continue;
             if (!json.TryGetProperty(field.Key, out var value))
                 return $"Missing NPC setting: {field.Label}.";
             if (field.Toggle ? value.ValueKind is not (JsonValueKind.True or JsonValueKind.False) :
                 value.ValueKind != JsonValueKind.Number || !value.TryGetInt32(out int n) || n < field.Min || n > field.Max)
                 return $"Invalid value for {field.Label}.";
         }
-        tuning = json.Deserialize<NpcTuning>(WebJson)!;
+        string names = current.Names;
+        if (includesNames)
+        {
+            if (namesValue.ValueKind != JsonValueKind.String || namesValue.GetString() is not { Length: <= 4096 } text)
+                return "Enter one bird name per line.";
+            var lines = text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (lines.Length is < 1 or > 100 || lines.Any(line => line.Length > Accounts.MaxNameLength || line.Any(char.IsControl)))
+                return $"Enter 1–100 bird names, up to {Accounts.MaxNameLength} characters each.";
+            names = string.Join('\n', lines);
+        }
+        tuning = json.Deserialize<NpcTuning>(WebJson)! with { Names = names };
         if (tuning.MinScore > tuning.MaxScore) return "Minimum elimination score must not exceed maximum.";
         if (tuning.FastReaction > tuning.SlowReaction) return "Fastest reaction must not take more ticks than slowest.";
         return null;

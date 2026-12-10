@@ -122,3 +122,22 @@ INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
 VALUES ('20261210230652_QuickPlayNpcSettings', '10.0.16');
 
 COMMIT;
+
+START TRANSACTION;
+ALTER TABLE flappy_npc_settings ADD "Names" text NOT NULL DEFAULT 'Pip
+Wren
+Skipper
+Juniper
+Pebble
+Mango
+Clover
+Sunny
+Nimbus
+Pogo
+Kiki
+Scout';
+
+INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+VALUES ('20261210233419_NpcNamePool', '10.0.16');
+
+COMMIT;

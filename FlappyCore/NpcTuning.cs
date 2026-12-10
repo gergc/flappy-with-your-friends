@@ -5,6 +5,10 @@ namespace FlappyCore;
 public sealed record NpcTuning
 {
     public static NpcTuning Default { get; } = new();
+    public const string DefaultNames = "Pip\nWren\nSkipper\nJuniper\nPebble\nMango\nClover\nSunny\nNimbus\nPogo\nKiki\nScout";
+
+    [Display(Name = "Bird names (one per line)", GroupName = "Name pool")]
+    public string Names { get; init; } = DefaultNames;
 
     [Display(Name = "Enable Quick Play NPCs", GroupName = "Lobby seats")]
     public bool Enabled { get; init; } = true;

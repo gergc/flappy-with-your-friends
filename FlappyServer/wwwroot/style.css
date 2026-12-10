@@ -653,20 +653,21 @@ button.stat-plate:disabled { cursor: default; }
 .admin-toolbar p, .admin-edit p { color: #375b62; font-size: 14px; }
 .admin-actions { align-items: flex-end; }
 .admin-control { display: grid; gap: 3px; font-size: 13px; font-weight: 650; }
-.admin-control input, .admin-control select {
+.admin-control input, .admin-control select, .admin-control textarea {
   min-height: 38px; min-width: 0; max-width: 100%; padding: 6px 8px;
   border: 1px solid #668b91; border-radius: 7px; background: #fff; color: #143745; font: inherit;
 }
-#admin-gameplay-fields, #store-items {
+.admin-settings-fields, #store-items {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 12px;
   margin-bottom: 14px;
 }
-#admin-gameplay-fields input[type="checkbox"] { justify-self: start; width: 20px; height: 20px; min-height: 0; accent-color: #184451; }
-#admin-gameplay-fields fieldset, #store-items fieldset, .admin-accessories, .admin-scores {
+.admin-settings-fields textarea { resize: vertical; }
+.admin-settings-fields input[type="checkbox"] { justify-self: start; width: 20px; height: 20px; min-height: 0; accent-color: #184451; }
+.admin-settings-fields fieldset, #store-items fieldset, .admin-accessories, .admin-scores {
   min-width: 0; display: grid; align-content: start; gap: 9px; padding: 9px 10px 10px;
   border: 1px solid #a0bdbe; border-radius: 9px;
 }
-#admin-gameplay-fields legend, #store-items legend, .admin-accessories legend, .admin-scores legend { padding-inline: 4px; font-weight: 750; }
+.admin-settings-fields legend, #store-items legend, .admin-accessories legend, .admin-scores legend { padding-inline: 4px; font-weight: 750; }
 .admin-save-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .unsaved-label { display: none; color: #a12426; font-size: 13px; font-weight: 750; }
 form.has-edits .unsaved-label { display: inline; }
@@ -688,7 +689,7 @@ form.has-edits .admin-save-group button { border-color: #962226; background: #a7
   #customization-tabs { grid-template-columns: repeat(2,minmax(0,1fr)); }
   #store-preview { width: min(100%, 230px); }
 }
-#admin-gameplay-form > .admin-actions {
+.admin-settings-form > .admin-actions {
   position: sticky; bottom: 0; z-index: 1; padding-block: 8px;
   border-top: 1px solid #a0bdbe; background: #f8fcfb;
 }

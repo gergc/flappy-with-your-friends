@@ -287,6 +287,7 @@ export function updateGhosts(ghosts, state) {
     ghost.skin = player.skin;
     ghost.accessories = player.accessories ?? 0;
     ghost.admin = !!player.admin;
+    ghost.isNpc = !!player.isNpc;
     ghost.dead = player.deathFrame != null;
     ghost.deathFrame = player.deathFrame;
     ghost.impact = player.impact;

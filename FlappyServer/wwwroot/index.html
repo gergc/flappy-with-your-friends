@@ -431,6 +431,7 @@
       </header>
       <nav class="admin-nav" aria-label="Admin sections">
         <button id="btn-admin-gameplay" class="admin-button" aria-pressed="true">Game Settings</button>
+        <button id="btn-admin-npcs" class="admin-button" aria-pressed="false">NPC Settings</button>
         <button id="btn-admin-store" class="admin-button" aria-pressed="false">Store</button>
         <button id="btn-admin-users" class="admin-button" aria-pressed="false">Users</button>
         <button id="btn-admin-online-users" class="admin-button" aria-pressed="false">Online Users</button>
@@ -486,27 +487,42 @@
         </form>
       </section>
       <section id="admin-gameplay" class="admin-card">
-        <form id="admin-gameplay-form">
+        <form id="admin-gameplay-form" class="admin-settings-form">
           <div class="admin-toolbar">
             <label class="admin-control">Game mode
               <select id="admin-game-mode">
                 <option value="easy">Single Player - Easy</option>
                 <option value="hard">Single Player - Hard</option>
                 <option value="race">Unranked - Race</option>
-                <option value="npcs">Quick Play - NPC Settings</option>
                 <option value="endurance">Unranked - Endurance Co-op</option>
                 <option value="competitive">Ranked 1v1</option>
               </select>
             </label>
             <p id="admin-gameplay-hint">Changes apply to new runs.</p>
           </div>
-          <div id="admin-gameplay-fields"></div>
+          <div id="admin-gameplay-fields" class="admin-settings-fields"></div>
           <div class="admin-actions">
             <button id="btn-export-gameplay" type="button" class="admin-button" disabled>Export all modes</button>
             <button id="btn-import-gameplay" type="button" class="admin-button" disabled>Import all modes</button>
             <input id="gameplay-file" type="file" accept=".json,application/json" hidden>
             <button id="btn-admin-reset-gameplay" type="button" class="admin-button" disabled>Load Defaults</button>
             <span class="admin-save-group"><button id="btn-admin-save-gameplay" class="admin-button admin-primary" disabled>Save Settings</button><span class="unsaved-label" role="status">Unsaved Changes</span></span>
+          </div>
+        </form>
+      </section>
+      <section id="admin-npcs" class="admin-card" aria-labelledby="admin-npcs-title" hidden>
+        <form id="admin-npcs-form" class="admin-settings-form">
+          <div class="admin-toolbar">
+            <h2 id="admin-npcs-title">Quick Play NPCs</h2>
+            <p>Seat changes apply immediately in a lone Quick Play lobby. Score and flight settings apply next race. There are 240 simulation ticks per second.</p>
+          </div>
+          <div id="admin-npcs-fields" class="admin-settings-fields"></div>
+          <div class="admin-actions">
+            <button id="btn-export-npcs" type="button" class="admin-button" disabled>Export</button>
+            <button id="btn-import-npcs" type="button" class="admin-button" disabled>Import</button>
+            <input id="npcs-file" type="file" accept=".json,application/json" hidden>
+            <button id="btn-admin-reset-npcs" type="button" class="admin-button" disabled>Load Defaults</button>
+            <span class="admin-save-group"><button id="btn-admin-save-npcs" class="admin-button admin-primary" disabled>Save Settings</button><span class="unsaved-label" role="status">Unsaved Changes</span></span>
           </div>
         </form>
       </section>

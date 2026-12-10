@@ -161,7 +161,8 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private void ReconcileNpcs()
     {
         int humans = _clients.Count(c => !c.IsNpc);
-        int desired = _npcEligible ? (gameplay?.Npcs ?? NpcTuning.Default).Seats(humans) : 0;
+        var settings = gameplay?.Npcs ?? NpcTuning.Default;
+        int desired = _npcEligible ? settings.Seats(humans) : 0;
         var birds = _clients.Where(c => c.IsNpc).ToArray();
         foreach (var bird in birds.Skip(desired))
         {
@@ -170,7 +171,10 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         }
         for (int i = birds.Length; i < desired; i++)
         {
-            var bird = new Client(++_nextPlayerId, $"NPC Bird {i + 1}", null, null)
+            var pool = settings.Names.Split('\n');
+            var available = pool.Except(_clients.Select(c => c.Name), StringComparer.OrdinalIgnoreCase).ToArray();
+            var choices = available.Length > 0 ? available : pool;
+            var bird = new Client(++_nextPlayerId, choices[Random.Shared.Next(choices.Length)], null, null)
             {
                 Skin = i switch { 0 => "pigeon", 1 => "robin", _ => "cardinal" },
                 Ready = _round is null, Spectator = _round is not null,

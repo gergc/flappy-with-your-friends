@@ -1,4 +1,12 @@
 ﻿START TRANSACTION;
+ALTER TABLE flappy_npc_settings DROP COLUMN "Names";
+
+DELETE FROM "__EFMigrationsHistory"
+WHERE "MigrationId" = '20261210233419_NpcNamePool';
+
+COMMIT;
+
+START TRANSACTION;
 DROP TABLE flappy_npc_settings;
 
 DELETE FROM "__EFMigrationsHistory"

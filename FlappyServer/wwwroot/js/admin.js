@@ -29,14 +29,6 @@ function paintBird(canvas, skin, admin, accessories) {
 }
 
 export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openChangelog }) {
-  const modePicker = $('admin-game-mode');
-  const gameplayForm = $('admin-gameplay-form');
-  const gameplayFields = $('admin-gameplay-fields');
-  const saveSettings = $('btn-admin-save-gameplay');
-  const exportSettings = $('btn-export-gameplay');
-  const importSettings = $('btn-import-gameplay');
-  const settingsFile = $('gameplay-file');
-  const loadDefaults = $('btn-admin-reset-gameplay');
   const userForm = $('admin-user-form');
   const userList = $('admin-user-list');
   const choices = $('admin-accessory-choices');
@@ -51,7 +43,6 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   const gamesList = $('admin-games-list');
   const scoreInputs = { easy: $('admin-score-easy'), hard: $('admin-score-hard'), race: $('admin-score-race') };
   const banButton = $('btn-admin-ban');
-  let profiles, defaults, fields, npcFields;
   let page = 1, query = '';
   let users = [];
   let selectedUser = null;
@@ -66,7 +57,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   function openPanel(panel) {
     ++searchId;
     if (panel === 'changelog') openChangelog();
-    for (const name of ['gameplay', 'users', 'online-users', 'games', 'changelog', 'audit', 'store']) {
+    for (const name of ['gameplay', 'npcs', 'users', 'online-users', 'games', 'changelog', 'audit', 'store']) {
       $(`admin-${name}`).hidden = panel !== name;
       $(`btn-admin-${name}`).setAttribute('aria-pressed', String(panel === name));
     }
@@ -322,139 +313,174 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     } catch (error) { if (active()) status(error.message); }
   };
 
-  function updateGameplayEdits() {
-    let dirty = false;
-    for (const input of gameplayFields.querySelectorAll('input')) {
-      const value = input.type === 'checkbox' ? input.checked : input.valueAsNumber;
-      const changed = value !== profiles[modePicker.value][input.name];
-      input.classList.toggle('is-edited', changed);
-      dirty ||= changed;
-    }
-    gameplayForm.classList.toggle('has-edits', dirty);
-  }
-  gameplayFields.addEventListener('input', updateGameplayEdits);
+  function bindSettings(panel) {
+    const npcs = panel === 'npcs';
+    const modePicker = npcs ? null : $('admin-game-mode');
+    const gameplayForm = $(`admin-${panel}-form`);
+    const gameplayFields = $(`admin-${panel}-fields`);
+    const saveSettings = $(`btn-admin-save-${panel}`);
+    const exportSettings = $(`btn-export-${panel}`);
+    const importSettings = $(`btn-import-${panel}`);
+    const settingsFile = $(`${panel}-file`);
+    const loadDefaults = $(`btn-admin-reset-${panel}`);
+    const currentMode = () => npcs ? 'npcs' : modePicker.value;
+    const status = message => { if (!$(`admin-${panel}`).hidden) $('admin-err').textContent = message; };
+    let profiles, defaults, fields, loading = false;
 
-  function renderSettings(values) {
-    gameplayFields.replaceChildren();
-    const endurance = modePicker.value === 'endurance';
-    const npcs = modePicker.value === 'npcs';
-    $('admin-gameplay-hint').textContent = npcs
-      ? 'Seat changes apply immediately in a lone Quick Play lobby. Score and flight settings apply next race. There are 240 simulation ticks per second.'
-      : endurance
-      ? 'Changes apply to new runs. Endurance uses a fixed difficulty.' : 'Changes apply to new runs.';
-    const groups = new Map();
-    for (const field of npcs ? npcFields : fields) {
-      if (endurance && field.ramp) continue;
-      let group = groups.get(field.group);
-      if (!group) {
-        group = document.createElement('fieldset');
-        const legend = document.createElement('legend');
-        legend.textContent = field.group;
-        group.append(legend);
-        groups.set(field.group, group);
-        gameplayFields.append(group);
+    const controls = () => gameplayFields.querySelectorAll('input, textarea');
+    const readValue = input => input.type === 'checkbox' ? input.checked
+      : input.type === 'number' ? input.valueAsNumber : input.value;
+
+    function updateGameplayEdits() {
+      let dirty = false;
+      for (const input of controls()) {
+        const value = readValue(input);
+        const changed = value !== profiles[currentMode()][input.name];
+        input.classList.toggle('is-edited', changed);
+        dirty ||= changed;
       }
-      const label = document.createElement('label');
-      label.className = 'admin-control';
-      label.textContent = field.label;
-      const input = document.createElement('input');
-      input.name = field.key;
-      if (field.toggle) {
-        input.type = 'checkbox';
-        input.checked = values[field.key];
-      } else {
-        input.type = 'number';
-        input.min = field.min;
-        input.max = field.max;
-        input.step = field.integer ? '1' : 'any';
-        input.required = true;
-        input.value = values[field.key];
-      }
-      label.append(input);
-      group.append(label);
+      gameplayForm.classList.toggle('has-edits', dirty);
     }
-    updateGameplayEdits();
-  }
+    gameplayFields.addEventListener('input', updateGameplayEdits);
 
-  function settingsBusy(busy) {
-    for (const control of [modePicker, saveSettings, loadDefaults, exportSettings, importSettings]) control.disabled = busy;
-  }
+    function renderSettings(values) {
+      gameplayFields.replaceChildren();
+      const endurance = currentMode() === 'endurance';
+      if (!npcs) $('admin-gameplay-hint').textContent = endurance
+        ? 'Changes apply to new runs. Endurance uses a fixed difficulty.' : 'Changes apply to new runs.';
+      const groups = new Map();
+      for (const field of fields) {
+        if (endurance && field.ramp) continue;
+        let group = groups.get(field.group);
+        if (!group) {
+          group = document.createElement('fieldset');
+          const legend = document.createElement('legend');
+          legend.textContent = field.group;
+          group.append(legend);
+          groups.set(field.group, group);
+          gameplayFields.append(group);
+        }
+        const label = document.createElement('label');
+        label.className = 'admin-control';
+        label.textContent = field.label;
+        const input = document.createElement(field.key === 'names' ? 'textarea' : 'input');
+        input.name = field.key;
+        if (field.key === 'names') {
+          input.rows = 7;
+          input.required = true;
+          input.maxLength = 4096;
+          input.value = values[field.key];
+        } else if (field.toggle) {
+          input.type = 'checkbox';
+          input.checked = values[field.key];
+        } else {
+          input.type = 'number';
+          input.min = field.min;
+          input.max = field.max;
+          input.step = field.integer ? '1' : 'any';
+          input.required = true;
+          input.value = values[field.key];
+        }
+        label.append(input);
+        group.append(label);
+      }
+      updateGameplayEdits();
+    }
 
-  async function loadSettings() {
-    settingsBusy(true);
-    gameplayFields.replaceChildren();
-    updateGameplayEdits();
-    status('Loading game settings…');
-    try {
-      const data = await adminRequest('/api/admin/gameplay');
-      profiles = { ...data.modes, npcs: data.npcs };
-      defaults = { ...data.defaults, npcs: data.npcDefaults };
-      fields = data.fields;
-      npcFields = data.npcFields;
-      renderSettings(profiles[modePicker.value]);
-      settingsBusy(false);
+    function settingsBusy(busy) {
+      if (modePicker) modePicker.disabled = busy;
+      for (const control of [saveSettings, loadDefaults, exportSettings, importSettings]) control.disabled = busy;
+    }
+
+    async function loadSettings() {
+      if (loading) return;
+      loading = true;
+      settingsBusy(true);
+      gameplayFields.replaceChildren();
+      updateGameplayEdits();
+      status('Loading game settings…');
+      try {
+        const data = await adminRequest('/api/admin/gameplay');
+        profiles = npcs ? { npcs: data.npcs } : data.modes;
+        defaults = npcs ? { npcs: data.npcDefaults } : data.defaults;
+        fields = npcs ? data.npcFields : data.fields;
+        renderSettings(profiles[currentMode()]);
+        settingsBusy(false);
+        status('');
+      } catch (error) { status(error.message); }
+      finally { loading = false; }
+    }
+
+    exportSettings.addEventListener('click', async () => {
+      settingsBusy(true);
+      try {
+        const saved = await adminRequest('/api/admin/gameplay', { cache: 'no-store' });
+        const file = new Blob([JSON.stringify(npcs ? { npcs: saved.npcs } : { modes: saved.modes }, null, 2)], { type: 'application/json' });
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(file);
+        link.download = npcs ? 'flappy-npc-settings.json' : 'flappy-game-settings.json';
+        document.body.append(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+        status(npcs ? 'Exported NPC settings.' : 'Exported saved settings for all modes.');
+      } catch (error) { status(error.message); }
+      finally { settingsBusy(false); }
+    });
+
+    importSettings.addEventListener('click', () => settingsFile.click());
+    settingsFile.addEventListener('change', async () => {
+      const file = settingsFile.files[0];
+      settingsFile.value = '';
+      if (!file || !confirm(npcs ? 'Replace the saved NPC settings with this file?' : 'Replace the saved game settings for all modes with this file?')) return;
+      settingsBusy(true);
+      try {
+        const imported = JSON.parse(await file.text());
+        if (npcs ? !imported?.npcs : !imported?.modes) throw new Error(npcs ? 'Choose a file containing NPC settings.' : 'Choose a file containing game modes.');
+        const data = await adminRequest(npcs ? '/api/admin/gameplay/npcs' : '/api/admin/gameplay', {
+          method: 'PUT', headers: jsonHeaders, body: JSON.stringify(npcs ? imported.npcs : { modes: imported.modes }),
+        });
+        profiles = npcs ? { npcs: data } : data.modes;
+        renderSettings(profiles[currentMode()]);
+        status(npcs ? 'Imported NPC settings.' : 'Imported game settings.');
+      } catch (error) { status(error.message); }
+      finally { settingsBusy(false); }
+    });
+
+    modePicker?.addEventListener('change', () => {
+      if (profiles) renderSettings(profiles[currentMode()]);
       status('');
-    } catch (error) { status(error.message); }
+    });
+    loadDefaults.addEventListener('click', () => {
+      renderSettings(defaults[currentMode()]);
+      status('Defaults loaded. Save Settings to apply them.');
+    });
+    gameplayForm.addEventListener('submit', async event => {
+      event.preventDefault();
+      const mode = currentMode();
+      const tuning = { ...profiles[mode] };
+      for (const input of controls())
+        tuning[input.name] = readValue(input);
+      settingsBusy(true);
+      try {
+        profiles[mode] = await adminRequest(`/api/admin/gameplay/${mode}`, {
+          method: 'PUT', headers: jsonHeaders, body: JSON.stringify(tuning),
+        });
+        renderSettings(profiles[mode]);
+        status(mode === 'npcs' ? 'NPC settings saved.' : 'Settings saved for new runs.');
+      } catch (error) { status(error.message); }
+      finally { settingsBusy(false); }
+    });
+
+    $(`btn-admin-${panel}`).addEventListener('click', () => {
+      openPanel(panel);
+      if (!profiles) loadSettings();
+    });
+    return loadSettings;
   }
 
-  exportSettings.addEventListener('click', async () => {
-    settingsBusy(true);
-    try {
-      const { modes, npcs } = await adminRequest('/api/admin/gameplay', { cache: 'no-store' });
-      const file = new Blob([JSON.stringify({ modes, npcs }, null, 2)], { type: 'application/json' });
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(file);
-      link.download = 'flappy-game-settings.json';
-      document.body.append(link);
-      link.click();
-      link.remove();
-      setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-      status('Exported saved settings for all modes.');
-    } catch (error) { status(error.message); }
-    finally { settingsBusy(false); }
-  });
-
-  importSettings.addEventListener('click', () => settingsFile.click());
-  settingsFile.addEventListener('change', async () => {
-    const file = settingsFile.files[0];
-    settingsFile.value = '';
-    if (!file || !confirm('Replace the saved game settings for all modes with this file?')) return;
-    settingsBusy(true);
-    try {
-      const data = await adminRequest('/api/admin/gameplay', {
-        method: 'PUT', headers: jsonHeaders, body: await file.text(),
-      });
-      profiles = { ...data.modes, npcs: data.npcs };
-      renderSettings(profiles[modePicker.value]);
-      status('Imported game settings.');
-    } catch (error) { status(error.message); }
-    finally { settingsBusy(false); }
-  });
-
-  modePicker.addEventListener('change', () => {
-    if (profiles) renderSettings(profiles[modePicker.value]);
-    status('');
-  });
-  loadDefaults.addEventListener('click', () => {
-    renderSettings(defaults[modePicker.value]);
-    status('Defaults loaded. Save Settings to apply them.');
-  });
-  gameplayForm.addEventListener('submit', async event => {
-    event.preventDefault();
-    const mode = modePicker.value;
-    const tuning = { ...profiles[mode] };
-    for (const input of gameplayFields.querySelectorAll('input'))
-      tuning[input.name] = input.type === 'checkbox' ? input.checked : input.valueAsNumber;
-    settingsBusy(true);
-    try {
-      profiles[mode] = await adminRequest(`/api/admin/gameplay/${mode}`, {
-        method: 'PUT', headers: jsonHeaders, body: JSON.stringify(tuning),
-      });
-      renderSettings(profiles[mode]);
-      status(mode === 'npcs' ? 'NPC settings saved.' : 'Settings saved for new runs.');
-    } catch (error) { status(error.message); }
-    finally { settingsBusy(false); }
-  });
+  const loadGameSettings = bindSettings('gameplay');
+  const loadNpcSettings = bindSettings('npcs');
 
   function selectedAccessories() {
     let flags = 0;
@@ -696,10 +722,6 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   });
   $('btn-admin-prev').addEventListener('click', () => loadUsers(page - 1));
   $('btn-admin-next').addEventListener('click', () => loadUsers(page + 1));
-  $('btn-admin-gameplay').addEventListener('click', () => {
-    openPanel('gameplay');
-    if (!profiles) loadSettings();
-  });
   $('btn-admin-users').addEventListener('click', () => {
     openPanel('users');
     loadUsers(page);
@@ -831,7 +853,8 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     openPanel(panel);
     if (panel === 'games') loadGames();
     else if (panel === 'online-users') showOnlineUsers();
-    else loadSettings();
+    else if (panel === 'npcs') loadNpcSettings();
+    else if (panel === 'gameplay') loadGameSettings();
     if (message) status(message);
   };
 }

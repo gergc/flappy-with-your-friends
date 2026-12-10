@@ -46,6 +46,12 @@ namespace FlappyServer.Persistence.Migrations
                     b.Property<int>("MinScore")
                         .HasColumnType("integer");
 
+                    b.Property<string>("Names")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("Pip\nWren\nSkipper\nJuniper\nPebble\nMango\nClover\nSunny\nNimbus\nPogo\nKiki\nScout");
+
                     b.Property<int>("OneHuman")
                         .HasColumnType("integer");
 
