@@ -122,6 +122,9 @@ public class Accounts
     internal Accounts(SnapshotStore store)
     {
         _store = store;
+        var overrides = Database?.Read(db => db.Set<StorePrice>().ToDictionary(row => row.ItemId, row => row.Price));
+        _catalog = Customization.Items.Select(item => item.IsStoreItem && overrides?.TryGetValue(item.Id, out var price) == true
+            ? item with { Price = price } : item).ToArray();
         Load();
         _store.CompleteImport(() => JsonSerializer.Serialize(_accounts.Values.ToList()));
     }
@@ -622,19 +625,59 @@ public class Accounts
             return _accounts.TryGetValue(name, out var acc) && !acc.Banned ? MakeWallet(acc) : null;
     }
 
-    public (Wallet? Wallet, string? Error) ChangeCustomization(string name, string? id, string? action)
+    private volatile Customization.Item[] _catalog;
+    internal IReadOnlyList<Customization.Item> Catalog => _catalog;
+
+    internal bool TrySetStorePrices(Dictionary<string, (int Previous, int Price)> edits, AdminAuditEntry entry)
     {
-        var item = Customization.Find(id);
-        if (item is null) return (null, "Unknown customization item.");
         lock (_lock)
         {
+            var items = _catalog.Where(i => edits.ContainsKey(i.Id)).ToArray();
+            if (items.Any(i => i.Price != edits[i.Id].Previous)) return false;
+            var target = items.Length == 1 ? items[0].Name : "Store";
+            var fields = string.Join(", ", items.Select(i =>
+                $"{(items.Length == 1 ? "Price" : i.Name)}: {i.Price} -> {edits[i.Id].Price} coins"));
+            if (Database is { } database) database.Read(db =>
+            {
+                foreach (var item in items)
+                {
+                    var price = edits[item.Id].Price;
+                    var row = db.Set<StorePrice>().Find(item.Id);
+                    if (row == null) db.Add(new StorePrice { ItemId = item.Id, Price = price });
+                    else row.Price = price;
+                }
+                var log = db.Set<AdminAuditEntry>().Find(entry.Id) ?? throw new IOException("Missing store audit entry.");
+                log.Target = target;
+                log.Fields = fields;
+                log.Result = "Succeeded";
+                return db.SaveChanges();
+            });
+            else
+            {
+                entry.Fields = fields;
+                Audit.Finish(entry, "Succeeded", target);
+            }
+            _catalog = _catalog.Select(i => edits.TryGetValue(i.Id, out var edit) ? i with { Price = edit.Price } : i).ToArray();
+            return true;
+        }
+    }
+
+    public (Wallet? Wallet, string? Error) ChangeCustomization(string name, string? id, string? action, int? expectedPrice = null)
+    {
+        lock (_lock)
+        {
+            var item = _catalog.FirstOrDefault(i => i.Id == id);
+            if (item is null) return (null, "Unknown customization item.");
             if (!_accounts.TryGetValue(name, out var acc) || acc.Banned) return (null, "Sign in to customize.");
-            var owned = item.Price == 0 || acc.OwnedCosmetics.Contains(item.Id);
+            var owned = !item.IsStoreItem || acc.OwnedCosmetics.Contains(item.Id);
             var previous = MakeWallet(acc);
             switch (action)
             {
                 case "buy":
                     if (owned) return (previous, null);
+                    // Older clients displayed the original catalog price.
+                    if (item.Price != (expectedPrice ?? Customization.Find(id)!.Price))
+                        return (null, "The price changed. Review the new price and try again.");
                     if (acc.Coins < item.Price) return (null, "You need more coins for that item.");
                     acc.Coins -= item.Price;
                     acc.OwnedCosmetics = [.. acc.OwnedCosmetics, item.Id];

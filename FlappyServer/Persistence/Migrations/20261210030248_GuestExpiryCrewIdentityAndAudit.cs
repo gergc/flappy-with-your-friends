@@ -25,7 +25,7 @@ namespace FlappyServer.Persistence.Migrations
                 type: "text",
                 nullable: true);
 
-            migrationBuilder.Sql("CREATE INDEX flappy_settings_player_lower ON flappy_settings (lower(player))");
+            migrationBuilder.Sql("CREATE INDEX flappy_settings_player_lower ON flappy_settings (lower(player));");
 
             migrationBuilder.CreateTable(
                 name: "flappy_admin_audit",
@@ -54,7 +54,7 @@ namespace FlappyServer.Persistence.Migrations
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
-            migrationBuilder.Sql("DROP INDEX flappy_settings_player_lower");
+            migrationBuilder.Sql("DROP INDEX flappy_settings_player_lower;");
 
             migrationBuilder.DropTable(
                 name: "flappy_admin_audit");

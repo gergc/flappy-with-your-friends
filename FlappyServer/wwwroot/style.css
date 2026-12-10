@@ -665,15 +665,15 @@ button.stat-plate:disabled { cursor: default; }
   min-height: 38px; min-width: 0; max-width: 100%; padding: 6px 8px;
   border: 1px solid #668b91; border-radius: 7px; background: #fff; color: #143745; font: inherit;
 }
-#admin-gameplay-fields {
+#admin-gameplay-fields, #store-prices {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 12px;
   margin-bottom: 14px;
 }
-#admin-gameplay-fields fieldset, .admin-accessories, .admin-scores {
+#admin-gameplay-fields fieldset, #store-prices fieldset, .admin-accessories, .admin-scores {
   min-width: 0; display: grid; align-content: start; gap: 9px; padding: 9px 10px 10px;
   border: 1px solid #a0bdbe; border-radius: 9px;
 }
-#admin-gameplay-fields legend, .admin-accessories legend, .admin-scores legend { padding-inline: 4px; font-weight: 750; }
+#admin-gameplay-fields legend, #store-prices legend, .admin-accessories legend, .admin-scores legend { padding-inline: 4px; font-weight: 750; }
 #admin-gameplay-form > .admin-actions {
   position: sticky; bottom: 0; z-index: 1; padding-block: 8px;
   border-top: 1px solid #a0bdbe; background: #f8fcfb;

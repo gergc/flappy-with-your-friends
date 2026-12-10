@@ -10,7 +10,10 @@ public static class Customization
     public const int MilestoneCoins = 5;
 
     public sealed record Item(string Id, string Name, string Slot, int Price,
-        BirdAccessory Accessory = BirdAccessory.None);
+        BirdAccessory Accessory = BirdAccessory.None)
+    {
+        public bool IsStoreItem { get; } = Price > 0;
+    }
 
     public static readonly IReadOnlyList<Item> Items =
     [

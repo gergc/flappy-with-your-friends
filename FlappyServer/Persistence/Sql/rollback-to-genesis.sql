@@ -1,5 +1,13 @@
 ﻿START TRANSACTION;
-DROP INDEX flappy_settings_player_lower
+DROP TABLE flappy_store_prices;
+
+DELETE FROM "__EFMigrationsHistory"
+WHERE "MigrationId" = '20261210033243_StorePrices';
+
+COMMIT;
+
+START TRANSACTION;
+DROP INDEX flappy_settings_player_lower;
 
 DROP TABLE flappy_admin_audit;
 

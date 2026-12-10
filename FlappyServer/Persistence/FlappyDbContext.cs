@@ -53,6 +53,12 @@ public partial class FlappyDbContext : DbContext
             entity.Property(e => e.OwnedCosmetics).HasDefaultValueSql("ARRAY[]::text[]");
         });
 
+        modelBuilder.Entity<StorePrice>(entity =>
+        {
+            entity.ToTable("flappy_store_prices", t => t.HasCheckConstraint("store_price_nonnegative", "\"Price\" >= 0"));
+            entity.HasKey(e => e.ItemId);
+        });
+
         modelBuilder.Entity<CoinAwardReceipt>(entity =>
         {
             entity.ToTable("flappy_coin_awards");
