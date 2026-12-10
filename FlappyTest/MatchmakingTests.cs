@@ -25,6 +25,7 @@ internal static class MatchmakingTests
         await DuelResult(check, forfeit: true);
         await DuelResult(check, forfeit: false);
         await CountdownDeparture(check);
+        await ModeratedDeparture(check);
     }
 
     // ---- 1. two nearby ratings fly together right away ----
@@ -285,6 +286,33 @@ internal static class MatchmakingTests
                 "a lobby whose last player left is retired, keeping the lobby count at zero while idle");
         }
         finally { await CleanUpAsync(mm, store, timeout.Token, [alice, bob], sessions); }
+    }
+
+    private static async Task ModeratedDeparture(Action<bool, string> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        var store = new DuelSnapshot();
+        var ratings = new Ratings(store);
+        var hub = new GameHub(_ => { }, new Leaderboard(), new Accounts(), ratings: ratings);
+        using var alice = new MultiplayerTimingTests.TestSocket();
+        using var bob = new MultiplayerTimingTests.TestSocket();
+        var a = hub.HandleAsync(alice, "Alice", moderated: () => true);
+        var b = hub.HandleAsync(bob, "Bob");
+        try
+        {
+            await ReadyPair(alice, bob, timeout.Token);
+            await bob.Receive("roundState", timeout.Token, m => m.GetProperty("frame").GetInt32() > GameSim.CountdownTicks);
+            alice.Dispose();
+            await bob.Receive("roundCanceled", timeout.Token);
+            check(store.Duels.Count == 0 && ratings.Games("Alice") == 0 && hub.CanTopUp,
+                "administrative disconnection cancels a ranked game without a forfeit or Elo change");
+        }
+        finally
+        {
+            alice.Dispose();
+            bob.Dispose();
+            await Task.WhenAll(a, b).WaitAsync(timeout.Token);
+        }
     }
 
     private static async Task DuelResult(Action<bool, string> check, bool forfeit)

@@ -32,6 +32,11 @@ internal sealed class GameDatabase : IDisposable
         }
     }
 
+    // The same receipt table fences per-account awards and whole-round commits.
+    // Each kind receives its own independently generated UUID.
+    internal bool ClaimResult(Guid id) => Read(db => db.Database.ExecuteSqlInterpolated(
+        $"INSERT INTO flappy_coin_awards (\"Id\") VALUES ({id}) ON CONFLICT DO NOTHING") == 1);
+
     internal GameDatabase(string connectionString)
     {
         lease = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString);
@@ -86,7 +91,7 @@ internal sealed class EntityRows<TEntity, TKey>(Func<TEntity, TKey> key)
         var deleted = removed.ToArray();
         foreach (var row in changed) Track(db, row);
         foreach (var id in deleted)
-            if (previous.TryGetValue(id, out var old)) db.Remove(old);
+            if (previous.TryGetValue(id, out var old)) db.Entry(old).State = EntityState.Deleted;
         return () =>
         {
             foreach (var id in deleted) previous.Remove(id);
@@ -118,7 +123,7 @@ internal sealed class EntityRows<TEntity, TKey>(Func<TEntity, TKey> key)
         var next = values.ToDictionary(key);
         foreach (var row in next.Values) Track(db, row);
         foreach (var (id, old) in previous)
-            if (!next.ContainsKey(id)) db.Remove(old);
+            if (!next.ContainsKey(id)) db.Entry(old).State = EntityState.Deleted;
         return () => previous = next;
     }
 }

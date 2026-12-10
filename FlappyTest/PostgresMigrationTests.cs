@@ -8,7 +8,7 @@ internal static class PostgresMigrationTests
     public static void Run(string connectionString, Action<bool, string> check)
     {
         using var directory = new ImportDirectory();
-        directory.Write("accounts.json", """[{"Name":"Matt","PasswordHash":"legacy-hash","Xp":12}]""");
+        directory.Write("accounts.json", """[{"Name":"Matt","PasswordHash":"legacy-hash","Admin":true,"Xp":12}]""");
         directory.Write("chat.json", """[{"Id":"f19e8a55-6e00-42a2-a673-22d5fced3714","Name":"Matt","Text":"legacy chat"}]""");
         directory.Write("endurance.json", """{"crew":4}""");
         directory.Write("flaps.json", """{"flaps":23,"users":{"Matt":{"flaps":12,"rounds":3}}}""");
@@ -202,6 +202,7 @@ internal static class PostgresMigrationTests
         }
 
         ConcurrentStorageTests.Run(connectionString,check);
+        CheckFailedRound(connectionString, check).GetAwaiter().GetResult();
         using var connection = new NpgsqlConnection(connectionString);
         connection.Open();
         using var command = new NpgsqlCommand("""
@@ -222,6 +223,62 @@ internal static class PostgresMigrationTests
             && forfeit.OneBefore == normal.OneAfter && forfeit.TwoBefore == normal.TwoAfter
             && forfeit.OneAfter == mattRating && forfeit.TwoAfter == flyerRating,
             "PostgreSQL stores one typed match record per duel with timestamps and both rating changes");
+    }
+
+    private static async Task CheckFailedRound(string connectionString, Action<bool, string> check)
+    {
+        using var database = new GameDatabase(connectionString);
+        RelationalStore Store(string name) => new(database, name);
+        var accounts = new Accounts(Store("Accounts"));
+        var board = new Leaderboard(Store("Leaderboard"));
+        using var stats = new Stats(Store("Stats"));
+        var hub = new GameHub(_ => { }, board, accounts, new CrewRecords(Store("CrewRecords")), stats);
+        const string first = "CommitPilot", second = "RollbackPilot";
+        accounts.Signup(first, "fixture");
+        accounts.Signup(second, "fixture");
+        using var connection = new NpgsqlConnection(connectionString);
+        await connection.OpenAsync();
+        async Task Sql(string sql)
+        {
+            using var command = new NpgsqlCommand(sql, connection);
+            await command.ExecuteNonQueryAsync();
+        }
+        using var one = new MultiplayerTimingTests.TestSocket();
+        using var two = new MultiplayerTimingTests.TestSocket();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var token = deadline.Token;
+        var sessions = new[] { hub.HandleAsync(one, first), hub.HandleAsync(two, second) };
+        async Task<System.Text.Json.JsonElement> Round()
+        {
+            one.Input(new Protocol.ReadyMsg { Ready = true });
+            two.Input(new Protocol.ReadyMsg { Ready = true });
+            return await one.Receive("roundResult", token);
+        }
+        try
+        {
+            one.Input(new Protocol.JoinMsg { Name = first, Version = Protocol.MultiplayerVersion });
+            two.Input(new Protocol.JoinMsg { Name = second, Version = Protocol.MultiplayerVersion });
+            await one.Receive("lobby", token, m => m.GetProperty("players").GetArrayLength() == 2);
+            // Fail the final counter write after scores and accounts have been staged.
+            await Sql("ALTER TABLE flappy_player_stats ADD CONSTRAINT test_round_failure CHECK (player <> 'RollbackPilot')");
+            var failed = await Round();
+            check(failed.TryGetProperty("saveWarning", out _) && board.Best(first, Leaderboard.ScoreMode.Multiplayer) == null
+                && stats.GetUser(first) == null && stats.GetUser(second) == null
+                && new Leaderboard(Store("Leaderboard")).Best(first, Leaderboard.ScoreMode.Multiplayer) == null,
+                "a failed final counter write rolls back earlier scores and counters and delivers a terminal result");
+            await Sql("ALTER TABLE flappy_player_stats DROP CONSTRAINT test_round_failure");
+            var next = await Round();
+            check(!next.TryGetProperty("saveWarning", out _) && stats.GetUser(first)?.Rounds == 1
+                && stats.GetUser(second)?.Rounds == 1 && board.Best(first, Leaderboard.ScoreMode.Multiplayer) != null,
+                "the same room plays again and commits each player's next result exactly once");
+        }
+        finally
+        {
+            one.Dispose();
+            two.Dispose();
+            await Task.WhenAll(sessions).WaitAsync(token);
+            await Sql("ALTER TABLE flappy_player_stats DROP CONSTRAINT IF EXISTS test_round_failure");
+        }
     }
 
     private sealed class ImportDirectory : IDisposable

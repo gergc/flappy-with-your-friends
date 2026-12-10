@@ -223,6 +223,7 @@ public static class Protocol
         public required RoundStateMsg State { get; set; }
         public List<PlayerInfo> Standings { get; set; } = new();
         public int NextRoundInMs { get; set; }
+        public string? SaveWarning { get; set; }
         public int? ForfeitedPlayerId { get; set; }
         public HeadToHead? RankedRecord { get; set; }
         public long? CoinsGained { get; set; }

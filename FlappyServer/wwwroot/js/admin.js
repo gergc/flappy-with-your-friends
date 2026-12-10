@@ -142,7 +142,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
 
   function updatePreview() {
     if (!selectedUser) return;
-    const admin = selectedUser.admin || grantAdmin.checked;
+    const admin = grantAdmin.checked;
     paintBird($('admin-bird-preview'), selectedUser.skin, admin, selectedAccessories());
     for (const option of choices.querySelectorAll('label')) {
       const flag = Number(option.querySelector('input').value);
@@ -188,8 +188,9 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     $('admin-user-newname').value = user.name;
     $('admin-edit-summary').textContent = `Level ${user.level} · ${user.xp.toLocaleString()} XP${user.banned ? ' · Banned' : ''}`;
     xpInput.defaultValue = xpInput.value = String(user.xp);
-    grantAdmin.disabled = grantAdmin.checked = user.admin;
-    $('admin-grant-label').textContent = user.admin ? 'Admin access granted' : 'Grant admin access';
+    grantAdmin.checked = user.admin;
+    grantAdmin.disabled = user.admin && me?.().toLowerCase() === user.name.toLowerCase();
+    $('admin-grant-label').textContent = 'Admin access';
     // Banning yourself is rejected server-side; don't even offer it.
     banButton.hidden = me?.().toLowerCase() === user.name.toLowerCase();
     banButton.textContent = user.banned ? 'Unban user' : 'Ban user';
@@ -260,6 +261,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     // A changed username rides along on the same save: the server renames the
     // account and carries its scores, stats, settings, ratings and chat
     // history across before applying the rest of the edit.
+    if (selectedUser.admin && !grantAdmin.checked) edit.revokeAdmin = true;
     const wanted = $('admin-user-newname').value.trim();
     if (wanted && wanted.toLowerCase() !== name.toLowerCase()) edit.newName = wanted;
     if (xpInput.value !== xpInput.defaultValue) {

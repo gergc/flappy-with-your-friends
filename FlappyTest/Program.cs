@@ -624,7 +624,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     await a.Send(new Protocol.ReadyMsg { Ready = true });
     using var wing = new WsClient();
     await wing.Connect(wsUrl);
-    await wing.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "Wing" });
+    await wing.Send(new Protocol.JoinMsg { Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion(), Name = "MpAce" });
     await wing.RecvType("joined");
     await wing.Send(new Protocol.ReadyMsg { Ready = true });
     var ra = await a.RecvType("roundStart");
@@ -642,6 +642,9 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 
     var me = JsonDocument.Parse(await http.GetStringAsync("/api/auth/me")).RootElement;
     Check(me.GetProperty("xp").GetInt32() > 0, "MP round credits XP to the signed-in account");
+    var playerProfile = await http.GetFromJsonAsync<JsonElement>("/api/profile?name=MpAce");
+    Check(playerProfile.GetProperty("rounds").GetInt32() == 1 && standings[1].GetProperty("wins").GetInt32() == 0,
+        "a guest using the account display name has independent wins and cannot credit the account's rounds");
     var guestResult = await wing.RecvType("roundResult");
     var mpScore = standings[0].GetProperty("score").GetInt32();
     var mpCoins = res.TryGetProperty("coinsGained", out var paidCoins) ? paidCoins.GetInt64() : 0;
@@ -755,7 +758,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 }
 
 // ============ 3c2. admin override: force-start rounds + the admin menu ============
-// Matt and Greg are admins by default. An admin can start a round at any
+// Explicitly promoted accounts are admins. An admin can start a round at any
 // time â€” an empty lobby or before everyone is ready â€” via the red Force
 // Start button. The server re-checks adminship from the session account, so
 // a non-admin's adminStart is a no-op (the button is presentation, not the
@@ -774,14 +777,17 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     var wsUrl = new Uri(url.Replace("http", "ws") + "/ws");
 
-    // Matt is a default admin: signup grants the flag and /api/auth/me serves it.
+    // Signup is unprivileged even for historical owner names.
     var cookies = new CookieContainer();
     using var http = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
     var up = await http.PostAsync("/api/auth/signup",
         new StringContent("""{"name":"Matt","password":"hunter2"}""", Encoding.UTF8, "application/json"));
     Check(up.IsSuccessStatusCode, "admin test: signup succeeds");
+    using var oversized = await http.PostAsJsonAsync("/api/auth/login", new { name = "Matt", password = new string('p', 5000) });
+    Check((int)oversized.StatusCode == 413, "oversized auth requests are rejected before credential verification");
+    Check(!accounts.IsAdmin("Matt") && accounts.AddAdmin("Matt").Ok, "owner name requires explicit provisioning");
     var meDoc = JsonDocument.Parse(await http.GetStringAsync("/api/auth/me")).RootElement;
-    Check(meDoc.GetProperty("admin").GetBoolean(), "default admin Matt carries the admin flag");
+    Check(meDoc.GetProperty("admin").GetBoolean(), "explicitly promoted admin carries the admin flag");
     var cookie = cookies.GetCookies(new Uri(url)).Single(c => c.Name == Accounts.CookieName).ToString();
 
     // The admin menu is admins-only over HTTP: guests get 401, signed-in
@@ -964,6 +970,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     using var admin = new HttpClient(new HttpClientHandler { CookieContainer = adminCookies }) { BaseAddress = uri };
     using var member = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri };
     await admin.PostAsJsonAsync("/api/auth/signup", new { name = "Matt", password = "fixture-password" });
+    accounts.AddAdmin("Matt");
     await member.PostAsJsonAsync("/api/auth/signup", new { name = "Example/User", password = "fixture-password" });
     using var changelogGuest = new HttpClient { BaseAddress = uri };
     var draft = new Changelog.Draft("Lobby improvements", "**Ready up** with your friends.");
@@ -1209,17 +1216,27 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     Check((await rando.PostAsJsonAsync(banRoute, new { name = "Player00", banned = true })).StatusCode == HttpStatusCode.Forbidden,
         "non-admins cannot ban");
     Check((await admin.PostAsJsonAsync(banRoute, new { name = "Matt", banned = true })).StatusCode == HttpStatusCode.BadRequest,
-        "default admins cannot be banned");
+        "the acting admin cannot ban their own account");
     Check((await member.PostAsJsonAsync(banRoute, new { name = "Renamed/User", banned = true })).StatusCode == HttpStatusCode.BadRequest,
         "admins cannot ban their own account");
     using (var target = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = uri })
     {
         Check((await target.PostAsJsonAsync("/api/auth/login", new { name = "Player00", password = "fixture-password" })).IsSuccessStatusCode,
             "ban test signs in a target account");
+        using var active = new WsClient();
+        var socketSession = accounts.Login("Player00", "fixture-password");
+        await active.Connect(new Uri(uri.ToString().Replace("http:", "ws:") + "ws"),
+            $"{Accounts.CookieName}={socketSession.Token}");
+        await active.Send(new Protocol.JoinMsg { Name = "Player00", Version = Protocol.MultiplayerVersion, Build = Bootstrap.ResolveVersion() });
+        await active.RecvType("joined");
         Check((await admin.PostAsJsonAsync(banRoute, new { name = "Player00", banned = true })).IsSuccessStatusCode,
             "admin bans a user");
         Check((await target.GetAsync("/api/auth/me")).StatusCode == HttpStatusCode.Unauthorized,
             "a ban signs the account out everywhere at once");
+        bool closedByBan = false;
+        try { await active.RecvType("pong", 2000); }
+        catch (Exception ex) when (ex is WebSocketException or InvalidOperationException or IOException) { closedByBan = true; }
+        Check(closedByBan, "banning a signed-in player closes an already joined socket");
         var bannedLogin = await target.PostAsJsonAsync("/api/auth/login", new { name = "Player00", password = "fixture-password" });
         Check(bannedLogin.StatusCode == HttpStatusCode.Unauthorized &&
             (await bannedLogin.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString()!.Contains("banned"),
@@ -1229,6 +1246,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         Check((await admin.PostAsJsonAsync(banRoute, new { name = "Player00", banned = false })).IsSuccessStatusCode &&
             (await target.PostAsJsonAsync("/api/auth/login", new { name = "Player00", password = "fixture-password" })).IsSuccessStatusCode,
             "lifting a ban lets the account sign in again");
+        Check(accounts.ResolveSession(socketSession.Token) == null, "unban does not revive any old session");
     }
 
     Check((await member.PutAsJsonAsync("/api/admin/gameplay/race", GameplayTuning.Race)).IsSuccessStatusCode,
@@ -1622,21 +1640,40 @@ await UnrankedLobbyTests.Check(Check);
     File.Delete(path);
 }
 
-// ---- admins: Matt and Greg are admins by default; more come via AddAdmin ----
+// ---- explicit admin provisioning and persistence ----
 {
     var path = Path.Combine(Path.GetTempPath(), $"flappy-admin-test-{Guid.NewGuid():N}.json");
     var acc = new Accounts(new TestSnapshot(path));
     Check(acc.Signup("Matt", "pw").Error is null && acc.Signup("Greg", "pw").Error is null,
         "default admin signups succeed");
     acc.Signup("Norm", "pw");
-    Check(acc.IsAdmin("Matt") && acc.IsAdmin("GREG"),
-        "Matt and Greg are admins out of the box (case-insensitive)");
+    var first = acc.Login("Norm", "pw");
+    var other = acc.Login("Norm", "pw");
+    using var watching = acc.WatchSession(first.Token, "Norm")!;
+    using var independent = acc.WatchSession(other.Token, "Norm")!;
+    acc.Logout(first.Token);
+    Check(watching.Closed.IsCancellationRequested && !independent.Closed.IsCancellationRequested
+        && new Accounts(new TestSnapshot(path)).ResolveSession(first.Token) == null,
+        "logout revokes one live session durably and preserves a separate login");
+    Check(acc.WatchSession(other.Token, "Norm", requireAdmin: true) == null,
+        "an authenticated session must still have admin access when registering an observer");
+    Check(!acc.IsAdmin("Matt") && !acc.IsAdmin("GREG") && acc.ProvisionAdmin("Matt", "new").Error != null,
+        "historical owner names register normally and provisioning cannot claim an existing account");
+    acc.AddAdmin("Matt");
+    acc.AddAdmin("Greg");
     Check(!acc.IsAdmin("Norm") && !acc.IsAdmin(null), "ordinary accounts (and guests) are not admins");
     Check(acc.AddAdmin("norm") is { Ok: true, Name: "Norm" }, "an existing account can be promoted");
     Check(acc.IsAdmin("NORM"), "the promotion sticks (case-insensitive lookup)");
     Check(!acc.AddAdmin("Norm").Ok, "promoting an existing admin reports it");
     Check(!acc.AddAdmin("Ghost").Ok, "promoting a nonexistent account is rejected");
     Check(!acc.AddAdmin("  ").Ok, "promoting a blank name is rejected");
+    var isolated = new Accounts();
+    var owner = isolated.ProvisionAdmin("Operator", "fixture-password");
+    Check(owner.Error == null && isolated.IsAdmin("Operator") &&
+        isolated.Signup("TooLong", new string('p', 129)).Error != null, "offline provisioning creates a privileged account and overlong passwords are rejected");
+    for (int attempt = 0; attempt < 30; attempt++) isolated.Login("Operator", "incorrect");
+    Check(isolated.Login("Operator", "incorrect").Limited && isolated.ResolveSession(owner.Token) == "Operator",
+        "per-account authentication limit leaves existing session access responsive");
     Check(acc.AdminNames().SequenceEqual(new[] { "Greg", "Matt", "Norm" }),
         "AdminNames lists every admin, alphabetical");
     Check(acc.GetProfile("Matt") is { Admin: true } && acc.GetProfile("Norm") is { Admin: true },
@@ -1647,11 +1684,11 @@ await UnrankedLobbyTests.Check(Check);
     Check(reloaded.IsAdmin("Matt") && reloaded.IsAdmin("Norm") && !reloaded.IsAdmin("Ghost"),
         "admin flags survive a restart");
 
-    // A hand-edited or restored file that lost the flag gets it back on load.
+    // Restore must preserve a cleared privilege flag.
     var seedPath = Path.Combine(Path.GetTempPath(), $"flappy-admin-seed-{Guid.NewGuid():N}.json");
     File.WriteAllText(seedPath, """[{"Name":"Matt","PasswordHash":"x","Admin":false}]""");
-    Check(new Accounts(new TestSnapshot(seedPath)).IsAdmin("Matt"),
-        "a file that lost the flag re-grants default admins on load");
+    Check(!new Accounts(new TestSnapshot(seedPath)).IsAdmin("Matt"),
+        "a restart preserves an explicitly unprivileged owner name");
     File.Delete(seedPath);
     File.Delete(path);
 }
@@ -2079,7 +2116,7 @@ await UnrankedLobbyTests.Check(Check);
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
 
     using var adminHttp = new HttpClient { BaseAddress = new Uri(url) };
-    var admin = accounts.Signup("Matt", "pw12345");
+    var admin = accounts.ProvisionAdmin("Matt", "pw12345");
     adminHttp.DefaultRequestHeaders.Add("Cookie", $"{Accounts.CookieName}={admin.Token}");
     async Task<JsonElement> ActiveGames() =>
         (await adminHttp.GetFromJsonAsync<JsonElement>("/api/admin/games")).GetProperty("games");
@@ -2140,7 +2177,7 @@ await UnrankedLobbyTests.Check(Check);
         Check((await ActiveGames()).GetArrayLength() == 0, "solo runs disappear from Active Games after death or disconnect");
         await guest.CloseOutput(timeout.Token);
         Check(result.GetProperty("score").GetInt32() == 0 && result.GetProperty("flaps").GetInt32() == 1
-            && !result.TryGetProperty("progress", out _) && stats.GetUser("Bird12345")?.Flaps == 1
+            && !result.TryGetProperty("progress", out _) && stats.GetUser("Bird12345") == null
             && leaderboard.Best("Bird12345", Leaderboard.ScoreMode.SinglePlayerHard) is null,
             "guest Hard crash records one server-applied flap without adding a leaderboard entry or XP");
     }

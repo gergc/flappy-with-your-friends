@@ -134,12 +134,12 @@ public sealed class Matchmaker : IDisposable
     /// session. Returns when the lobby session ends (or immediately, for an
     /// invalid join / a player who goes away while queued).
     /// </summary>
-    public async Task AcceptAsync(WebSocket socket, string? accountName)
+    public async Task AcceptAsync(WebSocket socket, string? accountName, Func<bool>? moderated = null, CancellationToken revoked = default)
     {
         Protocol.JoinMsg? join;
         try
         {
-            join = Protocol.Deserialize(await GameHub.ReceiveTextAsync(socket, CancellationToken.None) ?? "")
+            join = Protocol.Deserialize(await GameHub.ReceiveTextAsync(socket, revoked) ?? "")
                 as Protocol.JoinMsg;
         }
         catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException)
@@ -163,7 +163,7 @@ public sealed class Matchmaker : IDisposable
         int queued;
         lock (_gate)
         {
-            admitted = _activeAccounts.Add(accountName!);
+            admitted = !revoked.IsCancellationRequested && _activeAccounts.Add(accountName!);
             if (admitted) _queue.Add(ticket);
             queued = _queue.Count;
         }
@@ -185,7 +185,7 @@ public sealed class Matchmaker : IDisposable
                 incoming = ReceiveQueuedAsync(socket);
             }
             await ticket.Dispatched.Task;
-            await ticket.Lobby!.Hub.HandleAsync(socket, accountName, ticket.Join, incoming);
+            await ticket.Lobby!.Hub.HandleAsync(socket, accountName, ticket.Join, incoming, moderated, revoked: revoked);
         }
         catch (TaskCanceledException)
         {
@@ -349,7 +349,7 @@ public sealed class Matchmaker : IDisposable
     }
 
     private GameHub CreateHub() =>
-        new(_log, _leaderboard, _accounts, _records, _stats, _serverVersion, _gameplay, _ratings);
+        new(_log, _leaderboard, _accounts, _records, _stats, _serverVersion, _gameplay, _ratings, stopping: _cts.Token);
 
     public void Dispose()
     {

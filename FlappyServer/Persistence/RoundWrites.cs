@@ -8,7 +8,7 @@ internal static class RoundWrites
 {
     internal static FlappyScore Best(FlappyDbContext db, string name, int mode, int score, DateTime when)
     {
-        using var tx = db.Database.BeginTransaction();
+        using var tx = db.Database.CurrentTransaction == null ? db.Database.BeginTransaction() : null;
         db.Database.ExecuteSqlInterpolated($"""
             INSERT INTO flappy_scores ("Mode","Name","Score","WhenUtc") VALUES ({mode},{name},{score},{when})
             ON CONFLICT ("Mode","Name") DO UPDATE SET "Score"=EXCLUDED."Score", "WhenUtc"=EXCLUDED."WhenUtc"
@@ -16,7 +16,7 @@ internal static class RoundWrites
             """);
         db.Database.ExecuteSqlRaw("INSERT INTO flappy_store_state(name) VALUES ('Leaderboard') ON CONFLICT DO NOTHING");
         var best = db.FlappyScores.AsNoTracking().Single(s => s.Mode == mode && s.Name == name);
-        tx.Commit();
+        tx?.Commit();
         return best;
     }
 
@@ -24,7 +24,7 @@ internal static class RoundWrites
 
     internal static DuelResult? Duel(FlappyDbContext db, Guid id, string first, string second, Ratings.DuelOutcome outcome)
     {
-        using var tx = db.Database.BeginTransaction();
+        using var tx = db.Database.CurrentTransaction == null ? db.Database.BeginTransaction() : null;
         // Finalizations involving the same player must read the last committed rating in order.
         foreach (var name in new[] { first, second }.Order(StringComparer.Ordinal))
             db.Database.ExecuteSqlInterpolated($"SELECT pg_advisory_xact_lock(hashtextextended({name}, 317))");
@@ -66,7 +66,7 @@ internal static class RoundWrites
         });
         db.Database.ExecuteSqlRaw("INSERT INTO flappy_store_state(name) VALUES ('Ratings') ON CONFLICT DO NOTHING");
         db.SaveChanges();
-        tx.Commit();
+        tx?.Commit();
         return new(a, b, one, two);
     }
 }

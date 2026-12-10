@@ -127,7 +127,7 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
         }
     }
 
-    public async Task PlayAsync(WebSocket socket, string? account, CancellationToken requestAborted)
+    public async Task PlayAsync(WebSocket socket, string? account, CancellationToken requestAborted, string? guestKey = null)
     {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(requestAborted);
         using var joinTimeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
@@ -241,7 +241,7 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
                         RetireRun(run, terminalJson: null);
                         return;
                     }
-                    var result = SaveResult(sim, join.Difficulty, account, name, coinAwardId);
+                    var result = SaveResult(sim, join.Difficulty, account, account ?? guestKey, coinAwardId);
                     var terminal = JsonSerializer.Serialize(new { type = "soloResult", state = Capture(), result }, Protocol.Json);
                     await SendAsync(socket, terminal, lifetime.Token);
                     // The observer view ends on the same terminal frame the player got.

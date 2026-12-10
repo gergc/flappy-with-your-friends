@@ -8,7 +8,25 @@ namespace FlappyServer;
 /// <summary>Persistent Endurance records, keyed by the crew that started a run.</summary>
 public sealed class CrewRecords
 {
-    public sealed record Entry(IReadOnlyList<string> Members, int Score);
+    public sealed record Entry(IReadOnlyList<string> Members, int Score)
+    {
+        internal string?[] Accounts { get; init; } = [];
+    }
+
+    // Longer than every legal display name, including legacy bare roster entries.
+    private const string AccountPrefix = "verified-account:";
+    internal static string EncodeMember(string name, bool signedIn) => signedIn ? AccountPrefix + name : name;
+
+    private static Entry PublicEntry(StoredEntry entry)
+    {
+        var members = entry.Members!.Select(raw =>
+        {
+            bool verified = raw.StartsWith(AccountPrefix, StringComparison.Ordinal);
+            return (Name: verified ? raw[AccountPrefix.Length..] : raw, Verified: verified);
+        }).OrderBy(m => m.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        return new(members.Select(m => m.Name).ToArray(), entry.Score)
+            { Accounts = members.Select(m => m.Verified ? m.Name : null).ToArray() };
+    }
     private sealed record StoredEntry(int Score, string[]? Members, DateTime? WhenUtc);
 
     private readonly object _gate = new();
@@ -62,6 +80,14 @@ public sealed class CrewRecords
         return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(roster)));
     }
 
+    internal object SyncRoot => _gate;
+    internal void ReloadAfterRollback()
+    {
+        _scores.Clear();
+        if (_store is RelationalStore store) store.ResetMarker();
+        Load();
+    }
+
     public int Best(string key)
     {
         lock (_gate) return _scores.GetValueOrDefault(key)?.Score ?? 0;
@@ -76,7 +102,7 @@ public sealed class CrewRecords
                 .ThenBy(e => e.Key, StringComparer.Ordinal)
                 .Where(e => e.Value.Members is { Length: > 0 })
                 .Take(n)
-                .Select(e => new Entry(Array.AsReadOnly(e.Value.Members!), e.Value.Score))
+                .Select(e => PublicEntry(e.Value))
                 .ToList();
         }
     }

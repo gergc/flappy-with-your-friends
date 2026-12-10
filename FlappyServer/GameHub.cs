@@ -10,7 +10,7 @@ namespace FlappyServer;
 /// every finished round moves each player's Glicko-2 rating.</summary>
 public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Accounts accounts, CrewRecords? records = null,
     Stats? stats = null, string? serverVersion = null, GameplaySettings? gameplay = null, Ratings? ratings = null,
-    string initialMode = Protocol.Race, bool allowModeChanges = true)
+    string initialMode = Protocol.Race, bool allowModeChanges = true, CancellationToken stopping = default)
 {
     private const int CountdownLeadMs = 600;
     private const int ReadyGraceMs = 250;
@@ -58,6 +58,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         /// <summary>Multiplayer race wins, all time — mirrored from the stats
         /// counters at join and refreshed after every round, so the lobby and
         /// results screens can show a per-player win total.</summary>
+        public string? StatsKey;
         public int Wins;
         /// <summary>All-time multiplayer best captured at round start, so the
         /// round's score can be compared against it when the round ends
@@ -102,6 +103,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         public int ControlEpoch;
         public string? CrewKey;
         public string[] CrewMembers = [];
+        public readonly Dictionary<string, int> CompletedBests = new(StringComparer.OrdinalIgnoreCase);
         public int CrewBest;
         public IEnumerable<Client> Participants => Shared is null ? Racers.Values.Select(r => r.Client) : Team;
         public int Frame;
@@ -124,7 +126,6 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         public int? FlapFrame;
         public int LastReceived;
         public int LastScheduledFrame;
-        public Task ScoreWrite = Task.CompletedTask;
         public readonly Queue<Input> Pending = new();
         public readonly Queue<int> Recent = new();
 
@@ -205,7 +206,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     /// matchmaker, which validates before queueing) hand the join in instead
     /// of the hub reading it a second time.</summary>
     public async Task HandleAsync(WebSocket socket, string? accountName = null, Protocol.JoinMsg? preReadJoin = null,
-        Task<string?>? firstInput = null)
+        Task<string?>? firstInput = null, Func<bool>? moderated = null, string? guestKey = null, CancellationToken revoked = default)
     {
         using var outbox = new GameOutbox(socket);
         Client? client = null;
@@ -230,7 +231,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             if (name.Length > 16) name = name[..16];
             lock (_gate)
             {
-                if (!_lobbyOver && _clients.Count < (_ranked ? Protocol.CompetitivePlayers : Protocol.MaxPlayers))
+                if (!revoked.IsCancellationRequested && !_lobbyOver && _clients.Count < (_ranked ? Protocol.CompetitivePlayers : Protocol.MaxPlayers))
                 {
                     var profile = accounts.GetProfile(accountName);
                     client = new Client(++_nextPlayerId, name, accountName, outbox)
@@ -240,7 +241,8 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                         Skin = profile?.Skin ?? Skins.DefaultId,
                         Accessories = profile?.VisibleAccessories ?? BirdAccessory.None,
                         IsAdmin = profile?.Admin == true,
-                        Wins = _stats?.GetUser(name)?.Wins ?? 0,
+                        StatsKey = accountName ?? guestKey,
+                        Wins = _stats?.GetUser(accountName ?? guestKey)?.Wins ?? 0,
                         Competitive = _ranked,
                         CompRating = _ranked && accountName is not null ? _ratings!.Get(accountName).Rating : 0,
                     };
@@ -269,6 +271,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 var message = Protocol.Deserialize(line);
                 lock (_gate)
                 {
+                    if (revoked.IsCancellationRequested) break;
                     switch (message)
                     {
                         case Protocol.StartRoundMsg:
@@ -321,7 +324,11 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 lock (_gate)
                 {
                     _clients.Remove(client);
-                    if (_round is { } round) RemoveFromRound(round, client);
+                    if (_round is { } round)
+                    {
+                        if (_ranked && (moderated?.Invoke() == true || stopping.IsCancellationRequested)) CancelRound(round);
+                        else RemoveFromRound(round, client);
+                    }
                     BroadcastLobby();
                     if (_clients.Count == 0 && !_lobbyOver)
                     {
@@ -460,7 +467,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         {
             round.Team.AddRange(players);
             round.CrewKey = CrewRecords.Key(players.Select(p => (p.AccountName, p.Name)));
-            round.CrewMembers = players.Select(p => p.Name).ToArray();
+            round.CrewMembers = players.Select(p => CrewRecords.EncodeMember(p.Name, p.AccountName != null)).ToArray();
             round.CrewBest = _records.Best(round.CrewKey);
             round.Shared = CreateRacer(round, players[0], fixedDifficulty: true);
             round.Racers.Add(players[0].Id, round.Shared);
@@ -638,7 +645,6 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private async Task RunRoundAsync(Round round)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(8));
-        Task[] scoreWrites = [];
         while (await timer.WaitForNextTickAsync())
         {
             lock (_gate)
@@ -657,7 +663,6 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
 
                 if (round.Frame >= round.ResultsFrame)
                 {
-                    scoreWrites = round.Racers.Values.Select(r => r.ScoreWrite).ToArray();
                     Publish(round);
                     break;
                 }
@@ -669,7 +674,6 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             }
         }
 
-        await Task.WhenAll(scoreWrites);
         lock (_gate) FinishRound(round);
     }
 
@@ -679,7 +683,15 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     {
         if (_round != round) return;
         var state = Capture(round);
-        var coinAwards = new Dictionary<GameOutbox, long>();
+        PublishResult(round.DuelId, round.Participants.ToArray(), state, quitter, round);
+    }
+
+    private void RecordRun(Round round, Client? quitter, Dictionary<GameOutbox, long> coinAwards)
+    {
+        foreach (var (name, best) in round.CompletedBests)
+            leaderboard.Submit(name, best, Leaderboard.ScoreMode.Multiplayer);
+        if (round.CrewKey is { } crew && round.Shared is { } shared)
+            _records.Submit(crew, shared.Sim.Score, round.CrewMembers);
         if (quitter is not null)
         {
             foreach (var racer in round.Racers.Values)
@@ -705,7 +717,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                     client.Level = award.LevelAfter;
                     if (award.CoinsGained > 0) coinAwards[client.Outbox] = award.CoinsGained;
                 }
-                _stats?.RecordRound(client.Name, racer.Sim.Score, top > 0 && racer.Sim.Score == top);
+                _stats?.RecordRound(client.StatsKey, racer.Sim.Score, top > 0 && racer.Sim.Score == top);
                 if (client.AccountName is not null && racer.Sim.Score > client.PrevBest)
                     client.NewBest = true;
             }
@@ -716,7 +728,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             // nobody gets pipes or a win from it.
             foreach (var member in round.Team)
             {
-                _stats?.RecordRound(member.Name, 0, false);
+                _stats?.RecordRound(member.StatsKey, 0, false);
                 if (round.Team.Count < Protocol.MinPlayers || round.Shared.Sim.Score == 0) continue;
                 var award = accounts.AwardXp(member.AccountName, round.Shared.Sim.Score, round.CoinAwardId(member),
                     multiplayer: true, earnsXp: false);
@@ -724,19 +736,96 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             }
         }
 
-        var rankedRecord = _ranked ? UpdateCompetitiveRatings(round, quitter) : null;
+    }
+
+    private void PublishResult(Guid duelId, Client[] players, Protocol.RoundStateMsg state,
+        Client? quitter, Round round)
+    {
+        var coinAwards = new Dictionary<GameOutbox, long>();
+        (Client One, Client Two, Protocol.HeadToHead Record)? rankedRecord = null;
+        string? saveWarning = null;
+        bool Save()
+        {
+            RecordRun(round, quitter, coinAwards);
+            if (_ranked) rankedRecord = UpdateCompetitiveRatings(duelId, players[0], players[1], quitter);
+            return true;
+        }
+        try
+        {
+            if (accounts.Database is not { } database) Save();
+            else
+            {
+                // Match the admin editor's store-lock order before taking the database lease.
+                lock (leaderboard.SyncRoot)
+                lock (_records.SyncRoot)
+                lock (_ratings?.SyncRoot ?? _gate)
+                lock (_stats?.SyncRoot ?? _gate)
+                lock (_stats?.CounterGate ?? _gate)
+                lock (accounts.SyncRoot)
+                {
+                    // Preserve counters from earlier ticks before changing round totals.
+                    _stats?.Flush(requireSuccess: true);
+                    for (int attempt = 1; ; attempt++)
+                    {
+                        try
+                        {
+                            database.Atomic(() =>
+                            {
+                                if (!database.ClaimResult(duelId)) return false;
+                                Save();
+                                _stats?.Flush(requireSuccess: true);
+                                return true;
+                            });
+                            break;
+                        }
+                        catch
+                        {
+                            leaderboard.ReloadAfterRollback();
+                            _records.ReloadAfterRollback();
+                            _ratings?.ReloadAfterRollback();
+                            _stats?.ReloadAfterRollback();
+                            accounts.ReloadAfterRollback();
+                            coinAwards.Clear();
+                            rankedRecord = null;
+                            foreach (var player in players)
+                            {
+                                player.CompDelta = 0;
+                                player.NewBest = false;
+                                player.Level = accounts.GetProfile(player.AccountName)?.Level;
+                                if (_ranked) player.CompRating = _ratings!.Get(player.AccountName).Rating;
+                            }
+                            if (attempt == 2) throw;
+                        }
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            log($"Round {duelId} persistence failed: {ex.GetBaseException().Message}");
+            coinAwards.Clear();
+            rankedRecord = null;
+            saveWarning = "The server could not confirm this result was saved.";
+            foreach (var player in players)
+            {
+                player.CompDelta = 0;
+                player.NewBest = false;
+                player.Level = accounts.GetProfile(player.AccountName)?.Level;
+                if (_ranked) player.CompRating = _ratings!.Get(player.AccountName).Rating;
+            }
+        }
 
         // Wins just changed for whoever topped the board: refresh every
         // player's mirrored counter so the standings and the next lobby
         // snapshot carry the new totals.
         foreach (var player in _clients)
-            player.Wins = _stats?.GetUser(player.Name)?.Wins ?? player.Wins;
+            player.Wins = _stats?.GetUser(player.StatsKey)?.Wins ?? player.Wins;
 
         var standings = round.Participants.Select(c => c.Info())
             .OrderBy(p => p.PlayerId == quitter?.Id).ThenByDescending(p => p.Score).ToList();
         var result = new Protocol.RoundResultMsg
         {
-            State = state, Standings = standings, NextRoundInMs = 8000, ForfeitedPlayerId = quitter?.Id,
+            SaveWarning = saveWarning, State = state, Standings = standings, NextRoundInMs = 8000, ForfeitedPlayerId = quitter?.Id,
         };
         var publicResult = Protocol.Serialize(result);
         foreach (var peer in AllOutboxes())
@@ -775,29 +864,18 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         }
     }
 
-    private (Client One, Client Two, Protocol.HeadToHead Record)? UpdateCompetitiveRatings(Round round, Client? quitter)
+    private (Client One, Client Two, Protocol.HeadToHead Record)? UpdateCompetitiveRatings(Guid duelId, Client one, Client two, Client? quitter)
     {
-        var racers = round.Racers.Values.ToArray();
-        var one = racers[0].Client;
-        var two = racers[1].Client;
         var outcome = quitter == one ? Ratings.DuelOutcome.PlayerOneForfeit
             : quitter == two ? Ratings.DuelOutcome.PlayerTwoForfeit
             : one.Score > two.Score ? Ratings.DuelOutcome.PlayerOneWin
             : one.Score < two.Score ? Ratings.DuelOutcome.PlayerTwoWin
             : Ratings.DuelOutcome.Draw;
-        try
-        {
-            if (_ratings!.ApplyDuel(round.DuelId, one.AccountName!, two.AccountName!, outcome) is not { } updates) return null;
-            one.CompRating = updates.One.After.Rating;
-            one.CompDelta = updates.One.Delta;
-            two.CompRating = updates.Two.After.Rating;
-            two.CompDelta = updates.Two.Delta;
-        }
-        catch (IOException ex)
-        {
-            log($"Could not save ranked duel {round.DuelId}: {ex.Message}");
-            return null;
-        }
+        if (_ratings!.ApplyDuel(duelId, one.AccountName!, two.AccountName!, outcome) is not { } updates) return null;
+        one.CompRating = updates.One.After.Rating;
+        one.CompDelta = updates.One.Delta;
+        two.CompRating = updates.Two.After.Rating;
+        two.CompDelta = updates.Two.Delta;
 
         try
         {
@@ -805,7 +883,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         }
         catch (Exception ex) when (ex is Npgsql.NpgsqlException or InvalidOperationException or IOException)
         {
-            log($"Could not read ranked record for duel {round.DuelId}: {ex.Message}");
+            log($"Could not read ranked record for duel {duelId}: {ex.Message}");
             return null;
         }
     }
@@ -829,7 +907,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 racer.FlapFrame = round.Frame;
                 var pilot = round.Shared is null ? racer.Client : round.Team.First(c => c.Id == round.PilotId);
                 pilot.Flaps += flaps;
-                _stats?.RecordFlaps(pilot.Name, flaps);
+                _stats?.RecordFlaps(pilot.StatsKey, flaps);
                 var sound = Protocol.Serialize(new Protocol.FlapSoundMsg { RoundId = round.Id });
                 foreach (var peer in AllOutboxes())
                     if (peer != pilot.Outbox) peer.PlaySound(sound);
@@ -848,13 +926,11 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                     // The leaderboard is users-only: guest scores never reach
                     // it. Their flaps/rounds/wins/pipes still count (Stats).
                     if (racer.Client.AccountName is not null)
-                        racer.ScoreWrite = Task.Run(() => leaderboard.Submit(racer.Client.Name, score, Leaderboard.ScoreMode.Multiplayer));
+                        round.CompletedBests[racer.Client.AccountName] = Math.Max(score, round.CompletedBests.GetValueOrDefault(racer.Client.AccountName));
                 }
                 else
                 {
                     foreach (var member in round.Team) { member.Finished = true; member.Score = score; }
-                    if (round.CrewKey is { } crewKey)
-                        racer.ScoreWrite = Task.Run(() => _records.Submit(crewKey, score, round.CrewMembers));
                 }
             }
         }

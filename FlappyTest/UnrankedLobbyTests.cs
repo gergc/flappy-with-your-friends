@@ -14,7 +14,7 @@ internal static class UnrankedLobbyTests
         var coop = GameplayTuning.Endurance with { FirstPipeLead = 75 };
         settings.Save(Protocol.Endurance, coop);
         var accounts = new Accounts(new TestSnapshot(PathFor("accounts.json")));
-        accounts.Signup("Matt", "fixture-password");
+        accounts.ProvisionAdmin("Matt", "fixture-password");
         var leaderboard = new Leaderboard(new TestSnapshot(PathFor("scores.json")));
         var records = new CrewRecords(new TestSnapshot(PathFor("crew.json")));
         var pool = new UnrankedLobbies((mode, allowModeChanges) => new GameHub(_ => { }, leaderboard,
