@@ -76,6 +76,8 @@ After migration and before starting the game, run the image with `--create-admin
 
 Guest enrollment allows 20 new devices per source and 120 overall per minute, up to 50,000 stored devices. Existing devices can still load their settings at the limit. Activity is refreshed at most hourly. Startup and hourly expiry remove the device and its settings together after 90 inactive days. Existing devices start their retention period at migration time.
 
+The Store Prices migration adds `flappy_store_prices`. Grant the runtime login SELECT, INSERT and UPDATE on this table. Rows override the built-in coin prices. Rolling back this migration restores catalog defaults and preserves player inventories and the audit history.
+
 The admin Audit Log lists privileged edits newest first. A pending entry means the action began and its outcome has not been confirmed. Grant the runtime login SELECT, INSERT and UPDATE on flappy_admin_audit and USAGE on its identity sequence. Secrets and release-note bodies are excluded. Rolling this migration back removes audit history, guest activity dates, and stable crew identity mappings. Retain the migrated database when rolling back after admitting players.
 
 Crew records keep a stable account identity across renames. Verified roster names follow the account. Legacy rosters that stored only display text remain historical and confer no account badge. New account passwords accept 15–128 UTF-16 code units. Existing password hashes remain valid.

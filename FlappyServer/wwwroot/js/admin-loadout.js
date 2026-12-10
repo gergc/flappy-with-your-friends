@@ -33,7 +33,7 @@ export function createAdminLoadout(controls, inventory, canvas, specialChoices, 
       items = shop.items;
       addSlot('skin', skins);
       for (const slot of new Set(items.map(item => item.slot))) addSlot(slot, items.filter(item => item.slot === slot));
-      for (const item of items.filter(item => item.price > 0)) {
+      for (const item of items.filter(item => item.isStoreItem)) {
         const label = document.createElement('label');
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';

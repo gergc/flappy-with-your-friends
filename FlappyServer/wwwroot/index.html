@@ -433,6 +433,7 @@
       </header>
       <nav class="admin-nav" aria-label="Admin sections">
         <button id="btn-admin-gameplay" class="admin-button" aria-pressed="true">Game Settings</button>
+        <button id="btn-admin-store" class="admin-button" aria-pressed="false">Store</button>
         <button id="btn-admin-users" class="admin-button" aria-pressed="false">Users</button>
         <button id="btn-admin-online-users" class="admin-button" aria-pressed="false">Online Users</button>
         <button id="btn-admin-games" class="admin-button" aria-pressed="false">Active Games</button>
@@ -441,6 +442,13 @@
         <button id="btn-admin-clear-chat" class="admin-button admin-danger">Clear Chat</button>
       </nav>
       <p id="admin-err" class="admin-status" role="status"></p>
+      <section id="admin-store" class="admin-card" aria-labelledby="store-heading" hidden>
+        <h2 id="store-heading">Store prices</h2>
+        <form id="store-form">
+          <div id="store-prices"></div>
+          <button type="submit" id="store-save" class="admin-button admin-primary" disabled>Save prices</button>
+        </form>
+      </section>
       <section id="admin-audit" class="admin-card" aria-label="Admin audit log" hidden>
         <h2>Audit Log</h2>
         <div style="overflow-x:auto"><table class="audit-table"><thead><tr><th>Time</th><th>Admin</th><th>Action</th><th>Target</th><th>Fields</th><th>Result</th></tr></thead><tbody id="audit-entries"></tbody></table></div>

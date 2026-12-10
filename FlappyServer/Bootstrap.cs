@@ -1,3 +1,4 @@
+using FlappyServer.Persistence.Entities;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.RateLimiting;
 using System.Threading.RateLimiting;
@@ -92,12 +93,13 @@ public static class Bootstrap
             if (route.StartsWith("/api/chat/") && target.Length == 0) target = "Global chat";
             if (route == "/api/admin/gameplay") target = "All modes";
             var entry = audit.Begin(actor, ctx.Request.Method + " " + route, target, fields);
+            ctx.Items["audit-entry"] = entry;
             bool failed = false;
             try
             {
                 ctx.Response.OnStarting(() =>
                 {
-                    if (!failed) audit.Finish(entry, ctx.Response.StatusCode < 400 ? "Succeeded" : $"Rejected ({ctx.Response.StatusCode})", ctx.Items["audit-target"] as string);
+                    if (!failed && !ctx.Items.ContainsKey("audit-committed")) audit.Finish(entry, ctx.Response.StatusCode < 400 ? "Succeeded" : $"Rejected ({ctx.Response.StatusCode})", ctx.Items["audit-target"] as string);
                     return Task.CompletedTask;
                 });
                 await next();
@@ -105,7 +107,7 @@ public static class Bootstrap
             catch
             {
                 failed = true;
-                audit.Finish(entry, "Failed");
+                if (!ctx.Items.ContainsKey("audit-committed")) audit.Finish(entry, "Failed");
                 throw;
             }
         });
@@ -270,7 +272,37 @@ public static class Bootstrap
             Results.Json(new { skins = Skins.All }));
 
         app.MapGet("/api/customization", () =>
-            Results.Json(new { items = Customization.Items }));
+            Results.Json(new { items = accounts.Catalog }));
+
+        async Task<IResult> SaveStore(HttpContext ctx, string? id)
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            Dictionary<string, PriceEdit?>? submitted;
+            try
+            {
+                submitted = id == null ? await ctx.Request.ReadFromJsonAsync<Dictionary<string, PriceEdit?>>()
+                    : new() { [id] = await ctx.Request.ReadFromJsonAsync<PriceEdit>() };
+            }
+            catch (JsonException) { return Results.BadRequest(new { error = "Enter whole coin prices." }); }
+            catch (InvalidOperationException) { return Results.BadRequest(); }
+            if (submitted == null || submitted.Count == 0) return Results.BadRequest();
+            var edits = new Dictionary<string, (int Previous, int Price)>();
+            foreach (var (key, edit) in submitted)
+            {
+                if (Customization.Find(key) is not { IsStoreItem: true })
+                    return Results.NotFound(new { error = "Choose an item from the coin store." });
+                if (edit?.Price is not int price || price < 0 || edit.ExpectedPrice is not int previous || previous < 0)
+                    return Results.BadRequest(new { error = "Enter a whole coin price from 0 through 2,147,483,647." });
+                edits.Add(key, (previous, price));
+            }
+            if (ctx.Items["audit-entry"] is not AdminAuditEntry auditEntry) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            if (!accounts.TrySetStorePrices(edits, auditEntry))
+                return Results.Conflict(new { error = "Another admin changed a price. Reopen Store to review the current prices." });
+            ctx.Items["audit-committed"] = true;
+            return id == null ? Results.NoContent() : Results.Ok(new { price = edits[id].Price });
+        }
+        app.MapPut("/api/admin/store", (Func<HttpContext, Task<IResult>>)(ctx => SaveStore(ctx, null)));
+        app.MapPut("/api/admin/store/{id}", (HttpContext ctx, string id) => SaveStore(ctx, id));
 
         app.MapPost("/api/auth/customization", (Func<HttpContext, Task<IResult>>)(async ctx =>
         {
@@ -280,7 +312,7 @@ public static class Bootstrap
             try { post = await ctx.Request.ReadFromJsonAsync<CustomizationPost>(); }
             catch (JsonException) { return Results.BadRequest(); }
             catch (InvalidOperationException) { return Results.BadRequest(); }
-            var (wallet, error) = accounts.ChangeCustomization(name, post?.Item, post?.Action);
+            var (wallet, error) = accounts.ChangeCustomization(name, post?.Item, post?.Action, post?.ExpectedPrice);
             if (wallet is null) return Results.BadRequest(new { error });
             if (post?.Action is "equip" or "remove")
             {
@@ -1077,7 +1109,8 @@ public static class Bootstrap
     private sealed record ChatDeletePost(int? Id);
     private sealed record AuthPost(string? Name, string? Password);
     private sealed record SkinPost(string? Skin);
-    private sealed record CustomizationPost(string? Item, string? Action);
+    private sealed record CustomizationPost(string? Item, string? Action, int? ExpectedPrice = null);
+    private sealed record PriceEdit(int? Price, int? ExpectedPrice);
     private sealed record AdminPost(string? Name);
     private sealed record UserEdit(string? Name, bool GrantAdmin, BirdAccessory? Accessories, long? Xp = null, string? NewName = null, Customization.AdminEdit? Appearance = null, int? Rating = null, Dictionary<string, int?>? Scores = null, bool RevokeAdmin = false);
     private sealed record RatingEdit(string? Name, double? Rating);

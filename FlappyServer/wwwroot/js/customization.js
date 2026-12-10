@@ -10,16 +10,13 @@ export function createCustomization({ getAccount, isOpen, loadSkins, onEquip }) 
   const reset = $('btn-preview-reset');
   // Each slot overrides the equipped look independently while trying items on.
   const previews = new Map();
-  let renderer, catalog, previewOwner, busy = false;
+  let renderer, previewOwner, busy = false;
   let category = 'skins';
 
-  function loadItems() {
-    return catalog ??= fetch('/api/customization')
-      .then(async res => {
-        if (!res.ok) throw new Error();
-        return (await res.json()).items;
-      })
-      .catch(error => { catalog = undefined; throw error; });
+  async function loadItems() {
+    const response = await fetch('/api/customization', { cache: 'no-store' });
+    if (!response.ok) throw new Error();
+    return (await response.json()).items;
   }
 
   function drawPreview(now) {
@@ -106,7 +103,7 @@ export function createCustomization({ getAccount, isOpen, loadSkins, onEquip }) 
     const wallet = account?.wallet;
     const assignedSkin = isSkin && account?.skin === item.id && account.level < item.unlockLevel;
     const owned = isSkin ? assignedSkin || (account?.level ?? -1) >= item.unlockLevel
-      : item.price === 0 || wallet?.owned.includes(item.id);
+      : !item.isStoreItem || wallet?.owned.includes(item.id);
     const equipped = isSkin ? account?.skin === item.id
       : item.slot === 'theme' ? (wallet?.theme ?? 'classic') === item.id : !!(wallet?.equipped & item.accessory);
     const card = document.createElement('article');
@@ -182,7 +179,7 @@ export function createCustomization({ getAccount, isOpen, loadSkins, onEquip }) 
       const response = await fetch(isSkin ? '/api/auth/skin' : '/api/auth/customization', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(isSkin ? { skin: item.id } : { item: item.id, action }),
+        body: JSON.stringify(isSkin ? { skin: item.id } : { item: item.id, action, expectedPrice: item.price }),
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.error || 'Could not save that change.');

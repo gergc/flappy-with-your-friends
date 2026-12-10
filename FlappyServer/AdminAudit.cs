@@ -43,6 +43,16 @@ internal sealed class AdminAudit(GameDatabase? database)
         {
             using var json = await JsonDocument.ParseAsync(ctx.Request.Body, cancellationToken: ctx.RequestAborted);
             if (json.RootElement.ValueKind != JsonValueKind.Object) return (target, "");
+            if ((ctx.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText == "/api/admin/store/{id}")
+            {
+                var item = Customization.Find(target);
+                var data = json.RootElement;
+                static int? Amount(JsonElement obj, string key) =>
+                    obj.TryGetProperty(key, out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetInt32(out var amount) ? amount : null;
+                return (item?.Name ?? "Unknown item", $"Price: {Amount(data, "expectedPrice")} -> {Amount(data, "price")} coins");
+            }
+            if ((ctx.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText == "/api/admin/store")
+                return ("Store", string.Join(", ", Customization.Items.Where(i => i.IsStoreItem && json.RootElement.TryGetProperty(i.Id, out _)).Select(i => i.Name)));
             var fields = new List<string>();
             foreach (var pair in json.RootElement.EnumerateObject())
             {

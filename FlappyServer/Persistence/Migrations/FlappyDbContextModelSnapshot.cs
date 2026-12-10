@@ -541,6 +541,22 @@ namespace FlappyServer.Persistence.Migrations
                     b.ToTable("flappy_guest_devices", (string)null);
                 });
 
+            modelBuilder.Entity("FlappyServer.Persistence.Entities.StorePrice", b =>
+                {
+                    b.Property<string>("ItemId")
+                        .HasColumnType("text");
+
+                    b.Property<int>("Price")
+                        .HasColumnType("integer");
+
+                    b.HasKey("ItemId");
+
+                    b.ToTable("flappy_store_prices", null, t =>
+                        {
+                            t.HasCheckConstraint("store_price_nonnegative", "\"Price\" >= 0");
+                        });
+                });
+
             modelBuilder.Entity("FlappyServer.Persistence.Entities.FlappySession", b =>
                 {
                     b.HasOne("FlappyServer.Persistence.Entities.FlappyAccount", "AccountNavigation")

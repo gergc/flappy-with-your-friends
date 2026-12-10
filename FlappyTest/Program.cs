@@ -1947,6 +1947,41 @@ await UnrankedLobbyTests.Check(Check);
             "Endurance exposes the crew's shared score and roster");
     }
 
+    using (var operatorHttp = new HttpClient { BaseAddress = new Uri(url) })
+    {
+        var op = accounts.ProvisionAdmin("Storekeeper", "store-fixture-passphrase");
+        operatorHttp.DefaultRequestHeaders.Add("Cookie", $"{Accounts.CookieName}={op.Token}");
+        const string path = "/api/admin/store/berry-beanie";
+        var edit = new { expectedPrice = 450, price = 6 };
+        Check((await http.PutAsJsonAsync(path, edit)).StatusCode == HttpStatusCode.Forbidden,
+            "only admins can change store prices");
+        Check((await operatorHttp.PutAsJsonAsync("/api/admin/store/classic", edit)).StatusCode == HttpStatusCode.NotFound
+            && (await operatorHttp.PutAsJsonAsync(path, new { expectedPrice = 450, price = -1 })).StatusCode == HttpStatusCode.BadRequest,
+            "the starter theme and invalid prices are rejected");
+        (await operatorHttp.PutAsJsonAsync(path, edit)).EnsureSuccessStatusCode();
+        Check((await operatorHttp.PutAsJsonAsync(path, new { expectedPrice = 450, price = 2 })).StatusCode == HttpStatusCode.Conflict,
+            "a stale store editor cannot overwrite a newer price");
+        var shop = JsonDocument.Parse(await http.GetStringAsync("/api/customization")).RootElement.GetProperty("items");
+        Check(shop.EnumerateArray().Single(i => i.GetProperty("id").GetString() == "berry-beanie").GetProperty("price").GetInt32() == 6,
+            "the player catalog immediately serves the edited price");
+        Check(!(await Customize("berry-beanie", "buy")).IsSuccessStatusCode && accounts.GetWallet("Flyer")!.Coins == 10,
+            "an old catalog cannot charge a different price");
+        (await http.PostAsJsonAsync("/api/auth/customization", new { item = "berry-beanie", action = "buy", expectedPrice = 6 })).EnsureSuccessStatusCode();
+        Check(accounts.GetWallet("Flyer")!.Coins == 4, "a confirmed purchase debits the edited coin price");
+        var batch = new { winter = new { expectedPrice = 800, price = 0 }, underwater = new { expectedPrice = 700, price = 25 } };
+        Check((await operatorHttp.PutAsJsonAsync("/api/admin/store", batch)).StatusCode == HttpStatusCode.Conflict
+            && accounts.Catalog.Single(i => i.Id == "winter").Price == 800, "a price conflict preserves every item in a Store save");
+        (await operatorHttp.PutAsJsonAsync("/api/admin/store", batch with { underwater = new { expectedPrice = 800, price = 25 } })).EnsureSuccessStatusCode();
+        Check(accounts.Audit.Page(null).Any(e => e.Target == "Store" && e.Fields.Contains("Winter: 800 -> 0") &&
+            e.Fields.Contains("Underwater: 800 -> 25")), "one Store save audits both updated prices");
+        (await http.PostAsJsonAsync("/api/auth/customization", new { item = "winter", action = "buy", expectedPrice = 0 })).EnsureSuccessStatusCode();
+        (await operatorHttp.PutAsJsonAsync("/api/admin/store/winter", new { expectedPrice = 0, price = 800 })).EnsureSuccessStatusCode();
+        Check((await Customize("winter", "equip")).IsSuccessStatusCode && accounts.GetWallet("Flyer")!.Coins == 4,
+            "claiming a zero-coin item preserves ownership when its price rises");
+        Check(accounts.Audit.Page(null).Any(e => e.Actor == "Storekeeper" && e.Target == "Berry Beanie" &&
+            e.Result == "Succeeded" && e.Fields == "Price: 450 -> 6 coins"), "store audit records the admin, item and committed price change");
+    }
+
     await app.StopAsync();
     File.Delete(accountsPath);
     File.Delete(lbPath);

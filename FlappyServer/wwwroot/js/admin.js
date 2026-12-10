@@ -64,7 +64,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   function openPanel(panel) {
     ++searchId;
     if (panel === 'changelog') openChangelog();
-    for (const name of ['gameplay', 'users', 'online-users', 'games', 'changelog', 'audit']) {
+    for (const name of ['gameplay', 'users', 'online-users', 'games', 'changelog', 'audit', 'store']) {
       $(`admin-${name}`).hidden = panel !== name;
       $(`btn-admin-${name}`).setAttribute('aria-pressed', String(panel === name));
     }
@@ -72,6 +72,8 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   }
 
   const auditActions = {
+    'PUT /api/admin/store': 'Edit store prices',
+    'PUT /api/admin/store/{id}': 'Edit store price',
     'PUT /api/admin/users': 'Edit player', 'POST /api/admin/admins': 'Grant admin',
     'POST /api/admin/users/ban': 'Change ban', 'PUT /api/admin/users/rating': 'Edit Elo',
     'PUT /api/admin/users/scores': 'Edit scores', 'POST /api/chat/delete': 'Delete chat message',
@@ -106,6 +108,71 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   $('audit-older').onclick = () => { if (lastAuditId) { auditCursors.push(lastAuditId); lastAuditId = null; readAudit(); } };
   $('audit-newer').onclick = () => { if (auditCursors.length > 1) { auditCursors.pop(); readAudit(); } };
   $('btn-admin-changelog').addEventListener('click', () => openPanel('changelog'));
+
+  const storeForm = $('store-form');
+  const storeSave = $('store-save');
+  let storeVisit = 0;
+  let storeWrite;
+  function changedPrices() {
+    return Array.from(storeForm.querySelectorAll('input')).filter(input => input.valueAsNumber !== Number(input.defaultValue));
+  }
+  function updateStoreSave() {
+    storeSave.disabled = !!storeWrite || !changedPrices().length || !storeForm.checkValidity();
+  }
+  storeForm.oninput = updateStoreSave;
+  storeForm.onsubmit = async event => {
+    event.preventDefault();
+    if (storeSave.disabled) return;
+    const visit = storeVisit;
+    const changed = changedPrices();
+    const edits = Object.fromEntries(changed.map(input =>
+      [input.name, { price: input.valueAsNumber, expectedPrice: Number(input.defaultValue) }]));
+    storeSave.disabled = true;
+    storeForm.inert = true;
+    status('');
+    try {
+      storeWrite = adminRequest('/api/admin/store', { method: 'PUT', headers: jsonHeaders, body: JSON.stringify(edits) });
+      await storeWrite;
+      for (const input of changed) input.defaultValue = input.value;
+      if (visit === storeVisit && !$('admin-store').hidden) status('Store prices saved.');
+    } catch (error) {
+      if (visit === storeVisit && !$('admin-store').hidden) status(error.message);
+    } finally {
+      storeWrite = null;
+      storeForm.inert = false;
+      updateStoreSave();
+    }
+  };
+  $('btn-admin-store').onclick = async () => {
+    openPanel('store');
+    const visit = ++storeVisit;
+    const active = () => visit === storeVisit && !$('admin-store').hidden;
+    const list = $('store-prices');
+    list.replaceChildren();
+    storeSave.disabled = true;
+    try {
+      if (storeWrite) await storeWrite.catch(() => {});
+      const { items } = await adminRequest('/api/customization', { cache: 'no-store' });
+      if (!active()) return;
+      for (const [title, isTheme] of [['Accessories', false], ['Themes', true]]) {
+        const group = document.createElement('fieldset');
+        const legend = document.createElement('legend');
+        legend.textContent = title;
+        group.append(legend);
+        for (const item of items.filter(i => i.isStoreItem && (i.slot === 'theme') === isTheme)) {
+          const label = document.createElement('label');
+          label.className = 'admin-control';
+          label.textContent = item.name + ' (coins)';
+          const input = document.createElement('input');
+          Object.assign(input, { type: 'number', min: '0', max: '2147483647', step: '1', required: true,
+            name: item.id, defaultValue: item.price });
+          label.append(input);
+          group.append(label);
+        }
+        list.append(group);
+      }
+    } catch (error) { if (active()) status(error.message); }
+  };
 
   function renderSettings(values) {
     gameplayFields.replaceChildren();

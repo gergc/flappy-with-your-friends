@@ -91,6 +91,7 @@ internal static class MediumAuditTests
                 !db.FlappySettings.Any(d => d.Player.StartsWith("device:expired-"))) && prefs.Get("AuditTarget").Music == 42,
                 "expiry removes old guest identities and preferences together and preserves accounts");
 
+            (await admin.PutAsJsonAsync("/api/admin/store/golden-hour", new { expectedPrice = 550, price = 52 })).EnsureSuccessStatusCode();
             (await admin.PostAsJsonAsync("/api/admin/admins", new { name = "AuditTarget" })).EnsureSuccessStatusCode();
             (await admin.PutAsJsonAsync("/api/admin/users", new { name = "AuditTarget", grantAdmin = false, revokeAdmin = true, accessories = 0 })).EnsureSuccessStatusCode();
             (await admin.PostAsJsonAsync("/api/admin/users/ban", new { name = "AuditTarget", banned = true })).EnsureSuccessStatusCode();
@@ -119,6 +120,9 @@ internal static class MediumAuditTests
         }
         using var reopened = new GameDatabase(connection);
         var entries = new AdminAudit(reopened).Page(null).Where(e => e.Actor == "AuditOperator").ToArray();
+        check(new Accounts(new RelationalStore(reopened, "Accounts")).Catalog.Single(i => i.Id == "golden-hour").Price == 52 &&
+            entries.Any(e => e.Target == "Golden Hour" && e.Fields == "Price: 550 -> 52 coins" && e.Result == "Succeeded"),
+            "PostgreSQL restores the saved Store price and matching admin audit record after restart");
         check(entries.Count(e => e.Target == "AuditTarget" && e.Result == "Succeeded") == 3 &&
             entries.Any(e => e.Action.Contains("chat/delete") && e.Result != "Succeeded") &&
             entries.Any(e => e.Fields.Contains("revokeAdmin", StringComparison.OrdinalIgnoreCase)),
