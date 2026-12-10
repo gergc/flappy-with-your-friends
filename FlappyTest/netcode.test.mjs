@@ -425,7 +425,7 @@ test('Endurance prediction uses a single score and discards commands when pilot 
 test('the solo crash marker identifies the pipe edge that hit the bird', () => {
   const sim = new Sim(42);
   sim.state = PHASE.Playing;
-  sim.birdY = 313;
+  sim.birdY = 311;
   sim.pipes = [{ X: BIRD_X, GapY: 300, Gap: 160, passed: false }];
   sim.step();
   assert.equal(sim.state, PHASE.Dead);
@@ -440,13 +440,15 @@ test('the solo crash marker identifies the pipe edge that hit the bird', () => {
 test('pipe collision follows the body, head and beak as the bird pitches', () => {
   const cases = [
     { name: 'empty upper corner', left: 12, edge: -12 },
-    { name: 'head', left: 12, edge: -10, surface: 'upperPipe' },
-    { name: 'beak beyond the old square', left: 17, edge: -1, surface: 'upperPipe' },
-    { name: 'empty corner beside the beak', left: 17, edge: -4 },
-    { name: 'level bird clears the pipe', left: 6, edge: -14 },
-    { name: 'nose-up bird hits the same pipe', left: 6, edge: -14, velocity: -200, surface: 'upperPipe' },
-    { name: 'body', left: -8, edge: 13, surface: 'lowerPipe' },
-    { name: 'body just touching the pipe', left: -8, edge: 14.5, lower: true },
+    { name: 'head', left: 11, edge: -9, surface: 'upperPipe' },
+    { name: 'beak beyond the old square', left: 15.5, edge: -1, surface: 'upperPipe' },
+    { name: 'extra clearance at the visible beak tip', left: 17.25, edge: -1 },
+    { name: 'empty corner beside the beak', left: 15.5, edge: -4 },
+    { name: 'level bird clears the pipe', left: 6, edge: -12.5 },
+    { name: 'nose-up bird hits the same pipe', left: 6, edge: -12.5, velocity: -200, surface: 'upperPipe' },
+    { name: 'body', left: -8, edge: 12, surface: 'lowerPipe' },
+    { name: 'body just touching the pipe', left: -8, edge: 13.05, lower: true },
+    { name: 'extra clearance at the visible belly', left: -8, edge: 13.5, lower: true },
   ];
   for (const { name, left, edge, velocity = 0, surface, lower = surface === 'lowerPipe' } of cases) {
     const sim = new Sim(42);
@@ -466,7 +468,7 @@ test('a checkpoint restores scoring at the same rear clearance as the live step'
   sim.profile = { ...sim.tuning, gravity: 0, startSpeed: TICK };
   sim.state = PHASE.Playing;
   sim.restoreCourse(0, { distance: 0, spawned: 0, rngState: 42, pipes: [
-    { x: BIRD_X - BIRD_REAR_CLEARANCE - PIPE_W + 1, gapY: 160, gap: 200 },
+    { x: BIRD_X - PIPE_W - 13.25, gapY: 160, gap: 200 },
   ] });
   assert.equal(sim.pipes[0].passed, false);
   sim.step();

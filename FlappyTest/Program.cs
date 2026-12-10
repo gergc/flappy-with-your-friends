@@ -193,13 +193,15 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var cases = new (string Name, double Left, double Edge, double Velocity, bool Lower, string? Surface)[]
     {
         ("empty upper corner", 12, -12, 0, false, null),
-        ("head", 12, -10, 0, false, "upperPipe"),
-        ("beak beyond the old square", 17, -1, 0, false, "upperPipe"),
-        ("empty corner beside the beak", 17, -4, 0, false, null),
-        ("level bird clears the pipe", 6, -14, 0, false, null),
-        ("nose-up bird hits the same pipe", 6, -14, -200, false, "upperPipe"),
-        ("body", -8, 13, 0, true, "lowerPipe"),
-        ("body just touching the pipe", -8, 14.5, 0, true, null),
+        ("head", 11, -9, 0, false, "upperPipe"),
+        ("beak beyond the old square", 15.5, -1, 0, false, "upperPipe"),
+        ("extra clearance at the visible beak tip", 17.25, -1, 0, false, null),
+        ("empty corner beside the beak", 15.5, -4, 0, false, null),
+        ("level bird clears the pipe", 6, -12.5, 0, false, null),
+        ("nose-up bird hits the same pipe", 6, -12.5, -200, false, "upperPipe"),
+        ("body", -8, 12, 0, true, "lowerPipe"),
+        ("body just touching the pipe", -8, 13.05, 0, true, null),
+        ("extra clearance at the visible belly", -8, 13.5, 0, true, null),
     };
     foreach (var (name, left, edge, velocity, lower, surface) in cases)
     {
@@ -222,7 +224,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     scoring.Flap();
     ((List<GameSim.Pipe>)scoring.Pipes).Add(new()
     {
-        X = GameSim.BirdX - GameSim.PipeWidth - 15, GapY = 160, Gap = 200,
+        X = GameSim.BirdX - GameSim.PipeWidth - 13.25, GapY = 160, Gap = 200,
     });
     scoring.Step();
     Check(scoring.Score == 0, "the trailing pipe must leave the full hitbox before scoring");

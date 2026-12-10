@@ -5,21 +5,28 @@ export const birdHitboxShape = {
   head: { x: 6, y: -5, radius: 8.5 },
   beak: [[11, -5], [19, -2], [10, 0]],
 };
-export const BIRD_PIPE_REACH = 20;
-export const BIRD_REAR_CLEARANCE = 16;
+export const BIRD_HITBOX_SCALE = 0.9;
+export const BIRD_PIPE_REACH = 20 * BIRD_HITBOX_SCALE;
+export const BIRD_REAR_CLEARANCE = 16 * BIRD_HITBOX_SCALE;
 
 const { body, head, beak } = birdHitboxShape;
-const inverseX = 1 / (body.radiusX * body.radiusX);
-const inverseY = 1 / (body.radiusY * body.radiusY);
+const bodyRadiusX = body.radiusX * BIRD_HITBOX_SCALE;
+const bodyRadiusY = body.radiusY * BIRD_HITBOX_SCALE;
+const headRadius = head.radius * BIRD_HITBOX_SCALE;
+const inverseX = 1 / (bodyRadiusX * bodyRadiusX);
+const inverseY = 1 / (bodyRadiusY * bodyRadiusY);
 const clamp = (value, low, high) => Math.max(low, Math.min(value, high));
 
 export class BirdHitbox {
   constructor(angle) {
     const cos = Math.cos(angle), sin = Math.sin(angle);
-    const rotate = (x, y) => [x * cos - y * sin, x * sin + y * cos];
-    this.body = rotate(body.x, body.y);
-    this.head = rotate(head.x, head.y);
-    this.beak = beak.map(([x, y]) => rotate(x, y));
+    const scaleAndRotate = (x, y) => [
+      BIRD_HITBOX_SCALE * (x * cos - y * sin),
+      BIRD_HITBOX_SCALE * (x * sin + y * cos),
+    ];
+    this.body = scaleAndRotate(body.x, body.y);
+    this.head = scaleAndRotate(head.x, head.y);
+    this.beak = beak.map(([x, y]) => scaleAndRotate(x, y));
     this.xx = cos * cos * inverseX + sin * sin * inverseY;
     this.xy = cos * sin * (inverseX - inverseY);
     this.yy = sin * sin * inverseX + cos * cos * inverseY;
@@ -31,7 +38,7 @@ export class BirdHitbox {
     const headX = clamp(headCenterX, left, right) - headCenterX;
     const headY = clamp(headCenterY, top, bottom) - headCenterY;
     const [bodyX, bodyY] = this.body;
-    return headX * headX + headY * headY < head.radius * head.radius
+    return headX * headX + headY * headY < headRadius * headRadius
       || this.bodyOverlaps(left - bodyX, top - bodyY, right - bodyX, bottom - bodyY)
       || this.beakOverlaps(left, top, right, bottom);
   }

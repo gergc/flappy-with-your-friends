@@ -4,14 +4,16 @@ namespace FlappyCore;
 // for every skin. Wings, tail feathers and accessories are cosmetic.
 internal readonly struct BirdHitbox
 {
+    private const double Scale = 0.9;
+
     // Reach encloses every pose. The tighter rear bound makes pipe scoring
     // independent of pitch and prevents a bird rotating back into a scored pipe.
-    public const double Reach = 20;
-    public const double RearClearance = 16;
+    public const double Reach = 20 * Scale;
+    public const double RearClearance = 16 * Scale;
 
-    private const double BodyRadiusX = 13;
-    private const double BodyRadiusY = 12.5;
-    private const double HeadRadius = 8.5;
+    private const double BodyRadiusX = 13 * Scale;
+    private const double BodyRadiusY = 12.5 * Scale;
+    private const double HeadRadius = 8.5 * Scale;
 
     private readonly record struct Point(double X, double Y);
 
@@ -21,13 +23,13 @@ internal readonly struct BirdHitbox
     public BirdHitbox(double angle)
     {
         double cos = Math.Cos(angle), sin = Math.Sin(angle);
-        Point Rotate(double x, double y) => new(x * cos - y * sin, x * sin + y * cos);
+        Point ScaleAndRotate(double x, double y) => new(Scale * (x * cos - y * sin), Scale * (x * sin + y * cos));
 
-        _body = Rotate(-2, 2);
-        _head = Rotate(6, -5);
-        _beakBaseTop = Rotate(11, -5);
-        _beakTip = Rotate(19, -2);
-        _beakBaseBottom = Rotate(10, 0);
+        _body = ScaleAndRotate(-2, 2);
+        _head = ScaleAndRotate(6, -5);
+        _beakBaseTop = ScaleAndRotate(11, -5);
+        _beakTip = ScaleAndRotate(19, -2);
+        _beakBaseBottom = ScaleAndRotate(10, 0);
 
         const double inverseX = 1 / (BodyRadiusX * BodyRadiusX);
         const double inverseY = 1 / (BodyRadiusY * BodyRadiusY);
