@@ -22,7 +22,12 @@ if ($LASTEXITCODE -ne 0) { throw "tests failed" }
 
 # 4. Docker image for unRAID (skipped when docker isn't installed or -SkipDocker).
 if (-not $SkipDocker -and (Get-Command docker -ErrorAction SilentlyContinue)) {
-    docker build -t "flappy:$Version" -t "flappy:latest" .
+    $revisionArgs = @()
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        $revision = git rev-parse --verify HEAD 2>$null
+        if ($LASTEXITCODE -eq 0) { $revisionArgs = @('--build-arg', "SOURCE_REVISION_ID=$revision") }
+    }
+    docker build @revisionArgs -t "flappy:$Version" -t "flappy:latest" .
     if ($LASTEXITCODE -ne 0) { throw "docker build failed" }
     Write-Host "Built flappy:$Version — deploy per README-unraid.md"
 } else {

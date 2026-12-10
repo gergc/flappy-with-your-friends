@@ -54,6 +54,7 @@ jobs:
           context: .
           file: Dockerfile
           push: true
+          build-args: SOURCE_REVISION_ID=${{ github.sha }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
