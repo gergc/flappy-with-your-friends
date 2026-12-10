@@ -110,6 +110,22 @@ public class GameSim
 
     public bool WideViewport { get; init; }
     public bool FixedDifficulty { get; init; }
+    // Only assigned by the server when it creates a Quick Play NPC racer.
+    public int? NpcTargetLevel { get; init; }
+    public const int MinNpcLevel = 5, MaxNpcLevel = 30;
+
+    public bool WantsNpcFlap()
+    {
+        if (NpcTargetLevel is not int target || Level >= target || State != Phase.Playing || BirdV < 0)
+            return false;
+        // Stronger pilots react more frequently (every 1–13 simulation ticks).
+        if (Frame % (1 + (MaxNpcLevel - target) / 2) != 0) return false;
+        var pipe = _pipes.Find(p => p.X + Tuning.PipeWidth >= Tuning.BirdX - BirdHitbox.RearClearance);
+        double center = pipe is null ? BaseY : pipe.GapY + pipe.Gap / 2;
+        // Aim below center on the downstroke so the apex is inside the opening.
+        double apex = Tuning.FlapStrength * Tuning.FlapStrength / (2 * Tuning.Gravity);
+        return BirdY >= center + Math.Min(apex / 2, (pipe?.Gap ?? GapSize) / 4);
+    }
     public int Level => FixedDifficulty ? 0 : _spawned / Tuning.PipesPerLevel;
     public double Speed => FixedDifficulty ? Tuning.StartSpeed :
         Math.Min(Tuning.MaxSpeed, Tuning.StartSpeed * (1 + Level * (Tuning.SpeedGain / 100)));
@@ -244,6 +260,30 @@ public class GameSim
         _pipes.RemoveAll(p => p.X + pipeWidth < cullAt);
 
         if (State != Phase.Playing) return; // spectating: world keeps scrolling, no collisions
+
+        if (NpcTargetLevel is int target)
+        {
+            if (Level >= MaxNpcLevel)
+            {
+                Crash("exhausted", BirdY);
+                return;
+            }
+            // Extreme admin tuning can make a gap unreachable by flapping.
+            // Assist this bird inside the opening until its rolled difficulty
+            // expires. From there gravity and the normal collision path take over.
+            if (Level < target)
+            {
+                double low = BirdRadius, high = WorldHeight - GroundHeight - BirdRadius - 1;
+                foreach (var pipe in _pipes)
+                {
+                    if (pipe.X - birdX >= BirdHitbox.Reach || pipe.X + pipeWidth - birdX <= -BirdHitbox.RearClearance) continue;
+                    low = Math.Max(low, pipe.GapY + BirdHitbox.Reach);
+                    high = Math.Min(high, pipe.GapY + pipe.Gap - BirdHitbox.Reach);
+                }
+                BirdY = Math.Clamp(BirdY, low, Math.Max(low, high));
+                return;
+            }
+        }
 
         if (BirdY < -BirdRadius || BirdY >= WorldHeight - GroundHeight - BirdRadius)
         {

@@ -9,6 +9,7 @@ public sealed class UnrankedLobbies(Func<string, bool, GameHub> createHub, strin
 {
     private readonly object _gate = new();
     private readonly Dictionary<string, Lobby> _lobbies = new(StringComparer.OrdinalIgnoreCase);
+    private Lobby? _soleQuickPlay;
     private const int MaxPasswordLength = 64;
 
     private sealed class Lobby(string id, GameHub hub, LobbyPassword? password)
@@ -32,6 +33,14 @@ public sealed class UnrankedLobbies(Func<string, bool, GameHub> createHub, strin
 
         private byte[] Hash(string password) =>
             Rfc2898DeriveBytes.Pbkdf2(Encoding.UTF8.GetBytes(password), _salt, 100_000, HashAlgorithmName.SHA256, 32);
+    }
+
+    // A seat belongs to a human admission, including the handoff to HandleAsync.
+    internal sealed class Reservation(GameHub hub, Action release) : IDisposable
+    {
+        public GameHub Hub { get; } = hub;
+        private Action? _release = release;
+        public void Dispose() => Interlocked.Exchange(ref _release, null)?.Invoke();
     }
 
     public sealed record LobbyListing(string Id, string? Host, string Mode, int Players, int Capacity,
@@ -81,7 +90,6 @@ public sealed class UnrankedLobbies(Func<string, bool, GameHub> createHub, strin
 
     public async Task AcceptAsync(WebSocket socket, string? accountName, CancellationToken requestAborted = default, string? guestKey = null, CancellationToken revoked = default)
     {
-        Lobby? lobby = null;
         try
         {
             using var joinTimeout = CancellationTokenSource.CreateLinkedTokenSource(requestAborted);
@@ -93,7 +101,8 @@ public sealed class UnrankedLobbies(Func<string, bool, GameHub> createHub, strin
                 return;
             }
 
-            (lobby, var error) = Reserve(join!.Lobby);
+            var (reservation, error) = Reserve(join!.Lobby);
+            using var lobby = reservation;
             if (lobby is null)
             {
                 await GameHub.SendErrorAsync(socket, error!);
@@ -105,17 +114,9 @@ public sealed class UnrankedLobbies(Func<string, bool, GameHub> createHub, strin
         {
             // The player left during admission or closed their lobby socket.
         }
-        finally
-        {
-            if (lobby is not null)
-            {
-                lock (_gate)
-                    if (--lobby.Seats == 0) _lobbies.Remove(lobby.Id);
-            }
-        }
     }
 
-    private (Lobby?, string?) Reserve(Protocol.LobbySelection? request)
+    internal (Reservation?, string?) Reserve(Protocol.LobbySelection? request)
     {
         if (request?.Mode is { } mode)
         {
@@ -156,12 +157,33 @@ public sealed class UnrankedLobbies(Func<string, bool, GameHub> createHub, strin
         var id = Guid.NewGuid().ToString("N");
         var lobby = new Lobby(id, createHub(mode, password is not null), password);
         _lobbies.Add(id, lobby);
+        if (password is null) UpdateQuickPlayEligibility();
         return lobby;
     }
 
-    private static Lobby ReserveSeat(Lobby lobby)
+    // Called inside the registry lock at creation/retirement. A Quick Play session
+    // spans the ready room, countdown, race and results. Only humans reserve seats.
+    private void UpdateQuickPlayEligibility()
+    {
+        var quick = _lobbies.Values.Where(lobby => lobby.Password is null).Take(2).ToArray();
+        var eligible = quick.Length == 1 ? quick[0] : null;
+        if (eligible == _soleQuickPlay) return;
+        _soleQuickPlay?.Hub.SetNpcEligibility(false);
+        _soleQuickPlay = eligible;
+        eligible?.Hub.SetNpcEligibility(true);
+    }
+
+    private Reservation ReserveSeat(Lobby lobby)
     {
         lobby.Seats++;
-        return lobby;
+        return new(lobby.Hub, () =>
+        {
+            lock (_gate)
+            {
+                if (--lobby.Seats != 0) return;
+                _lobbies.Remove(lobby.Id);
+                if (lobby.Password is null) UpdateQuickPlayEligibility();
+            }
+        });
     }
 }

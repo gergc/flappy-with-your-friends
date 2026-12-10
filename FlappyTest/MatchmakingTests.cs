@@ -219,6 +219,8 @@ internal static class MatchmakingTests
             await alice.Receive("joined", timeout.Token);
             await bob.Receive("joined", timeout.Token);
             var pair = await alice.Receive("lobby", timeout.Token, m => m.GetProperty("players").GetArrayLength() == 2);
+            check(pair.GetProperty("players").EnumerateArray().All(p => !p.GetProperty("isNpc").GetBoolean()),
+                "ranked admission seats only human participants");
             cara.Input(Join("Cara"));
             await cara.Receive("matchmaking", timeout.Token, m => m.GetProperty("queued").GetInt32() == 1);
             check(Names(pair).SetEquals(new[] { "Alice", "Bob" }) && mm.LobbyCount() == 1 && mm.PlayerCount() == 3,

@@ -1190,8 +1190,10 @@ function renderPlayerList(ul, players) {
       li._bird.className = 'bird';
       li._name = document.createElement('span');
       li._name.className = 'name';
-      li._name.title = 'View profile';
-      li._name.addEventListener('click', () => openProfile(li._pname || ''));
+      if (!p.isNpc) {
+        li._name.title = 'View profile';
+        li._name.addEventListener('click', () => openProfile(li._pname || ''));
+      }
       li._lvl = document.createElement('span');
       li._lvl.className = 'lvl';
       li._score = document.createElement('span');
@@ -1236,7 +1238,7 @@ function renderReadyupPlayers(players, wrap = $('readyup-players')) {
     const c = cvs.getContext('2d');
     c.setTransform(2, 0, 0, 2, 44, 52);           // world units -> backing px
     drawBirdSprite(c, p.skin || 'default', p.admin, p.accessories);
-    const canOpenProfile = !rankedTrack || !!adminObserverId;
+    const canOpenProfile = !p.isNpc && (!rankedTrack || !!adminObserverId);
     const name = document.createElement(canOpenProfile ? 'button' : 'span');
     name.className = 'ru-name';
     setPlayerName(name, p.name, p.admin);
@@ -1247,7 +1249,7 @@ function renderReadyupPlayers(players, wrap = $('readyup-players')) {
     }
     const lvl = document.createElement('div');
     lvl.className = 'ru-level';
-    lvl.textContent = p.level != null ? 'Level ' + p.level : 'Guest';
+    lvl.textContent = p.isNpc ? 'Computer' : p.level != null ? 'Level ' + p.level : 'Guest';
     // Competitive track: the player's bird rank + rating under the level.
     const rank = document.createElement('div');
     rank.className = 'ru-level ru-rankbird';
@@ -1438,11 +1440,13 @@ function renderResults(standings, forfeitedPlayerId, rankedRecord) {
     const name = document.createElement('div');
     name.className = 'ru-name';
     setPlayerName(name, s.name, s.admin);
-    name.title = 'View ' + s.name + "'s profile";
-    name.addEventListener('click', () => openProfile(s.name));
+    if (!s.isNpc) {
+      name.title = 'View ' + s.name + "'s profile";
+      name.addEventListener('click', () => openProfile(s.name));
+    }
     const lvl = document.createElement('div');
     lvl.className = 'ru-level';
-    lvl.textContent = s.level != null ? 'Level ' + s.level : 'Guest';
+    lvl.textContent = s.isNpc ? 'Computer' : s.level != null ? 'Level ' + s.level : 'Guest';
     const score = document.createElement('div');
     score.className = 'ru-score';
     score.textContent = forfeitedPlayerId == null

@@ -159,7 +159,7 @@ public static class Protocol
     public sealed record PipeState(double X, double GapY, double Gap);
     public sealed record BirdState(int PlayerId, string Name, string Skin, double X, double Y,
         double V, double Angle, int Score, int? DeathFrame, int InputAck, ImpactState? Impact = null, bool Admin = false,
-        int? FlapFrame = null, BirdAccessory Accessories = BirdAccessory.None);
+        int? FlapFrame = null, BirdAccessory Accessories = BirdAccessory.None, bool IsNpc = false);
     public sealed record ImpactState(string Surface, double X, double Y, double EdgeY, double? PipeX = null);
     public sealed record TeamState(int PilotId, int ControlEpoch, int[] PlayerIds, int BestScore = 0);
 
@@ -271,6 +271,7 @@ public static class Protocol
 
     public class PlayerInfo
     {
+        public bool IsNpc { get; set; }
         public int PlayerId { get; set; }
         public string Name { get; set; } = "";
         public int Score { get; set; }

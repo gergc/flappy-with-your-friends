@@ -38,13 +38,16 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     /// requeue racing the lobby's retirement) are refused instead of landing
     /// in a dead lobby.</summary>
     private bool _lobbyOver;
+    private bool _npcEligible;
+    internal Random NpcDifficultyRandom { private get; init; } = Random.Shared;
 
-    private sealed class Client(int id, string name, string? accountName, GameOutbox outbox)
+    private sealed class Client(int id, string name, string? accountName, GameOutbox? outbox)
     {
         public int Id { get; } = id;
         public string Name { get; } = name;
         public string? AccountName { get; } = accountName;
-        public GameOutbox Outbox { get; } = outbox;
+        public GameOutbox? Outbox { get; } = outbox;
+        public bool IsNpc => Outbox is null;
         public string Skin = Skins.DefaultId;
         public BirdAccessory Accessories;
         public int? Level;
@@ -80,7 +83,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
 
         public Protocol.PlayerInfo Info() => new()
         {
-            PlayerId = Id, Name = Name, Level = Level, Skin = Skin,
+            PlayerId = Id, Name = Name, Level = Level, Skin = Skin, IsNpc = IsNpc,
             Spectator = Spectator, Ready = Ready, Score = Score, Finished = Finished,
             Flaps = Flaps, Wins = Wins, Admin = IsAdmin, NewBest = NewBest, Accessories = Accessories,
             Rating = Competitive ? Math.Round(CompRating, 1) : null,
@@ -135,15 +138,50 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
 
         public Protocol.BirdState Snapshot(Client? pilot = null) => new(Client.Id, Client.Name, Client.Skin,
             Sim.DeathWorldX ?? Sim.WorldX, Sim.BirdY, Sim.BirdV, Sim.BirdAngle, Sim.Score, DeathFrame, InputAck,
-            Sim.Impact, (pilot ?? Client).IsAdmin, FlapFrame, (pilot ?? Client).Accessories);
+            Sim.Impact, (pilot ?? Client).IsAdmin, FlapFrame, (pilot ?? Client).Accessories, Client.IsNpc);
     }
 
-    public int PlayerCount() { lock (_gate) return _clients.Count; }
+    public int PlayerCount() { lock (_gate) return _clients.Count(c => !c.IsNpc); }
+
+    internal void SetNpcEligibility(bool eligible)
+    {
+        lock (_gate)
+        {
+            if (_npcEligible == eligible || _ranked || _mode != Protocol.Race || allowModeChanges) return;
+            _npcEligible = eligible;
+            ReconcileNpcs();
+            BroadcastLobby();
+            TryStartRound();
+        }
+    }
+
+    // All membership and round mutations share the hub lock. New participants
+    // wait in the spectator slot if the countdown or race is already underway.
+    private void ReconcileNpcs()
+    {
+        int humans = _clients.Count(c => !c.IsNpc);
+        int desired = _npcEligible && humans > 0 ? Math.Max(0, 4 - humans) : 0;
+        var birds = _clients.Where(c => c.IsNpc).ToArray();
+        foreach (var bird in birds.Skip(desired))
+        {
+            _clients.Remove(bird);
+            if (_round is { } round) RemoveFromRound(round, bird);
+        }
+        for (int i = birds.Length; i < desired; i++)
+        {
+            var bird = new Client(++_nextPlayerId, $"NPC Bird {i + 1}", null, null)
+            {
+                Skin = i switch { 0 => "pigeon", 1 => "robin", _ => "cardinal" },
+                Ready = _round is null, Spectator = _round is not null,
+            };
+            _clients.Add(bird);
+        }
+    }
 
     internal bool CanTopUp { get { lock (_gate) return !_lobbyOver && _round is null; } }
 
     public sealed record LobbyStatus(string? Host, string Mode, int Players, bool InProgress, GameplayTuning Settings, bool HostAdmin = false);
-    public sealed record AdminPlayer(string Name, bool Spectator, bool Admin = false);
+    public sealed record AdminPlayer(string Name, bool Spectator, bool Admin = false, bool IsNpc = false);
     public sealed record AdminGame(string Id, string Mode, bool Ranked, bool Private, bool InProgress, AdminPlayer[] Players);
 
     public LobbyStatus GetLobbyStatus()
@@ -162,7 +200,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         {
             if (_lobbyOver || _clients.Count == 0) return null;
             return new(id, _mode, _ranked, isPrivate, _round is not null,
-                _clients.Select(client => new AdminPlayer(client.Name, client.Spectator, client.IsAdmin)).ToArray());
+                _clients.Select(client => new AdminPlayer(client.Name, client.Spectator, client.IsAdmin, client.IsNpc)).ToArray());
         }
     }
 
@@ -231,7 +269,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             if (name.Length > 16) name = name[..16];
             lock (_gate)
             {
-                if (!revoked.IsCancellationRequested && !_lobbyOver && _clients.Count < (_ranked ? Protocol.CompetitivePlayers : Protocol.MaxPlayers))
+                if (!revoked.IsCancellationRequested && !_lobbyOver && _clients.Count(c => !c.IsNpc) < (_ranked ? Protocol.CompetitivePlayers : Protocol.MaxPlayers))
                 {
                     var profile = accounts.GetProfile(accountName);
                     client = new Client(++_nextPlayerId, name, accountName, outbox)
@@ -247,6 +285,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                         CompRating = _ranked && accountName is not null ? _ratings!.Get(accountName).Rating : 0,
                     };
                     _clients.Add(client);
+                    ReconcileNpcs();
                     Send(client, new Protocol.JoinedMsg { PlayerId = client.Id, Version = Protocol.MultiplayerVersion });
                     BroadcastLobby(client);
                     if (_round is { } round)
@@ -333,6 +372,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                     }
                     else if (_ranked && !cancelRanked && !_lobbyOver && !client.Ready && _clients.Count == 1)
                         PublishResult(Guid.NewGuid(), [client, _clients[0]], null, client);
+                    ReconcileNpcs();
                     BroadcastLobby();
                     if (_clients.Count == 0 && !_lobbyOver)
                     {
@@ -418,6 +458,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private void TryStartRound()
     {
         if (_round is not null || _startScheduled) return;
+        if (!_clients.Any(c => !c.Spectator && !c.IsNpc)) return;
         if (_clients.Count(c => !c.Spectator) < Protocol.MinPlayers || _clients.Any(c => !c.Spectator && !c.Ready)) return;
         _startScheduled = true;
         _ = StartAfterReadyWindowAsync();
@@ -462,7 +503,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         // state and the minimum player count do not apply. An admin alone in
         // an empty lobby starts a solo race.
         if (!force && (players.Length < Protocol.MinPlayers || players.Any(c => !c.Ready))) return;
-        if (players.Length == 0) return;   // nobody to fly — even an admin can't start nothing
+        if (!players.Any(c => !c.IsNpc)) return;
 
         var tuning = CurrentTuning();
         var round = new Round(++_nextRoundId, (uint)Random.Shared.NextInt64(),
@@ -494,7 +535,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             client.Ready = false;
             client.NewBest = false;
             client.CompDelta = 0;
-            SendStart(client.Outbox, round, client);
+            if (client.Outbox is { } outbox) SendStart(outbox, round, client);
         }
         foreach (var observer in _observers) SendStart(observer, round);
         if (round.Shared is null)
@@ -536,9 +577,9 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         }
     }
 
-    private Client? Host() => _clients.FirstOrDefault(c => !c.Spectator) ?? _clients.FirstOrDefault();
+    private Client? Host() => _clients.FirstOrDefault(c => !c.Spectator && !c.IsNpc) ?? _clients.FirstOrDefault(c => !c.IsNpc);
 
-    private static Racer CreateRacer(Round round, Client client, bool fixedDifficulty)
+    private Racer CreateRacer(Round round, Client client, bool fixedDifficulty)
     {
         int spread = round.Tuning.StartYSpread;
         var sim = new GameSim(round.Seed, round.Tuning)
@@ -546,6 +587,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             StartYOffset = Random.Shared.Next(-spread, spread + 1),
             Spectate = true,
             FixedDifficulty = fixedDifficulty,
+            NpcTargetLevel = client.IsNpc ? NpcDifficultyRandom.Next(GameSim.MinNpcLevel, GameSim.MaxNpcLevel + 1) : null,
         };
         sim.BeginMultiplayerRound(round.Seed);
         return new Racer(client, sim);
@@ -652,8 +694,18 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private void CancelRound(Round round)
     {
         _round = null;
+        ReadyNpcsForNextRace();
         var canceled = Protocol.Serialize(new Protocol.RoundCanceledMsg { RoundId = round.Id });
         foreach (var peer in AllOutboxes()) peer.Control(canceled, roundBoundary: true);
+    }
+
+    private void ReadyNpcsForNextRace()
+    {
+        foreach (var bird in _clients.Where(c => c.IsNpc))
+        {
+            bird.Spectator = false;
+            bird.Ready = true;
+        }
     }
 
     private async Task RunRoundAsync(Round round)
@@ -723,12 +775,13 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             foreach (var racer in round.Racers.Values)
             {
                 var client = racer.Client;
+                if (client.IsNpc) continue;
                 var award = accounts.AwardXp(client.AccountName, racer.Sim.Score,
                     earnsCoins ? round.CoinAwardId(client) : null, multiplayer: true);
                 if (award is not null)
                 {
                     client.Level = award.LevelAfter;
-                    if (award.CoinsGained > 0) coinAwards[client.Outbox] = award.CoinsGained;
+                    if (award.CoinsGained > 0 && client.Outbox is { } outbox) coinAwards[outbox] = award.CoinsGained;
                 }
                 _stats?.RecordRound(client.StatsKey, racer.Sim.Score, top > 0 && racer.Sim.Score == top);
                 if (client.AccountName is not null && racer.Sim.Score > client.PrevBest)
@@ -745,7 +798,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 if (round.Team.Count < Protocol.MinPlayers || round.Shared.Sim.Score == 0) continue;
                 var award = accounts.AwardXp(member.AccountName, round.Shared.Sim.Score, round.CoinAwardId(member),
                     multiplayer: true, earnsXp: false);
-                if (award is { CoinsGained: > 0 }) coinAwards[member.Outbox] = award.CoinsGained;
+                if (award is { CoinsGained: > 0 } && member.Outbox is { } outbox) coinAwards[outbox] = award.CoinsGained;
             }
         }
     }
@@ -871,6 +924,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         }
         else
         {
+            ReadyNpcsForNextRace();
             BroadcastLobby();
             TryStartRound();
         }
@@ -913,6 +967,11 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         foreach (var racer in round.Racers.Values)
         {
             int flaps = 0;
+            if (racer.Sim.WantsNpcFlap())
+            {
+                racer.Sim.Flap();
+                flaps++;
+            }
             while (racer.Pending.TryPeek(out var input) && input.Frame <= round.Frame)
             {
                 racer.Pending.Dequeue();
@@ -927,7 +986,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 racer.FlapFrame = round.Frame;
                 var pilot = round.Shared is null ? racer.Client : round.Team.First(c => c.Id == round.PilotId);
                 pilot.Flaps += flaps;
-                _stats?.RecordFlaps(pilot.StatsKey, flaps);
+                if (!pilot.IsNpc) _stats?.RecordFlaps(pilot.StatsKey, flaps);
                 var sound = Protocol.Serialize(new Protocol.FlapSoundMsg { RoundId = round.Id });
                 foreach (var peer in AllOutboxes())
                     if (peer != pilot.Outbox) peer.PlaySound(sound);
@@ -975,7 +1034,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     }
 
     // All callers enumerate this inside the hub lock.
-    private IEnumerable<GameOutbox> AllOutboxes() => _clients.Select(client => client.Outbox).Concat(_observers);
+    private IEnumerable<GameOutbox> AllOutboxes() => _clients.Select(client => client.Outbox).OfType<GameOutbox>().Concat(_observers);
 
     private string LobbySnapshot() => Protocol.Serialize(new Protocol.LobbyMsg
         {
@@ -987,14 +1046,14 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         var json = LobbySnapshot();
         foreach (var client in _clients)
         {
-            if (client == newcomer) client.Outbox.Control(json, roundBoundary: false);
-            else client.Outbox.Lobby(json);
+            if (client == newcomer) client.Outbox?.Control(json, roundBoundary: false);
+            else client.Outbox?.Lobby(json);
         }
         foreach (var observer in _observers) observer.Lobby(json);
     }
 
     private static void Send(Client client, Protocol.Message message, bool roundBoundary = false) =>
-        client.Outbox.Control(Protocol.Serialize(message), roundBoundary);
+        client.Outbox?.Control(Protocol.Serialize(message), roundBoundary);
 
     internal static async Task SendErrorAsync(WebSocket socket, string reason)
     {

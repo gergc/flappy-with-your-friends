@@ -70,7 +70,7 @@ internal static class UnrankedLobbyTests
                 "a private observer has no seat or player controls and stays out of the admin and player rosters");
 
             var quick = Connect("Quick");
-            var race = await Roster(quick, 1);
+            var race = await Roster(quick, 4);
             var quickRoom = pool.ActiveGames().Single(lobby => !lobby.Private);
             check(race.GetProperty("mode").GetString() == Protocol.Race &&
                 pool.Browse().Select(lobby => lobby.Id).SequenceEqual(new[] { listing.Id }) &&
@@ -86,8 +86,8 @@ internal static class UnrankedLobbyTests
                 "the Quick Play host cannot switch the lobby to Endurance");
 
             var quickFriend = Connect("Friend");
-            await Roster(quickFriend, 2);
-            check(pool.ActiveGames().Single(lobby => lobby.Id == quickRoom.Id).Players.Length == 2,
+            await Roster(quickFriend, 4);
+            check(pool.ActiveGames().Single(lobby => lobby.Id == quickRoom.Id).Players.Count(p => !p.IsNpc) == 2,
                 "Quick Play joins an existing hidden lobby with room");
 
             foreach (var password in new[] { null, "incorrect", "crew-pass " })
