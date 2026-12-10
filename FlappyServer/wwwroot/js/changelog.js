@@ -135,16 +135,22 @@ export function initChangelog() {
   const publish = $('changelog-publish');
   const deleteButton = $('changelog-delete');
   const publishStatus = $('changelog-publish-status');
-  const updatePreview = () => renderEntry(preview, title.value.trim() || 'Untitled update', body.value);
+  const updatePreview = () => {
+    renderEntry(preview, title.value.trim() || 'Untitled update', body.value);
+    title.classList.toggle('is-edited', title.value !== (selected?.title ?? ''));
+    body.classList.toggle('is-edited', body.value !== (selected?.body ?? ''));
+    publish.form.classList.toggle('has-edits', dirty());
+  };
   title.addEventListener('input', updatePreview);
   body.addEventListener('input', updatePreview);
-  updatePreview();
 
   const picker = $('changelog-entry-picker');
   let entriesById = new Map();
   let selected = null;
   let editorRequest = 0;
   const dirty = () => title.value !== (selected?.title ?? '') || body.value !== (selected?.body ?? '');
+
+  updatePreview();
 
   function selectEntry(entry) {
     selected = entry;

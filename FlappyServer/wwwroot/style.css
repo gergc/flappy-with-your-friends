@@ -293,7 +293,6 @@ body { background: #123; }
 #btn-changelog {
   position: fixed; left: 68px; bottom: 40px; z-index: 40; min-height: 44px;
 }
-body:has(#menu:not([hidden]) #btn-admin:not([hidden])) #btn-changelog { bottom: 94px; }
 #changelog-new {
   display: inline-block; margin-left: 4px; padding: 2px 6px; border-radius: 8px;
   background: #8b2e0d; color: #fff4d5; text-shadow: none;
@@ -307,9 +306,8 @@ body:has(#menu:not([hidden]) #btn-admin:not([hidden])) #btn-changelog { bottom: 
    mute button clear of it instead of covering the first player chip. */
 @media (max-width: 719px) {
   #btn-mute { bottom: 145px; }
-  body:has(#menu:not([hidden]) :is(#solo, #multiplayer, #customization, #profile):not([hidden])) #btn-mute { bottom: 40px; }
-  #btn-changelog, body:has(#menu:not([hidden]) #btn-admin:not([hidden])) #btn-changelog { bottom: 145px; }
-  body:has(#menu:not([hidden]) #main-menu-buttons:not([hidden]) #btn-login:not([hidden])) :is(#btn-mute, #btn-changelog) { bottom: 40px; }
+  #btn-changelog { bottom: 145px; }
+  body:has(#menu:not([hidden])) :is(#btn-mute, #btn-changelog) { bottom: 40px; }
 }
 
 /* ---------- global chat (main menu) ---------- */
@@ -666,10 +664,15 @@ button.stat-plate:disabled { cursor: default; }
   border: 1px solid #a0bdbe; border-radius: 9px;
 }
 #admin-gameplay-fields legend, #store-items legend, .admin-accessories legend, .admin-scores legend { padding-inline: 4px; font-weight: 750; }
-.store-item-list { display: grid; gap: 9px; }
+.admin-save-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.unsaved-label { display: none; color: #a12426; font-size: 13px; font-weight: 750; }
+form.has-edits .unsaved-label { display: inline; }
+form.has-edits .admin-save-group button { border-color: #962226; background: #a72d31; color: white; }
+#admin .is-edited { outline: 2px solid #be4345; outline-offset: 1px; }
+.store-item-list { position: relative; display: grid; gap: 9px; }
 .store-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px;
   padding: 8px; background: #fff; border: 1px solid #c0d5d6; border-radius: 8px; }
-.store-item.dragging { background: #dcf4ef; outline: 2px solid #267d7b; }
+.store-item.dragging { position: relative; z-index: 3; pointer-events: none; box-shadow: 0 8px 20px #173f4938; background: #dcf4ef; outline: 2px solid #267d7b; }
 .store-grip { cursor: grab; touch-action: none; color: #375b62; border: 0; border-radius: 6px;
   background: #e7f0ef; font-size: 24px; padding: 5px; }
 .store-grip:active { cursor: grabbing; }
