@@ -57,59 +57,93 @@ const snowflakes = makeMesh(m => {
   }
 });
 
-const skyline = makeMesh(m => {
-  for (const [x, w, h] of [[0,34,80],[39,52,144],[96,32,104],[132,43,120],[183,43,64]]) {
-    m.box(x, -h, 0, w, h, 10, '#77a3bb');
-    m.box(x + 4, -h - 4, 0, w - 8, 4, 8, '#9abac8');
-    for (let col = 5; col < w - 4; col += 10)
-      m.box(x + col, -h + 8, 11, 4, h - 12, 1, '#a5ced9');
-  }
-});
-const roadside = makeMesh(m => {
-  m.box(-2, -48, 0, 4, 49, 4, '#856753');
-  m.box(-8, -45, 0, 16, 3, 5, '#86694e');
-  for (const start of [-5, 5]) {
-    for (let i = 0; i < 8; i++) {
-      const x = start + i * 14, y = -44 + 7 * Math.sin(i * Math.PI / 8);
-      const y2 = -44 + 7 * Math.sin((i + 1) * Math.PI / 8);
-      m.triangle([x,y,1],[x+14,y2,1],[x,y+1,1], '#445762');
-      m.triangle([x,y+1,1],[x+14,y2,1],[x+14,y2+1,1], '#445762');
+function citySkyline(towers, facade, roof) {
+  return makeMesh(m => {
+    for (const [x, width, height, lights] of towers) {
+      m.box(x, -height, 0, width, height, 9, facade);
+      m.box(x + 4, -height - 6, 1, width - 9, 6, 7, roof);
+      if (lights === 'cyan') {
+        m.box(x + width / 2, -height - 31, 2, 2, 25, 3, roof);
+        m.box(x + width / 2, -height - 33, 3, 2, 3, 3, '#c964b7');
+        for (let y = -height + 13; y < -height + 68; y += 14)
+          m.box(x + 8, y, 9, width * 0.46, 4, 1, '#347e9b');
+      } else if (lights === 'magenta') {
+        m.box(x + 6, -31, 9, width - 17, 8, 2, '#a74799');
+        m.box(x + 10, -height + 13, 9, 4, 4, 1, '#a77860');
+      }
     }
-  }
-});
-const billboard = makeMesh(m => {
-  for (const x of [-16, 16]) m.box(x, -42, 0, 4, 43, 4, '#675d54');
-  m.box(-30, -65, 0, 60, 29, 5, '#465d6a');
-  m.box(-28, -63, 5, 56, 25, 1, '#b5e1d7');
-  m.oval(-7, -51, 7, 9, 6, 1, '#ffcb52');
-  m.oval(-3, -53, 8, 1.5, 1.5, 1, '#344b5d');
-  m.triangle([0,-51,8], [5,-50,8], [0,-48,8], '#ec8457');
-  m.box(14, -50, 7, 7, 11, 2, '#4da778');
-  m.box(13, -50, 8, 9, 3, 2, '#82c797');
-});
-const plane = makeMesh(m => {
-  m.oval(0, 0, 0, 22, 3.4, 3.5, '#fcfbeb');
-  m.wedge([-19, 0, 0], [-20, -10, 0], [-13, -6, 0], [-11, 1, 1], '#3979a2');
-  m.wedge([4, 0, 3], [-11, 9, 3], [-5, 1, 2], [1, -1, 4], '#c1e6ef');
-  m.oval(14, -1.5, 2.3, 3, 1, 1.3, '#3b7290');
+  });
+}
+
+const cityLayers = [
+  { mesh: citySkyline([[0, 39, 158], [38, 48, 179], [85, 31, 147], [114, 66, 165],
+    [179, 35, 191], [213, 46, 153], [260, 49, 182], [312, 41, 154]], '#393462', '#443c6b'),
+  depth: -620, period: 354, scroll: 0.07 },
+  { mesh: citySkyline([[4, 44, 116], [52, 56, 176, 'cyan'], [110, 42, 129], [156, 69, 121],
+    [227, 31, 150], [265, 62, 108], [330, 40, 140], [372, 50, 122]], '#252746', '#32385e'),
+  depth: -340, period: 426, scroll: 0.15 },
+  { mesh: citySkyline([[12, 61, 91, 'magenta'], [75, 38, 110], [117, 50, 79], [170, 70, 105, 'magenta'],
+    [244, 44, 87], [290, 59, 69, 'magenta'], [354, 46, 93]], '#241d3b', '#35294b'),
+  depth: -105, period: 410, scroll: 0.25 },
+];
+
+const roadside = makeMesh(m => {
+  m.box(0, 0, 0, 188, 2, 2, '#414263');
+  m.box(42, -6, 0, 19, 6, 4, '#282943');
+  m.box(46, -4, 4, 11, 2, 1, '#36b5bb');
+  m.box(137, -6, 0, 16, 6, 4, '#30263f');
+  m.box(140, -4, 4, 10, 2, 1, '#c35abc');
+  m.box(35, 8, 0, 34, 2, 2, '#26515f');
+  m.box(44, 14, 0, 13, 2, 2, '#223741');
+  m.box(126, 11, 0, 31, 2, 2, '#512f58');
+  m.box(136, 17, 0, 12, 2, 2, '#3a263f');
 });
 
+const airTaxi = makeMesh(m => {
+  m.box(-16, -2, -3, 31, 8, 8, '#303454');
+  m.wedge([14, -2, -3], [22, 3, 1], [14, 6, 5], [14, -2, 5], '#3d466d');
+  m.box(-11, -8, -2, 19, 6, 6, '#414b72');
+  m.triangle([4, -7, 4.5], [11, -2, 4.5], [2, -2, 4.5], '#53b6c3');
+  m.box(-15, -1, 5, 3, 2, 1, '#e2ac64');
+  m.box(-9, 6, -1, 17, 2, 5, '#b75dd3');
+});
+const transitShuttle = makeMesh(m => {
+  m.box(-19, -7, -3, 36, 13, 8, '#343353');
+  m.wedge([16, -7, -3], [22, 1, 1], [16, 6, 5], [16, -7, 5], '#4a4a72');
+  for (let x = -14; x < 10; x += 7) m.box(x, -4, 5, 4, 3, 1, '#c99961');
+  m.box(12, -4, 5, 4, 3, 1, '#578eaa');
+  m.box(-10, 6, -1, 22, 2, 5, '#8864bd');
+});
+const hovercar = makeMesh(m => {
+  m.box(-13, -2, -2, 27, 7, 6, '#414466');
+  m.box(-6, -6, -1, 12, 4, 4, '#4f597f');
+  m.box(11, -2, 4, 4, 2, 1, '#6faff4');
+  m.box(-7, 5, 0, 13, 2, 4, '#8461b7');
+});
+const cityTraffic = [
+  { mesh: airTaxi, position: 0.20, height: 143, depth: -162, scale: 0.94, speed: 20 },
+  { mesh: transitShuttle, position: 0.62, height: 80, depth: -257, scale: 0.72, speed: -13 },
+  { mesh: hovercar, position: 0.88, height: 188, depth: -310, scale: 0.62, speed: 9 },
+];
+
 const building = makeMesh(m => {
-  m.box(-30, 0, -12, 60, 1, 21, '#8a9da6');
-  m.box(21, 0, 9, 9, 1, 2, '#687b87');
+  m.box(-30, 0, -12, 60, 1, 21, '#2e2b45');
+  m.box(-30, 0, 9, 6, 1, 2, '#423b59');
+  m.box(19, 0, 9, 11, 1, 2, '#211f36');
 });
-const windows = makeMesh(m => {
-  for (const x of [-21, -7, 7]) {
-    m.box(x, 0, 10, 8, 10, 2, '#507487');
-    m.box(x+1, 1, 12, 6, 7, .5, '#a9dbed');
-  }
+const towerPanels = makeMesh(m => {
+  m.box(-16, 1, 9, 23, 9, 1, '#3e3b54');
+  m.box(-13, 3, 10, 7, 4, 1, '#c6925f');
+  m.box(-4, 3, 10, 7, 4, 1, '#986954');
+  m.box(21, 15, 11, 3, 20, 1, '#c25aa9');
+  m.box(-16, 34, 9, 14, 5, 1, '#4a465f');
 });
-const parapet = makeMesh(m => m.box(-32, 0, -13, 64, 1, 26, '#c1cbd0'));
+const parapet = makeMesh(m => m.box(-32, 0, -13, 64, 1, 26, '#43e6ef'));
 
 export function drawCityPipe(scene, x, top, bottom, scale, floor) {
   for (const [start, end] of [[-24, top], [bottom, floor+20]]) {
     scene.add(building, x, start, 0, scale, end-start);
-    for (let y = start + 9; y + 11 < end - 5; y += 22) scene.add(windows, x, y, 0, scale);
+    for (let y = start + 14; y + 39 < end - 5; y += 66) scene.add(towerPanels, x, y, 0, scale);
   }
   scene.add(parapet, x, top-5, 0, scale, 5);
   scene.add(parapet, x, bottom, 0, scale, 5);
@@ -122,16 +156,16 @@ export function drawThemeHorizon(scene, width, camera, floor) {
       scene.add(peak, x+145, floor-12, -490, 1, .82);
     }
   } else if (scene.theme === 'cityscape') {
-    for (let x = -wrap(camera * .09, 248); x < width; x += 248)
-      scene.add(skyline, x, floor+5, -445);
+    for (const { mesh, depth, period, scroll } of cityLayers) {
+      for (let x = -wrap(camera * scroll, period); x < width; x += period)
+        scene.add(mesh, x, floor + 5 - depth * DEPTH_Y, depth);
+    }
   }
 }
 
 export function drawRoadside(scene, width, camera, floor) {
-  for (let x = -112 - wrap(camera * .29, 112); x < width + 8; x += 112)
-    scene.add(roadside, x, floor, -12);
-  for (let x = 240 - wrap(camera * .23, 710); x < width + 35; x += 710)
-    scene.add(billboard, x, floor, -28);
+  for (let x = -wrap(camera * .57, 188); x < width; x += 188)
+    scene.add(roadside, x, floor - 4, 24);
 }
 
 export function drawThemeAtmosphere(scene, width, time) {
@@ -148,9 +182,11 @@ export function drawThemeAtmosphere(scene, width, time) {
       for (let y = -208 + wrap(time * 24, 208); y < 550; y += 208)
         scene.add(snowflakes, x, y, -95, 1, 1, 1, 0, .8);
   } else if (scene.theme === 'cityscape') {
-    for (let i = 0; i < 3; i++) {
-      const x = wrap(width * (.16 + i * .35) + time * (10 + i * 3), width + 64) - 32;
-      scene.add(plane, x, 104 + i * 62, -170, .7 + i * .12, .7 + i * .12);
+    const margin = 32;
+    for (const { mesh, position, height, depth, scale, speed } of cityTraffic) {
+      const x = wrap(width * position + margin + time * speed, width + 2 * margin) - margin;
+      const y = height + 2 * Math.sin(time * 0.9 + position * 8) - depth * DEPTH_Y;
+      scene.add(mesh, x, y, depth, Math.sign(speed) * scale, scale, scale);
     }
   }
 }

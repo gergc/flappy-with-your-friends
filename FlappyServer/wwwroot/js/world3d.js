@@ -14,6 +14,8 @@ const SUN_DEPTH = -350;
 const SPRITE_VARIANTS = 12;
 const PINE_BASE = 42;
 const ROOT_INSET = 2;
+const daylightFog = [0.75, 0.88, 0.85];
+const cityFog = [0.25, 0.17, 0.40];
 function skyMesh(top, bottom) {
   return new Float32Array([
     0, 0, 0, ...top, 1, 0, 0, ...top, 1, 1, 0, ...bottom,
@@ -23,7 +25,7 @@ function skyMesh(top, bottom) {
 const skyColors = {
   winter: ['#8dbedb', '#f6faff'],
   underwater: ['#269fac', '#075476'],
-  cityscape: ['#4cb9e2', '#d6ecdf'],
+  cityscape: ['#11132e', '#422472'],
   classic: ['#66adca', '#f2e8c2'],
   'golden-hour': ['#745186', '#ffc48d'],
   'night-flight': ['#142344', '#6876a7'],
@@ -121,7 +123,7 @@ const worldThemes = {
     [tube, makeMesh(m => m.cylinder(30, 18, '#29b8c3'))], [rim, makeMesh(m => m.cylinder(33, 21, '#7cdddb'))],
     [band, makeMesh(m => m.cylinder(31, 19, '#268d98'))], [stone, tint(stone, [.62, 1.1, 1.15])],
   ]),
-  cityscape: new Map([[terrain, groundMesh('#7c9690', '#566e72', '#8b989a')]]),
+  cityscape: new Map([[terrain, groundMesh('#252639', '#171a2c', '#101427')]]),
   'golden-hour': themedMeshes([1.25, 0.74, 0.75], [1.65, 0.88, 0.48]),
   'night-flight': themedMeshes([0.54, 0.61, 0.86], [0.76, 1.05, 1.24]),
 };
@@ -161,6 +163,7 @@ function createProgram(gl) {
     uniform vec3 u_size;
     uniform vec2 u_roll;
     uniform vec2 u_view;
+    uniform vec3 u_fogColor;
     varying vec3 v_color;
     void main() {
       vec3 p = a_point * u_size;
@@ -171,7 +174,7 @@ function createProgram(gl) {
         (p.y * 0.09 - p.z) / 1900.0, 1.0);
       float fog = clamp((-p.z - 20.0) / 790.0, 0.0, 0.75) * 0.45;
       if (u_origin.z < -1100.0) fog = 0.0;
-      v_color = mix(a_color, vec3(0.75, 0.88, 0.85), fog);
+      v_color = mix(a_color, u_fogColor, fog);
     }
   `);
   const fragment = shader(gl, gl.FRAGMENT_SHADER, `
@@ -217,7 +220,7 @@ export class WorldRenderer {
     this.point = gl.getAttribLocation(this.program, 'a_point');
     this.color = gl.getAttribLocation(this.program, 'a_color');
     this.uniform = {};
-    for (const field of ['origin', 'size', 'roll', 'view', 'alpha'])
+    for (const field of ['origin', 'size', 'roll', 'view', 'alpha', 'fogColor'])
       this.uniform[field] = gl.getUniformLocation(this.program, 'u_' + field);
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.BLEND);
@@ -227,12 +230,14 @@ export class WorldRenderer {
   }
 
   add(mesh, x, y, z, sx = 1, sy = 1, sz = 1, angle = 0, alpha = 1) {
-    if (mesh === cloud && this.theme === 'underwater') return;
     this.objects.push({ mesh: worldThemes[this.theme]?.get(mesh) ?? mesh, x, y, z, sx, sy, sz, angle, alpha });
   }
 
+  get usesSunAndClouds() {
+    return this.theme !== 'underwater' && this.theme !== 'cityscape';
+  }
+
   addSun(width, time, horizontal = 0.76, screenY = 90) {
-    if (this.theme === 'underwater') return;
     const x = Math.min(width * horizontal, Math.max(width / 2, width - 60));
     const y = screenY - SUN_DEPTH * DEPTH_Y;
     if (this.theme === 'night-flight') {
@@ -268,26 +273,26 @@ export class WorldRenderer {
     // it fills the viewport under the same side-on projection as the meshes.
     this.add(skies[this.theme] ?? skies.classic, 0, 1250 * DEPTH_Y, -1250, width, H);
     drawThemeHorizon(this, width, cameraX, FLOOR);
-    const tile = 285;
-    const hillScroll = cameraX * 0.14;
-    let tileIndex = Math.floor(hillScroll / tile);
-    for (let x = -270 - wrap(hillScroll, tile); x < width + 240; x += tile, tileIndex++) {
-      const mirror = tileIndex % 2 === 0 ? 1 : -1;
-      for (const ridge of RIDGES) this.addRidge(x + ridge.offset, ridge, mirror, width);
-    }
     if (this.theme === 'cityscape') drawRoadside(this, width, cameraX, FLOOR);
     else {
+      const tile = 285;
+      const hillScroll = cameraX * 0.14;
+      let tileIndex = Math.floor(hillScroll / tile);
+      for (let x = -270 - wrap(hillScroll, tile); x < width + 240; x += tile, tileIndex++) {
+        const mirror = tileIndex % 2 === 0 ? 1 : -1;
+        for (const ridge of RIDGES) this.addRidge(x + ridge.offset, ridge, mirror, width);
+      }
       for (let x = -130 - wrap(cameraX * 0.29, 152); x < width + 45; x += 152) {
         this.plantPine(x, FLOOR, -9, 0.76, width);
         this.plantPine(x + 39, FLOOR, -5, 0.64, width);
         this.plantPine(x + 104, FLOOR, -11, 0.93, width);
       }
+      for (let x = -wrap(cameraX, 54); x < width + 12; x += 54) {
+        this.add(stone, x, 562, 19);
+        this.add(stone, x + 30, 582, 19, 0.68, 0.75);
+      }
     }
     this.add(terrain, -1, FLOOR, 0, width + 2);
-    for (let x = -wrap(cameraX, 54); x < width + 12; x += 54) {
-      this.add(stone, x, 562, 19);
-      this.add(stone, x + 30, 582, 19, 0.68, 0.75);
-    }
   }
 
   drawMenuBackdrop(width, time, theme) {
@@ -300,15 +305,17 @@ export class WorldRenderer {
     this.theme = theme;
     this.objects.length = 0;
     drawThemeAtmosphere(this, width, time);
-    if (this.theme !== 'underwater') this.addSun(width, time, 0.87);
-    const cloudDepth = -188;
-    for (const { position, y, size, speed } of this.theme === 'underwater' ? [] : this.titleClouds) {
-      const x = wrap(width * position + time * speed, width);
-      const height = y - cloudDepth * DEPTH_Y;
-      this.add(cloud, x, height, cloudDepth, size, size * 0.82, size);
-      // Draw the clipped remainder on the opposite edge so wrapping doesn't pop.
-      if (x < 54 * size) this.add(cloud, x + width, height, cloudDepth, size, size * 0.82, size);
-      if (x + 67 * size > width) this.add(cloud, x - width, height, cloudDepth, size, size * 0.82, size);
+    if (this.usesSunAndClouds) {
+      this.addSun(width, time, 0.87);
+      const cloudDepth = -188;
+      for (const { position, y, size, speed } of this.titleClouds) {
+        const x = wrap(width * position + time * speed, width);
+        const height = y - cloudDepth * DEPTH_Y;
+        this.add(cloud, x, height, cloudDepth, size, size * 0.82, size);
+        // Draw the clipped remainder on the opposite edge so wrapping doesn't pop.
+        if (x < 54 * size) this.add(cloud, x + width, height, cloudDepth, size, size * 0.82, size);
+        if (x + 67 * size > width) this.add(cloud, x - width, height, cloudDepth, size, size * 0.82, size);
+      }
     }
     const path = width + 104;
     for (let i = 0; i < TITLE_SKINS.length; i++) {
@@ -348,9 +355,11 @@ export class WorldRenderer {
     const width = H * this.canvas.width / this.canvas.height;
     const seconds = now / 1000;
     this.landscape(width, seconds * 72);
-    this.addSun(width, seconds, 0.92, 95);
-    const cloudX = wrap(width * 0.16 + 150 - seconds * 12, width + 300) - 150;
-    this.add(cloud, cloudX, 170, -175, 2, 2, 2);
+    if (this.usesSunAndClouds) {
+      this.addSun(width, seconds, 0.92, 95);
+      const cloudX = wrap(width * 0.16 + 150 - seconds * 12, width + 300) - 150;
+      this.add(cloud, cloudX, 170, -175, 2, 2, 2);
+    }
     const scale = 5;
     drawThemeAtmosphere(this, width, now / 1000);
     const wing = wingBeat((now % 420) * TICK / 1000, 0);
@@ -363,7 +372,7 @@ export class WorldRenderer {
     const time = sim.timeSeconds();
     this.landscape(width, cameraX);
     // The bird's lane follows the right edge as the viewport widens.
-    if (this.theme !== 'underwater') {
+    if (this.usesSunAndClouds) {
       this.addSun(width, animateSun ? time : 0, 1, 64);
       const cloudPath = width + 200;
       for (let i = 0; i < 4; i++) {
@@ -409,6 +418,7 @@ export class WorldRenderer {
     gl.enableVertexAttribArray(this.point);
     gl.enableVertexAttribArray(this.color);
     gl.uniform2f(this.uniform.view, width, H);
+    gl.uniform3fv(this.uniform.fogColor, this.theme === 'cityscape' ? cityFog : daylightFog);
     for (const item of this.objects) {
       let buffer = this.buffers.get(item.mesh);
       if (!buffer) {

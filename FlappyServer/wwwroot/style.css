@@ -489,7 +489,7 @@ button.stat-plate:disabled { cursor: default; }
 #title-bird[data-theme="night-flight"] { background: linear-gradient(#29365a, #939bc4); }
 #title-bird[data-theme="winter"] { background: linear-gradient(#91c8e5, #f5faff); }
 #title-bird[data-theme="underwater"] { background: linear-gradient(#31b6c4, #145a75); }
-#title-bird[data-theme="cityscape"] { background: linear-gradient(#62bfe9, #d6ebed); }
+#title-bird[data-theme="cityscape"] { background: linear-gradient(#11132e, #422472); }
 #title-bird[data-theme="golden-hour"] { background: linear-gradient(#ac7b99, #ffd78d); }
 .title-identity { grid-area: identity; min-width: 0; padding-inline-start: 4px; }
 .guest-invitation { grid-area: identity; min-width: 0; }
