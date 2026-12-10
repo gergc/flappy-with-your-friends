@@ -11,6 +11,7 @@ import { MULTIPLAYER_VERSION, ENDURANCE, ServerClock, RoundPrediction, updateGho
 import { drawOverlay, ScoreFeedback } from './render.js';
 import { drawBirdSprite, drawModeCardBird, wingBeat } from './birds.js';
 import { WorldRenderer } from './world3d.js';
+import { drawTitleFireworks } from './title-fireworks.js';
 import { AudioEngine, MUSIC_MAX_LEVEL, TITLE_BPM } from './audio.js';
 
 const $ = id => document.getElementById(id);
@@ -2046,6 +2047,8 @@ for (const text of [...menuTitle.childNodes]) {
   });
   text.replaceWith(...letters);
 }
+const titleFireworks = $('title-fireworks');
+const TITLE_DAZZLE_SECONDS = 2;
 const TITLE_LOOP_COLORS = ['#8aeaff', '#c8abff', '#96f5d0', '#9dbfff'];
 const motionPreference = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 let menuTitleTransform = '';
@@ -2064,11 +2067,15 @@ function animateMenu(nowMs) {
   const hidden = $('menu').hidden || motionPreference?.matches;
   if (hidden) {
     if (menuTitleTransform) { menuTitle.style.transform = ''; menuTitleTransform = ''; }
+    titleFireworks.toggleAttribute('hidden', true);
     updateTitleColors(-1);
     return;
   }
   const loopAge = audio.titleLoopAge();
-  updateTitleColors(loopAge != null && loopAge < 1 ? Math.floor(loopAge * TITLE_LOOP_COLORS.length) : -1);
+  const dazzling = loopAge != null && loopAge < TITLE_DAZZLE_SECONDS;
+  updateTitleColors(dazzling ? Math.floor(loopAge * TITLE_LOOP_COLORS.length) : -1);
+  titleFireworks.toggleAttribute('hidden', !dazzling);
+  if (dazzling) drawTitleFireworks(titleFireworks, menuTitle, loopAge);
   let beats = audio.titleBeats();
   if (beats == null) beats = (nowMs / 1000) * TITLE_BPM / 60;   // pre-gesture free-run
   const punch = Math.pow(1 - (beats % 1), 3);   // sharp hit on the beat, fast decay
