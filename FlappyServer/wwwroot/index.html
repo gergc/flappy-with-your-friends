@@ -17,6 +17,7 @@
     <!-- account widget, top right -->
     <div id="account">
       <button id="btn-logout" class="glossy alt small" hidden>Log out</button>
+      <button id="btn-admin" class="glossy small" aria-controls="admin" hidden><span aria-hidden="true">♛</span> Admin</button>
     </div>
 
     <!-- live server plates, top left: users online + the all-time flap count
@@ -154,6 +155,7 @@
             <div id="customization-tabs" role="group" aria-label="Customization categories">
               <button class="glossy menu-button" type="button" data-category="skins" aria-pressed="true">Skins</button>
               <button class="glossy alt menu-button" type="button" data-category="accessories" aria-pressed="false">Accessories</button>
+              <button class="glossy alt menu-button" type="button" data-category="trails" aria-pressed="false">Trails</button>
               <button class="glossy alt menu-button" type="button" data-category="themes" aria-pressed="false">Themes</button>
             </div>
             <p id="customization-status" role="status"></p>
@@ -249,10 +251,6 @@
         </div>
       </section>
     </main>
-
-    <div class="menu-corner">
-      <button id="btn-admin" class="glossy menu-button" aria-controls="admin" hidden><span aria-hidden="true">♛</span> Admin</button>
-    </div>
 
     <!-- global chat (menu only) -->
     <button id="chat-toggle" class="glossy" title="Chat" aria-label="Open chat">💬</button>
@@ -444,6 +442,7 @@
       <p id="admin-err" class="admin-status" role="status"></p>
       <section id="admin-store" class="admin-card" aria-labelledby="store-heading" hidden>
         <h2 id="store-heading">Store</h2>
+        <figure id="store-preview"><canvas width="720" height="320"></canvas><figcaption></figcaption></figure>
         <form id="store-form">
           <div id="store-items"></div>
           <button type="submit" id="store-save" class="admin-button admin-primary" disabled>Save changes</button>

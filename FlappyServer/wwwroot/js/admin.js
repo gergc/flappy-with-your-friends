@@ -1,3 +1,4 @@
+import { WorldRenderer } from './world3d.js';
 import { playerName, setPlayerName } from './player-name.js';
 import { ACCESSORY_OPTIONS, drawBirdSprite } from './birds.js';
 
@@ -133,12 +134,63 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     const changed = changedPrices().length || Object.keys(changedOrders()).length;
     storeSave.disabled = !!storeWrite || !changed || !storeForm.checkValidity();
   }
-  function updateMoveButtons(group) {
-    for (const row of group.children) {
-      row.querySelector('.store-move-up').disabled = !row.previousElementSibling;
-      row.querySelector('.store-move-down').disabled = !row.nextElementSibling;
-    }
+  const preview = $('store-preview');
+  let storeRenderer, previewItem, previewFrame;
+  function showStorePreview(item) {
+    previewItem = item;
+    preview.querySelector('figcaption').textContent = item.name;
+    if (previewFrame) return;
+    const draw = now => {
+      previewFrame = 0;
+      if (!preview.getClientRects().length) return;
+      storeRenderer ??= new WorldRenderer(preview.querySelector('canvas'));
+      const theme = previewItem.slot === 'theme' ? previewItem.id : 'classic';
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      storeRenderer.drawPreview('default', false, previewItem.accessory, theme, reduced ? 0 : now);
+      if (!reduced) previewFrame = requestAnimationFrame(draw);
+    };
+    previewFrame = requestAnimationFrame(draw);
   }
+
+  function reorderHandle(row, group, item) {
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.className = 'store-grip';
+    handle.textContent = '⠿';
+    handle.title = 'Drag to reorder ' + item.name + ' or use the up and down arrow keys';
+    handle.setAttribute('aria-label', handle.title);
+    handle.onkeydown = event => {
+      if (!['ArrowUp', 'ArrowDown'].includes(event.key)) return;
+      event.preventDefault();
+      const up = event.key === 'ArrowUp';
+      const next = up ? row.previousElementSibling : row.nextElementSibling;
+      if (!next) return;
+      group.insertBefore(row, up ? next : next.nextElementSibling);
+      handle.focus();
+      updateStoreSave();
+    };
+    handle.onpointerdown = event => {
+      if (event.button !== 0 || !event.isPrimary) return;
+      const id = event.pointerId;
+      group.setPointerCapture(id);
+      row.classList.add('dragging');
+      group.onpointermove = move => {
+        if (move.pointerId !== id) return;
+        const target = document.elementFromPoint(move.clientX, move.clientY)?.closest('.store-item');
+        if (!target || target === row || target.parentNode !== group) return;
+        const rect = target.getBoundingClientRect();
+        group.insertBefore(row, move.clientY < rect.top + rect.height / 2 ? target : target.nextElementSibling);
+        target.scrollIntoView({ block: 'nearest' });
+        updateStoreSave();
+      };
+      group.onlostpointercapture = () => {
+        row.classList.remove('dragging');
+        group.onpointermove = group.onlostpointercapture = null;
+      };
+    };
+    return handle;
+  }
+
   function storeRow(item, group) {
     const row = document.createElement('div');
     row.className = 'store-item';
@@ -152,29 +204,13 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
         name: item.id, defaultValue: item.price });
       label.append(input);
     }
-    const actions = document.createElement('div');
-    actions.className = 'store-move';
-    for (const [direction, symbol] of [['up', '↑'], ['down', '↓']]) {
-      const button = document.createElement('button');
-      button.type = 'button';
-      button.className = 'admin-button store-move-' + direction;
-      button.textContent = symbol;
-      button.title = `Move ${item.name} ${direction}`;
-      button.setAttribute('aria-label', button.title);
-      button.onclick = () => {
-        const up = direction === 'up';
-        const neighbor = up ? row.previousElementSibling : row.nextElementSibling;
-        if (!neighbor) return;
-        group.insertBefore(row, up ? neighbor : neighbor.nextElementSibling);
-        updateMoveButtons(group);
-        const focusTarget = button.disabled ? actions.querySelector('button:enabled') : button;
-        focusTarget?.focus({ preventScroll: true });
-        status('');
-        updateStoreSave();
-      };
-      actions.append(button);
-    }
-    row.append(label, actions);
+    const show = document.createElement('button');
+    show.type = 'button';
+    show.className = 'admin-button store-look';
+    show.textContent = 'Preview';
+    show.setAttribute('aria-label', 'Preview ' + item.name);
+    show.onclick = () => showStorePreview(item);
+    row.append(reorderHandle(row, group, item), label, show);
     return row;
   }
   storeForm.oninput = updateStoreSave;
@@ -216,17 +252,18 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
       if (storeWrite) await storeWrite.catch(() => {});
       const { items } = await adminRequest('/api/customization', { cache: 'no-store' });
       if (!active()) return;
-      for (const [category, title] of [['accessories', 'Accessories'], ['themes', 'Themes']]) {
+      showStorePreview(items[0]);
+      for (const [category, title] of [['accessories', 'Accessories'], ['trails', 'Trails'], ['themes', 'Themes']]) {
         const group = document.createElement('fieldset');
         const legend = document.createElement('legend');
         legend.textContent = title;
         const rows = document.createElement('div');
         rows.className = 'store-item-list';
         rows.dataset.storeCategory = category;
-        const categoryItems = items.filter(i => (i.slot === 'theme') === (category === 'themes'));
+        const categoryItems = items.filter(i => (i.slot === 'theme' ? 'themes' : i.slot === 'trail' ? 'trails' : 'accessories') === category);
         savedStoreOrders[category] = categoryItems.map(item => item.id);
         rows.append(...categoryItems.map(item => storeRow(item, rows)));
-        updateMoveButtons(rows);
+
         group.append(legend, rows);
         storeItems.append(group);
       }

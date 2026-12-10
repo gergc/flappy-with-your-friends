@@ -278,15 +278,7 @@ body { background: #123; }
   user-select: none; pointer-events: none;
 }
 
-/* The Admin button sits just right of the global mute button (below). */
-.menu-corner {
-  position: absolute; left: 68px; bottom: 40px; z-index: 3;
-  display: flex; align-items: center; gap: 10px;
-}
-.menu-corner #btn-admin {
-  min-height: 44px; padding-inline: 13px;
-  background: #ffe0a1; color: #6d380b; text-shadow: 0 1px 0 #fffbe8;
-}
+#account #btn-admin { background: #ffe0a1; color: #6d380b; text-shadow: 0 1px 0 #fffbe8; }
 #btn-admin span { margin-right: 3px; font-size: 17px; vertical-align: -1px; }
 /* Mute lives at body level (next to the version badge) so it survives every
    screen switch — menu, game, admin, profile — above screens and overlays
@@ -423,7 +415,7 @@ body:has(#menu:not([hidden]) #btn-admin:not([hidden])) #btn-changelog { bottom: 
 /* ---------- account widget (top-right of the main menu) ---------- */
 #account {
   position: absolute; top: 12px; right: 12px; z-index: 3;
-  display: flex; align-items: center; gap: 8px;
+  display: flex; flex-direction: column; align-items: stretch; gap: 8px;
 }
 #account .glossy.small {
   padding: 8px 16px; font-size: 13px; border-radius: 10px;
@@ -570,7 +562,7 @@ button.stat-plate:disabled { cursor: default; }
 }
 .result-coins { display: flex; margin: 8px auto; }
 #customization-tabs, .cosmetic-actions { display: grid; gap: 8px; }
-#customization-tabs { grid-template-columns: 1fr auto 1fr; }
+#customization-tabs { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 #customization-tabs .menu-button, .cosmetic-actions .menu-button { font-size: 15px; min-height: 38px; padding: 6px 9px; }
 #customization-items {
   display: grid; align-content: start; grid-auto-rows: max-content; gap: 10px;
@@ -675,10 +667,21 @@ button.stat-plate:disabled { cursor: default; }
 }
 #admin-gameplay-fields legend, #store-items legend, .admin-accessories legend, .admin-scores legend { padding-inline: 4px; font-weight: 750; }
 .store-item-list { display: grid; gap: 9px; }
-.store-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
-.store-item > span { align-self: center; }
-.store-move { display: flex; gap: 4px; }
-.store-move .admin-button { min-width: 38px; min-height: 38px; padding: 4px; }
+.store-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  padding: 8px; background: #fff; border: 1px solid #c0d5d6; border-radius: 8px; }
+.store-item.dragging { background: #dcf4ef; outline: 2px solid #267d7b; }
+.store-grip { cursor: grab; touch-action: none; color: #375b62; border: 0; border-radius: 6px;
+  background: #e7f0ef; font-size: 24px; padding: 5px; }
+.store-grip:active { cursor: grabbing; }
+.store-look { padding-inline: 8px; }
+#store-preview { position: sticky; top: 0; z-index: 2; width: min(100%, 340px); margin: 8px auto 16px;
+  border-radius: 10px; overflow: hidden; background: #184451; color: white; text-align: center; }
+#store-preview canvas { display: block; width: 100%; height: auto; }
+#store-preview figcaption { padding: 4px; font-weight: 650; }
+@media (max-width: 540px) {
+  #customization-tabs { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  #store-preview { width: min(100%, 230px); }
+}
 #admin-gameplay-form > .admin-actions {
   position: sticky; bottom: 0; z-index: 1; padding-block: 8px;
   border-top: 1px solid #a0bdbe; background: #f8fcfb;
@@ -849,7 +852,7 @@ button.stat-plate:disabled { cursor: default; }
 }
 
 #sidebar {
-  width: 280px; height: 100%; overflow-y: auto;
+  flex-shrink: 0; width: 280px; height: 100%; overflow-y: auto;
   background: linear-gradient(#fffbe8, #ffe9b8); color: #5b3c10; padding: 18px 16px;
   border-left: 3px solid #a85a10;
 }

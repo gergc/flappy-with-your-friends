@@ -89,9 +89,9 @@ export function createCustomization({ getAccount, isOpen, loadSkins, onEquip }) 
     list.replaceChildren();
     const allowed = items.filter(item => section === 'skins'
       ? !item.requiresAccessory || (account?.accessories & item.requiresAccessory)
-      : (item.slot === 'theme') === (section === 'themes'));
+      : (item.slot === 'theme' ? 'themes' : item.slot === 'trail' ? 'trails' : 'accessories') === section);
     for (const item of allowed) {
-      const slotMask = section === 'accessories'
+      const slotMask = (section === 'accessories' || section === 'trails')
         ? allowed.filter(option => option.slot === item.slot).reduce((mask, option) => mask | option.accessory, 0) : 0;
       list.append(makeCard(item, section, account, slotMask));
     }
@@ -126,7 +126,7 @@ export function createCustomization({ getAccount, isOpen, loadSkins, onEquip }) 
     state.className = 'skin-state';
     state.textContent = isSkin ? item.requiresAccessory ? 'Special'
         : assignedSkin ? 'Admin equipped' : owned ? 'Unlocked' : item.unlockLevel ? `Level ${item.unlockLevel}` : 'Starter skin'
-      : owned ? ({ head: 'Headwear', face: 'Eyewear', trail: 'Trail', theme: 'Theme' }[item.slot] ?? 'Owned')
+      : owned ? ({ hand: 'Hand-held', head: 'Headwear', face: 'Eyewear', trail: 'Trail', theme: 'Theme' }[item.slot] ?? 'Owned')
       : `${item.price.toLocaleString()} coins`;
     if (!isSkin && !owned) state.classList.add('coin-amount');
 
@@ -147,7 +147,7 @@ export function createCustomization({ getAccount, isOpen, loadSkins, onEquip }) 
     });
     actions.append(previewButton);
 
-    const removable = equipped && section === 'accessories';
+    const removable = equipped && (section === 'accessories' || section === 'trails');
     const action = removable ? 'remove' : isSkin || owned ? 'equip' : 'buy';
     const button = document.createElement('button');
     button.type = 'button';

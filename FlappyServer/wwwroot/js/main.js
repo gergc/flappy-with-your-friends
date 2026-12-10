@@ -1,5 +1,5 @@
 // Flappy Bird web client: screens, game loop, MP over WebSocket, audio state.
-import { Sim, PHASE, TICK, W, H, MAX_VIEW_WIDTH } from './sim.js';
+import { Sim, PHASE, TICK, W, H } from './sim.js';
 import { rankBadge, renderRankGuide } from './rank-badges.js';
 import { createRankedHistory } from './ranked-history.js';
 import { setPlayerName, playerName } from './player-name.js';
@@ -312,10 +312,7 @@ const menuWorld = new WorldRenderer(menuCanvas);
 const menuBirds = new WorldRenderer(menuBirdCanvas, { transparent: true });
 cv.width = 720; cv.height = 1200;   // backing store, resized by fit() for DPI
 
-// Widescreen: the view can widen past the 360-unit world, up to this many
-// world px (2.13:1). Extra width shows more of the path already flown; the
-// bird stays pinned so the course AHEAD of it is always the same width —
-// wide screens can't peek at incoming pipes.
+// Extra horizontal room shows the course behind the bird.
 let viewW = 360;               // visible world width in world px (set by fit)
 
 // Size the canvas to the viewport AND the device pixel ratio, so the game
@@ -323,15 +320,13 @@ let viewW = 360;               // visible world width in world px (set by fit)
 function fit() {
   const narrow = window.innerWidth < 720;
   const hasRoster = !$('sidebar').hidden;
-  const sideW = !narrow && hasRoster ? 280 : 0;
-  const sideH = narrow && hasRoster ? 138 : 0;
+  const sideW = !narrow && hasRoster ? $('sidebar').offsetWidth : 0;
+  const sideH = narrow && hasRoster ? $('sidebar').offsetHeight : 0;
   const availW = Math.max(1, window.innerWidth - sideW);
   const availH = Math.max(1, window.innerHeight - sideH);
   const scale = Math.min(availW / 360, availH / 600);
-  // Widescreen support: keep the 600-unit height and widen the view to use
-  // the extra room (capped), instead of letterboxing the canvas.
-  viewW = Math.min(MAX_VIEW_WIDTH, Math.max(W, availW / scale));
-  const cssW = Math.max(1, Math.floor(viewW * scale));
+  viewW = availW / scale;
+  const cssW = availW;
   const cssH = Math.max(1, Math.floor(600 * scale));
   cv.style.width = cssW + 'px';
   cv.style.height = cssH + 'px';
@@ -1827,6 +1822,7 @@ function loop(now) {
   const dtMs = Math.max(0, now - lastFrameAt);
   lastFrameAt = now;
   if (!sim || screen !== 'game') return;
+  sim.visibleWidth = viewW;
 
   if (round) {
     round.advance(now);
