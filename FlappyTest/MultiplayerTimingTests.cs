@@ -216,6 +216,10 @@ internal static class MultiplayerTimingTests
             var result = await spectator.Receive("roundResult", token);
             var state = result.GetProperty("state");
             var crashed = Bird(state, firstId);
+            check(state.GetProperty("courseStopFrame").GetInt32() == crashed.GetProperty("deathFrame").GetInt32()
+                && Math.Abs(state.GetProperty("course").GetProperty("distance").GetDouble()
+                    + start.GetProperty("tuning").GetProperty("birdX").GetDouble() - crashed.GetProperty("x").GetDouble()) < 1e-6,
+                "Endurance keeps the course at the shared bird's impact through the results delay");
             var impact = crashed.GetProperty("impact");
             double edge = impact.GetProperty("edgeY").GetDouble();
             double y = impact.GetProperty("y").GetDouble();
@@ -323,6 +327,12 @@ internal static class MultiplayerTimingTests
             try { await flying; } catch { }
 
             var standings = result.GetProperty("standings").EnumerateArray().ToList();
+            var finalState = result.GetProperty("state");
+            var lastBird = finalState.GetProperty("players").EnumerateArray().MaxBy(p => p.GetProperty("deathFrame").GetInt32());
+            check(finalState.GetProperty("courseStopFrame").GetInt32() == lastBird.GetProperty("deathFrame").GetInt32()
+                && Math.Abs(finalState.GetProperty("course").GetProperty("distance").GetDouble()
+                    + start.GetProperty("tuning").GetProperty("birdX").GetDouble() - lastBird.GetProperty("x").GetDouble()) < 1e-6,
+                "the race course follows the survivor and stops exactly at the last impact");
             check(standings.Count == 2, "the competitive round completes with both players");
             var aliceRow = standings.Single(p => p.GetProperty("playerId").GetInt32() == aliceId);
             var bobRow = standings.Single(p => p.GetProperty("playerId").GetInt32() == bobId);

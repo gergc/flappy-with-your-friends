@@ -195,7 +195,7 @@ public class GameSim
         Flaps++;
     }
 
-    public void Step()
+    public void Step(bool advanceCourse = true)
     {
         Frame++;
         if (State == Phase.Countdown)
@@ -224,6 +224,7 @@ public class GameSim
             }
         }
 
+        if (!advanceCourse) return;
         var last = _pipes.Count > 0 ? _pipes[^1] : null;
         if (last is null || last.X < WorldWidth - Spacing)
             AddPipe(last is null ? WorldWidth + Tuning.FirstPipeLead : last.X + Spacing, last);

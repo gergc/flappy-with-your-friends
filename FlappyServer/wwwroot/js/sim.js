@@ -27,6 +27,20 @@ export function clampBirdAngle(angle) {
   return Math.max(-0.5, Math.min(1.2, angle));
 }
 
+function gravityStep(v, tuning, dt) {
+  return Math.min(tuning.maxFallSpeed, v + tuning.gravity * dt);
+}
+
+export function fallingPose(y, v, tuning, ticks) {
+  const floor = H - GROUND - BIRD_R;
+  for (let remaining = ticks; remaining > 0 && y < floor; remaining--) {
+    const dt = Math.min(remaining, 1) * DT;
+    v = gravityStep(v, tuning, dt);
+    y += v * dt;
+  }
+  return y >= floor ? { y: floor, v: 0, angle: 0 } : { y, v, angle: clampBirdAngle(v / 400) };
+}
+
 export class Sim {
   constructor(seed, { difficulty = 'easy', tuning = null, startYOffset = 0 } = {}) {
     this.seed = BigInt.asUintN(32, BigInt(seed));
@@ -36,12 +50,13 @@ export class Sim {
     this.multiplayer = false;
     this.widePipeHistory = false;
     this.visibleWidth = W;
-    this.predictOnly = false;
+    this.predictCollisions = true;
     this.fixedDifficulty = false;
     this.reset();
   }
 
   reset() {
+    this.courseStopFrame = null;
     this.rngState = Number(this.seed) | 0;
     this.state = PHASE.Ready;
     this.birdY = this.baseY();
@@ -77,7 +92,7 @@ export class Sim {
     const { startSpacing, minSpacing, spacingReduction } = this.tuning;
     return this.fixedDifficulty ? startSpacing : Math.max(minSpacing, startSpacing - this.level() * spacingReduction);
   }
-  timeSeconds() { return this.frame / TICK; }
+  timeSeconds() { return (this.courseStopFrame ?? this.frame) / TICK; }
   worldX() { return this.distance + this.birdX; }
 
   flap() {
@@ -94,7 +109,7 @@ export class Sim {
   }
 
   advanceBird() {
-    this.setBirdVelocity(Math.min(this.tuning.maxFallSpeed, this.birdV + this.tuning.gravity * DT));
+    this.setBirdVelocity(gravityStep(this.birdV, this.tuning, DT));
     this.birdY += this.birdV * DT;
   }
 
@@ -108,13 +123,11 @@ export class Sim {
       passed: p.x + pipeWidth < birdX - BIRD_REAR_CLEARANCE }));
   }
 
-  fallAfterDeath() {
-    this.advanceBird();
-    const floor = H - GROUND - BIRD_R;
-    if (this.birdY >= floor) {
-      this.birdY = floor;
-      this.setBirdVelocity(0);
-    }
+  fallAfterDeath(ticks = 1) {
+    const pose = fallingPose(this.birdY, this.birdV, this.tuning, ticks);
+    this.birdY = pose.y;
+    this.birdV = pose.v;
+    this.birdAngle = pose.angle;
   }
 
   step() {
@@ -136,6 +149,7 @@ export class Sim {
       if (!this.multiplayer) return;
     }
 
+    if (this.courseStopFrame != null) return;
     if (this.state === PHASE.Playing) this.advanceBird();
 
     const { birdX, firstPipeLead, pipeWidth } = this.tuning;
@@ -148,7 +162,7 @@ export class Sim {
     this.distance += dx;
     for (const p of this.pipes) {
       p.X -= dx;
-      if (!this.multiplayer && !this.predictOnly && !p.passed && p.X + pipeWidth < birdX - BIRD_REAR_CLEARANCE) {
+      if (!this.multiplayer && this.predictCollisions && !p.passed && p.X + pipeWidth < birdX - BIRD_REAR_CLEARANCE) {
         p.passed = true;
         this.score++;
       }
@@ -159,9 +173,7 @@ export class Sim {
     const cullAt = -Math.max(history, this.visibleWidth - W + 10);
     this.pipes = this.pipes.filter(p => p.X + pipeWidth >= cullAt);
 
-    // Solo players preview collisions. Observers and multiplayer clients
-    // wait for the authority to report them.
-    if (this.multiplayer || this.predictOnly) return;
+    if (this.state !== PHASE.Playing || !this.predictCollisions) return;
 
     if (this.birdY < -BIRD_R || this.birdY >= H - GROUND - BIRD_R) {
       if (this.birdY < -BIRD_R) this.crash('ceiling', 0);

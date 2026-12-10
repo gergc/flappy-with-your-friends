@@ -1110,7 +1110,7 @@ function handleMessage(m, requestedId) {
         if (round.team) {
           refreshCrew();
           const best = round.team.bestScore ?? 0;
-          if (previousTeam && previousTeam.pilotId !== myPlayerId && round.controlsBird && sim.state !== PHASE.Dead) {
+          if (previousTeam && previousTeam.pilotId !== myPlayerId && round.controlsBird && !round.confirmedDead) {
             showToast('You’re piloting', 1400);
             audio.pilotCue();
           } else if (previousTeam && round.team.playerIds.includes(myPlayerId)
@@ -1371,7 +1371,7 @@ function refreshModeLabel() {
 function refreshCrew() {
   $('field-wrap').classList.toggle('endurance-field', !!round?.endurance);
   const team = round?.team;
-  const running = !!team && !round.finished && sim.state !== PHASE.Dead;
+  const running = !!team && !round.finished && !round.confirmedDead;
   $('coop-controls').hidden = !running;
   if (!running) return;
   const pilot = lastLobbyPlayers.find(p => p.playerId === team.pilotId);
@@ -1685,12 +1685,12 @@ function flapInput() {
     // They used to flip the ready stamp, so the first player out — still
     // mashing after a crash — readied up for a rematch without meaning to.
     // Ready-up is deliberate: the buttons on the ready-up/results screens.
-    if (sim.state === PHASE.Dead) return;
+    if (round.confirmedDead) return;
     if (ws?.readyState !== WebSocket.OPEN || ws.bufferedAmount > 16384) return;
     const input = round.flap(performance.now());
     if (input) {
       send(input);
-      audio.quack();
+      if (sim.state === PHASE.Playing) audio.quack();
     }
     return;
   }
@@ -1710,7 +1710,7 @@ function flapInput() {
     if (solo.status === 'ready') solo.heardAt = now;
     solo.status = 'playing';
     send(input);
-    audio.quack();
+    if (sim.state === PHASE.Playing) audio.quack();
   }
 }
 
@@ -1848,28 +1848,30 @@ function loop(now) {
   if (playGameSounds && scoreSoundRun === sim && sim.score > lastScore) audio.scoreDing();
   scoreSoundRun = sim;
   lastScore = sim.score;
-  const awaitingSoloResult = solo?.status === 'playing' && sim.state === PHASE.Dead;
-  // Solo reconciliation replaces the impact coordinates, but one continuous
-  // fall should only play the bonk and start the rays once.
-  const impactEvent = sim.impact && (solo?.prediction?.soloFall ?? sim.impact);
+  const prediction = round ?? solo?.prediction;
+  const remoteFrame = round?.renderFrame(now);
+  const shared = round?.endurance ? ghosts.values().next().value : null;
+  const watchingCrew = shared && !round.controlsBird;
+  const showConfirmedDeath = prediction?.confirmedDead
+    && (!watchingCrew || (shared.deathFrame != null && remoteFrame >= shared.deathFrame));
+  const contact = watchingCrew && !showConfirmedDeath ? null : sim.impact;
+  const impactEvent = contact && prediction?.fall;
   if (lastImpactEvent !== impactEvent) {
     lastImpactEvent = impactEvent;
     impactAt = now;
-    if (playGameSounds && sim.impact?.pipeX != null) audio.pipeBonk();
+    if (playGameSounds && contact?.pipeX != null) audio.pipeBonk();
   }
   const impactAge = now - impactAt;
   const reducedMotion = !!motionPreference?.matches;
   const impactDuration = reducedMotion ? STILL_IMPACT_MS : IMPACT_MS;
-  const impact = impactAge < impactDuration ? sim.impact : null;
+  const impact = impactAge < impactDuration ? contact : null;
 
   let leader = null;
-  const watching = !!round && !round.endurance && (round.spectating || sim.state === PHASE.Dead);
-  const remoteFrame = round?.renderFrame(now);
-  const shared = round?.endurance ? ghosts.values().next().value : null;
+  const watching = !!round && !round.endurance && (round.spectating || round.confirmedDead);
   let wing = !reducedMotion && sim.state === PHASE.Playing ? wingBeat(sim.frame, sim.flapFrame) : 0;
   sim.renderX = null;
-  if (shared && (!round.controlsBird || sim.state === PHASE.Dead)) {
-    const pose = ghostPosition(shared, remoteFrame);
+  if (watchingCrew) {
+    const pose = ghostPosition(shared, remoteFrame, sim.tuning);
     sim.renderX = pose.x;
     sim.renderY = pose.y;
     sim.renderAngle = pose.angle;
@@ -1877,11 +1879,14 @@ function loop(now) {
   }
 
   if (solo?.status === 'failed' || solo?.status === 'connecting') audio.setTrack('title');
-  else if ((sim.state === PHASE.Dead && !awaitingSoloResult) || round?.finished) audio.setTrack('dead');
+  else if (showConfirmedDeath || round?.finished) audio.setTrack('dead');
   else if (mp && !roundStarted) audio.setTrack('lobby');
   else audio.setGameplay(gameplayMusicLevel());
 
-  if (watching) {
+  if (sim.courseStopFrame != null) {
+    // Hold the last contact position for racers, crew and spectators alike.
+    camPan = sim.distance + W - viewW;
+  } else if (watching) {
     for (const g of ghosts.values()) {
       if (g.id === myPlayerId || g.dead) continue;
       if (!leader || g.score > leader.score) leader = g;
@@ -1915,7 +1920,7 @@ function loop(now) {
       : (leader ? `Spectating ${leader.name}…` : 'Spectating') + hint;
   }
   else if (solo?.status === 'connecting') overlay = 'Connecting to solo run…';
-  else if (round?.endurance && sim.state === PHASE.Dead) overlay = 'Team run ended';
+  else if (round?.endurance && showConfirmedDeath) overlay = 'Team run ended';
 
   $('btn-menu').hidden = searchingMatch || !soloResults.hidden || !$('readyup').hidden || !$('results').hidden;
   // The spectator's live-round control: the centered float. It stands in for

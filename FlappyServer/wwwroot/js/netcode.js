@@ -1,4 +1,4 @@
-import { Sim, PHASE, TICK, DT, COUNTDOWN, H, GROUND, BIRD_R, clampBirdAngle } from './sim.js';
+import { Sim, PHASE, TICK, COUNTDOWN, H, GROUND, BIRD_R, fallingPose } from './sim.js';
 
 // Keep in sync with Protocol.MultiplayerVersion (FlappyCore/Protocol.cs).
 export const MULTIPLAYER_VERSION = 8;
@@ -51,7 +51,7 @@ export class RoundPrediction {
     this.sim = new Sim(start.seed, { difficulty: soloDifficulty ?? 'easy', tuning: start.tuning, startYOffset: start.startYOffset });
     this.sim.multiplayer = !this.solo;
     this.sim.widePipeHistory = this.solo;
-    this.sim.predictOnly = this.solo && this.spectating;
+    this.sim.predictCollisions = this.controlsBird;
     this.sim.fixedDifficulty = this.endurance;
     this.sim.reset();
     this.sim.state = this.solo ? PHASE.Ready : PHASE.Countdown;
@@ -66,11 +66,13 @@ export class RoundPrediction {
     this.remoteFrame = null;
     this.remoteTime = null;
     this.finished = false;
+    this.resultAt = null;
     this.yOffset = 0;
     this.angleOffset = 0;
     this.visualTime = null;
     this.soloClockAt = null;
-    this.soloFall = null;
+    this.fall = null;
+    this.confirmedDead = false;
   }
 
   get controlsBird() {
@@ -78,7 +80,7 @@ export class RoundPrediction {
   }
 
   passTo(playerId) {
-    if (!this.endurance || !this.controlsBird || this.finished || this.sim.state === PHASE.Dead
+    if (!this.endurance || !this.controlsBird || this.finished || this.confirmedDead
       || playerId === this.playerId || !this.team.playerIds.includes(playerId)) return null;
     return { type: 'passControl', roundId: this.id, controlEpoch: this.team.controlEpoch, playerId };
   }
@@ -128,29 +130,33 @@ export class RoundPrediction {
   advance(now) {
     this.decayVisual(now);
     if (!this.finished) this.advanceTo(this.targetFrame(now));
-    if (this.solo) this.advanceSoloFall(now);
+    this.advanceFall(now);
   }
 
-  advanceSoloFall(now) {
+  advanceFall(now) {
     if (this.sim.state !== PHASE.Dead) {
-      this.soloFall = null;
+      this.fall = null;
       return;
     }
-    // Keep the course at the collision frame. Only the bird's pose advances
-    // while waiting for the server, using the same gravity as a confirmed fall.
     const pipeHit = this.sim.impact?.pipeX != null;
-    if (!this.soloFall || this.soloFall.pipeHit !== pipeHit)
-      this.soloFall = { startedAt: now, ticks: 0, pipeHit };
-    const fall = this.soloFall;
-    const target = Math.floor((now - fall.startedAt) * TICKS_PER_MS);
-    while (fall.ticks < target && this.sim.birdY < H - GROUND - BIRD_R) {
-      this.sim.fallAfterDeath();
-      fall.ticks++;
+    if (!this.fall || this.fall.pipeHit !== pipeHit)
+      this.fall = { startedAt: now, ticks: 0, pipeHit };
+    // Confirmed multiplayer checkpoints already include gravity after death.
+    // While predicting, or after a solo result, start from the contact pose.
+    const multiplayerDeath = this.confirmedDead && !this.solo;
+    if (multiplayerDeath && !this.finished) return;
+    const fall = this.fall;
+    // The last MP pose already includes the fall up to the results snapshot.
+    const target = Math.floor((now - (multiplayerDeath ? this.resultAt : fall.startedAt)) * TICKS_PER_MS);
+    if (fall.ticks < target) {
+      this.sim.fallAfterDeath(target - fall.ticks);
+      fall.ticks = target;
     }
   }
 
   advanceTo(frame) {
-    while (this.sim.frame < frame && !(this.solo && this.sim.state === PHASE.Dead)) {
+    while (this.sim.frame < frame) {
+      if (this.sim.state === PHASE.Dead && (this.solo || !this.confirmedDead)) break;
       this.applyInputs();
       this.sim.step();
     }
@@ -167,8 +173,9 @@ export class RoundPrediction {
   flap(now) {
     this.advance(now);
     const ready = this.solo && this.sim.state === PHASE.Ready;
+    const provisional = this.sim.state === PHASE.Dead && !this.confirmedDead;
     if (this.finished || !this.controlsBird || this.pending.length >= MAX_PENDING_INPUTS
-      || (!ready && this.sim.state !== PHASE.Playing)
+      || (!ready && !provisional && this.sim.state !== PHASE.Playing)
       || (this.solo && this.timeline(now) > this.targetFrame(now))
       || (!this.solo && (this.clockFrame < COUNTDOWN
         || this.clockFrame - this.checkpointFrame >= MAX_PREDICTION_TICKS))) return null;
@@ -176,7 +183,9 @@ export class RoundPrediction {
     while (this.recentFlaps.length && now - this.recentFlaps[0] >= 1000) this.recentFlaps.shift();
     if (this.recentFlaps.length >= 18) return null;
     this.recentFlaps.push(now);
-    const input = { type: 'flap', roundId: this.id, seq: this.nextSeq++, frame: this.sim.frame };
+    // Keep the tap at its actual tick if the server later overturns the hit.
+    const frame = provisional ? this.targetFrame(now) : this.sim.frame;
+    const input = { type: 'flap', roundId: this.id, seq: this.nextSeq++, frame };
     if (this.endurance) input.controlEpoch = this.team.controlEpoch;
     if (ready) this.soloClockAt = now;
     this.pending.push(input);
@@ -198,7 +207,8 @@ export class RoundPrediction {
     this.advance(now);
     const previousFrame = sim.frame;
     const wasFlying = sim.state === PHASE.Playing;
-    const wasFalling = sim.state === PHASE.Dead && !this.solo && !this.endurance;
+    const wasFalling = sim.state === PHASE.Dead && !this.solo && this.controlsBird;
+    const predictedFall = wasFalling && !this.confirmedDead;
     const visibleY = sim.birdY + this.yOffset;
     const visibleAngle = sim.birdAngle + this.angleOffset;
 
@@ -208,16 +218,18 @@ export class RoundPrediction {
     if (this.solo) {
       if (this.spectating) this.soloClockAt = now;
       this.soloLevel = Math.floor(state.course.spawned / sim.tuning.pipesPerLevel);
-      // Discard a provisional collision and replay from the server's pose.
-      sim.deathWorldX = null;
-      sim.impact = null;
     }
+    sim.deathWorldX = null;
+    sim.impact = null;
     if (epoch !== previousEpoch) {
       this.pending = [];
       this.recentFlaps = [];
       this.nextSeq = 1;
     }
     this.team = state.team ?? null;
+    sim.predictCollisions = this.controlsBird;
+    this.confirmedDead = own?.deathFrame != null;
+    sim.courseStopFrame = state.courseStopFrame ?? null;
     sim.restoreCourse(state.frame, state.course);
     sim.state = !this.solo && state.frame < COUNTDOWN ? PHASE.Countdown : PHASE.Playing;
     if (own) {
@@ -229,7 +241,7 @@ export class RoundPrediction {
       if (own.deathFrame != null) {
         sim.state = PHASE.Dead;
         sim.deathWorldX = own.x;
-        sim.impact ??= own.impact ?? null;
+        sim.impact = own.impact ?? null;
       }
     }
     this.pending = !own || own.deathFrame != null || final
@@ -237,20 +249,20 @@ export class RoundPrediction {
     this.applied = 0;
     if (final) {
       this.finished = true;
+      this.resultAt = now;
+      // A delayed result can arrive after we have already shown later fall ticks.
+      if (wasFalling && !predictedFall && this.confirmedDead && previousFrame > state.frame)
+        sim.fallAfterDeath(previousFrame - state.frame);
     } else {
       this.advanceTo(Math.max(previousFrame, this.targetFrame(now)));
     }
-    if (this.solo) {
-      // The restored pose is back at contact if replay still ends in a hit.
-      // Reapply elapsed fall time so checkpoints and confirmation don't rewind it.
-      if (this.soloFall) this.soloFall.ticks = 0;
-      this.advanceSoloFall(now);
-    }
+    if (this.fall) this.fall.ticks = 0;
+    this.advanceFall(now);
 
     const smoothPose = (wasFlying && sim.state === PHASE.Playing && (!this.spectating || this.solo))
       || (wasFalling && sim.state === PHASE.Dead && !final && sim.birdY < H - GROUND - BIRD_R);
-    if (smoothPose
-      && Math.abs(previousFrame - sim.frame) <= Math.ceil(2 * SNAPSHOT_MS * TICKS_PER_MS)) {
+    if (smoothPose && ((predictedFall && this.confirmedDead)
+      || Math.abs(previousFrame - sim.frame) <= Math.ceil(2 * SNAPSHOT_MS * TICKS_PER_MS))) {
       this.yOffset = Math.max(-60, Math.min(60, visibleY - sim.birdY));
       this.angleOffset = Math.max(-0.45, Math.min(0.45, visibleAngle - sim.birdAngle));
     } else {
@@ -301,15 +313,10 @@ export function ghostPosition(ghost, frame, tuning) {
   const oldest = buf[0];
   const newest = buf.at(-1);
   if (frame > newest.frame && newest.deathFrame != null && tuning && Number.isFinite(newest.v)) {
-    const ticks = Math.min(frame - newest.frame, SNAPSHOT_MS * TICKS_PER_MS);
-    const floor = H - GROUND - BIRD_R;
-    let { y, v } = newest;
-    for (let remaining = ticks; remaining > 0 && y < floor; remaining--) {
-      const dt = Math.min(remaining, 1) * DT;
-      v = Math.min(tuning.maxFallSpeed, v + tuning.gravity * dt);
-      y += v * dt;
-    }
-    return { x: newest.x, y: Math.min(floor, y), angle: y >= floor ? 0 : clampBirdAngle(v / 400), dead: true };
+    // A confirmed dead bird cannot flap again. Its fall remains deterministic
+    // even if the next network snapshot takes longer than one interval.
+    const pose = fallingPose(newest.y, newest.v, tuning, frame - newest.frame);
+    return { x: newest.x, y: pose.y, angle: pose.angle, dead: true };
   }
   if (frame <= oldest.frame || buf.length === 1)
     return { x: oldest.x, y: oldest.y, angle: oldest.angle, dead: oldest.deathFrame != null };
