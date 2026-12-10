@@ -40,6 +40,7 @@ internal static class MediumAuditTests
 
     internal static async Task Database(string connection, Action<bool, string> check)
     {
+        string[] themeOrder = [];
         using (var storage = new GameDatabase(connection))
         {
             using var stats = new Stats(new RelationalStore(storage, "Stats"));
@@ -92,6 +93,26 @@ internal static class MediumAuditTests
                 "expiry removes old guest identities and preferences together and preserves accounts");
 
             (await admin.PutAsJsonAsync("/api/admin/store/golden-hour", new { expectedPrice = 550, price = 52 })).EnsureSuccessStatusCode();
+            var themes = accounts.Catalog.Where(i => i.Slot == "theme").Select(i => i.Id).ToArray();
+            themeOrder = themes.Reverse().ToArray();
+            var storeEdit = new
+            {
+                prices = new { winter = new { expectedPrice = 800, price = 40 } },
+                orders = new { themes = new { expected = themes, itemIds = themeOrder } }
+            };
+            storage.Read(db => db.Database.ExecuteSqlRaw("""
+                ALTER TABLE flappy_store_order ADD CONSTRAINT fail_store_order CHECK ("Category" <> 'themes') NOT VALID
+                """));
+            try
+            {
+                var result = await admin.PatchAsJsonAsync("/api/admin/store", storeEdit);
+                check(result.StatusCode == HttpStatusCode.ServiceUnavailable &&
+                    accounts.Catalog.Where(i => i.Slot == "theme").Select(i => i.Id).SequenceEqual(themes) &&
+                    accounts.Catalog.Single(i => i.Id == "winter").Price == 800,
+                    "a failed order write rolls back the combined Store save");
+            }
+            finally { storage.Read(db => db.Database.ExecuteSqlRaw("ALTER TABLE flappy_store_order DROP CONSTRAINT fail_store_order")); }
+            (await admin.PatchAsJsonAsync("/api/admin/store", storeEdit)).EnsureSuccessStatusCode();
             (await admin.PostAsJsonAsync("/api/admin/admins", new { name = "AuditTarget" })).EnsureSuccessStatusCode();
             (await admin.PutAsJsonAsync("/api/admin/users", new { name = "AuditTarget", grantAdmin = false, revokeAdmin = true, accessories = 0 })).EnsureSuccessStatusCode();
             (await admin.PostAsJsonAsync("/api/admin/users/ban", new { name = "AuditTarget", banned = true })).EnsureSuccessStatusCode();
@@ -120,9 +141,15 @@ internal static class MediumAuditTests
         }
         using var reopened = new GameDatabase(connection);
         var entries = new AdminAudit(reopened).Page(null).Where(e => e.Actor == "AuditOperator").ToArray();
-        check(new Accounts(new RelationalStore(reopened, "Accounts")).Catalog.Single(i => i.Id == "golden-hour").Price == 52 &&
+        var catalog = new Accounts(new RelationalStore(reopened, "Accounts")).Catalog;
+        check(catalog.Single(i => i.Id == "golden-hour").Price == 52 &&
             entries.Any(e => e.Target == "Golden Hour" && e.Fields == "Price: 550 -> 52 coins" && e.Result == "Succeeded"),
             "PostgreSQL restores the saved Store price and matching admin audit record after restart");
+        check(catalog.Where(i => i.Slot == "theme").Select(i => i.Id).SequenceEqual(themeOrder) &&
+            catalog.Single(i => i.Id == "winter").Price == 40 &&
+            entries.Any(e => e.Action == "PATCH /api/admin/store" && e.Result == "Succeeded" &&
+                e.Fields.Contains("Themes order") && e.Fields.Contains("Winter: 800 -> 40 coins")),
+            "PostgreSQL restores the saved Store order, price and matching audit record after restart");
         check(entries.Count(e => e.Target == "AuditTarget" && e.Result == "Succeeded") == 3 &&
             entries.Any(e => e.Action.Contains("chat/delete") && e.Result != "Succeeded") &&
             entries.Any(e => e.Fields.Contains("revokeAdmin", StringComparison.OrdinalIgnoreCase)),

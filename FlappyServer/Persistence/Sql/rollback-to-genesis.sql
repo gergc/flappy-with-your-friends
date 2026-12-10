@@ -1,4 +1,12 @@
 ﻿START TRANSACTION;
+DROP TABLE flappy_store_order;
+
+DELETE FROM "__EFMigrationsHistory"
+WHERE "MigrationId" = '20261210052729_StoreOrder';
+
+COMMIT;
+
+START TRANSACTION;
 DROP TABLE flappy_store_prices;
 
 DELETE FROM "__EFMigrationsHistory"

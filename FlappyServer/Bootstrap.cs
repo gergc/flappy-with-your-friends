@@ -277,17 +277,18 @@ public static class Bootstrap
         async Task<IResult> SaveStore(HttpContext ctx, string? id)
         {
             if (RequireAdmin(ctx, accounts) is { } denied) return denied;
-            Dictionary<string, PriceEdit?>? submitted;
+            StoreEdit? submitted;
             try
             {
-                submitted = id == null ? await ctx.Request.ReadFromJsonAsync<Dictionary<string, PriceEdit?>>()
-                    : new() { [id] = await ctx.Request.ReadFromJsonAsync<PriceEdit>() };
+                submitted = HttpMethods.IsPatch(ctx.Request.Method)
+                    ? await ctx.Request.ReadFromJsonAsync<StoreEdit>()
+                    : new StoreEdit(id == null ? await ctx.Request.ReadFromJsonAsync<Dictionary<string, PriceEdit?>>()
+                        : new() { [id] = await ctx.Request.ReadFromJsonAsync<PriceEdit>() }, null);
             }
-            catch (JsonException) { return Results.BadRequest(new { error = "Enter whole coin prices." }); }
+            catch (JsonException) { return Results.BadRequest(new { error = "Invalid Store changes." }); }
             catch (InvalidOperationException) { return Results.BadRequest(); }
-            if (submitted == null || submitted.Count == 0) return Results.BadRequest();
             var edits = new Dictionary<string, (int Previous, int Price)>();
-            foreach (var (key, edit) in submitted)
+            foreach (var (key, edit) in submitted?.Prices ?? [])
             {
                 if (Customization.Find(key) is not { IsStoreItem: true })
                     return Results.NotFound(new { error = "Choose an item from the coin store." });
@@ -295,12 +296,24 @@ public static class Bootstrap
                     return Results.BadRequest(new { error = "Enter a whole coin price from 0 through 2,147,483,647." });
                 edits.Add(key, (previous, price));
             }
+            var orders = new Dictionary<string, (string[] Previous, string[] ItemIds)>();
+            foreach (var (category, order) in submitted?.Orders ?? [])
+            {
+                var items = Customization.Items.Where(i => Customization.StoreCategory(i) == category)
+                    .Select(i => i.Id).ToHashSet();
+                if (items.Count == 0 || order?.ItemIds is not { } ids || order.Expected is not { } expected
+                    || ids.Length != items.Count || !items.SetEquals(ids))
+                    return Results.BadRequest(new { error = "Include each item in the category exactly once." });
+                orders.Add(category, (expected, ids));
+            }
+            if (edits.Count == 0 && orders.Count == 0) return Results.BadRequest();
             if (ctx.Items["audit-entry"] is not AdminAuditEntry auditEntry) return Results.StatusCode(StatusCodes.Status403Forbidden);
-            if (!accounts.TrySetStorePrices(edits, auditEntry))
-                return Results.Conflict(new { error = "Another admin changed a price. Reopen Store to review the current prices." });
+            if (accounts.SaveStore(edits, orders, auditEntry) is { } conflict)
+                return Results.Conflict(new { error = $"Another admin changed {conflict}. Reopen Store to review the current catalog." });
             ctx.Items["audit-committed"] = true;
             return id == null ? Results.NoContent() : Results.Ok(new { price = edits[id].Price });
         }
+        app.MapPatch("/api/admin/store", (Func<HttpContext, Task<IResult>>)(ctx => SaveStore(ctx, null)));
         app.MapPut("/api/admin/store", (Func<HttpContext, Task<IResult>>)(ctx => SaveStore(ctx, null)));
         app.MapPut("/api/admin/store/{id}", (HttpContext ctx, string id) => SaveStore(ctx, id));
 
@@ -1111,6 +1124,8 @@ public static class Bootstrap
     private sealed record SkinPost(string? Skin);
     private sealed record CustomizationPost(string? Item, string? Action, int? ExpectedPrice = null);
     private sealed record PriceEdit(int? Price, int? ExpectedPrice);
+    private sealed record StoreOrderEdit(string[]? Expected, string[]? ItemIds);
+    private sealed record StoreEdit(Dictionary<string, PriceEdit?>? Prices, Dictionary<string, StoreOrderEdit?>? Orders);
     private sealed record AdminPost(string? Name);
     private sealed record UserEdit(string? Name, bool GrantAdmin, BirdAccessory? Accessories, long? Xp = null, string? NewName = null, Customization.AdminEdit? Appearance = null, int? Rating = null, Dictionary<string, int?>? Scores = null, bool RevokeAdmin = false);
     private sealed record RatingEdit(string? Name, double? Rating);

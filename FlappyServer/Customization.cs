@@ -49,4 +49,13 @@ public static class Customization
     }
 
     public static Item? Find(string? id) => Items.FirstOrDefault(item => item.Id == id);
+
+    internal static string StoreCategory(Item item) => item.Slot == "theme" ? "themes" : "accessories";
+
+    internal static Item[] OrderStoreItems(IEnumerable<Item> items, IReadOnlyDictionary<string, string[]> orders) =>
+        items.OrderBy(item => item.Slot == "theme").ThenBy(item =>
+        {
+            var index = orders.TryGetValue(StoreCategory(item), out var ids) ? Array.IndexOf(ids, item.Id) : -1;
+            return index < 0 ? int.MaxValue : index;
+        }).ToArray();
 }

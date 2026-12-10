@@ -72,6 +72,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   }
 
   const auditActions = {
+    'PATCH /api/admin/store': 'Edit store catalog',
     'PUT /api/admin/store': 'Edit store prices',
     'PUT /api/admin/store/{id}': 'Edit store price',
     'PUT /api/admin/users': 'Edit player', 'POST /api/admin/admins': 'Grant admin',
@@ -111,13 +112,70 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
 
   const storeForm = $('store-form');
   const storeSave = $('store-save');
+  const storeItems = $('store-items');
+  let savedStoreOrders = {};
   let storeVisit = 0;
   let storeWrite;
   function changedPrices() {
     return Array.from(storeForm.querySelectorAll('input')).filter(input => input.valueAsNumber !== Number(input.defaultValue));
   }
+  function changedOrders() {
+    const changes = {};
+    for (const group of storeItems.querySelectorAll('[data-store-category]')) {
+      const category = group.dataset.storeCategory;
+      const expected = savedStoreOrders[category];
+      const itemIds = Array.from(group.children, row => row.dataset.item);
+      if (itemIds.some((id, index) => id !== expected[index])) changes[category] = { expected, itemIds };
+    }
+    return changes;
+  }
   function updateStoreSave() {
-    storeSave.disabled = !!storeWrite || !changedPrices().length || !storeForm.checkValidity();
+    const changed = changedPrices().length || Object.keys(changedOrders()).length;
+    storeSave.disabled = !!storeWrite || !changed || !storeForm.checkValidity();
+  }
+  function updateMoveButtons(group) {
+    for (const row of group.children) {
+      row.querySelector('.store-move-up').disabled = !row.previousElementSibling;
+      row.querySelector('.store-move-down').disabled = !row.nextElementSibling;
+    }
+  }
+  function storeRow(item, group) {
+    const row = document.createElement('div');
+    row.className = 'store-item';
+    row.dataset.item = item.id;
+    const label = document.createElement(item.isStoreItem ? 'label' : 'span');
+    label.className = 'admin-control';
+    label.textContent = item.name + (item.isStoreItem ? ' (coins)' : ' (free)');
+    if (item.isStoreItem) {
+      const input = document.createElement('input');
+      Object.assign(input, { type: 'number', min: '0', max: '2147483647', step: '1', required: true,
+        name: item.id, defaultValue: item.price });
+      label.append(input);
+    }
+    const actions = document.createElement('div');
+    actions.className = 'store-move';
+    for (const [direction, symbol] of [['up', '↑'], ['down', '↓']]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'admin-button store-move-' + direction;
+      button.textContent = symbol;
+      button.title = `Move ${item.name} ${direction}`;
+      button.setAttribute('aria-label', button.title);
+      button.onclick = () => {
+        const up = direction === 'up';
+        const neighbor = up ? row.previousElementSibling : row.nextElementSibling;
+        if (!neighbor) return;
+        group.insertBefore(row, up ? neighbor : neighbor.nextElementSibling);
+        updateMoveButtons(group);
+        const focusTarget = button.disabled ? actions.querySelector('button:enabled') : button;
+        focusTarget?.focus({ preventScroll: true });
+        status('');
+        updateStoreSave();
+      };
+      actions.append(button);
+    }
+    row.append(label, actions);
+    return row;
   }
   storeForm.oninput = updateStoreSave;
   storeForm.onsubmit = async event => {
@@ -125,16 +183,20 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     if (storeSave.disabled) return;
     const visit = storeVisit;
     const changed = changedPrices();
-    const edits = Object.fromEntries(changed.map(input =>
+    const prices = Object.fromEntries(changed.map(input =>
       [input.name, { price: input.valueAsNumber, expectedPrice: Number(input.defaultValue) }]));
+    const orders = changedOrders();
     storeSave.disabled = true;
     storeForm.inert = true;
     status('');
     try {
-      storeWrite = adminRequest('/api/admin/store', { method: 'PUT', headers: jsonHeaders, body: JSON.stringify(edits) });
+      storeWrite = adminRequest('/api/admin/store', { method: 'PATCH', headers: jsonHeaders, body: JSON.stringify({ prices, orders }) });
       await storeWrite;
-      for (const input of changed) input.defaultValue = input.value;
-      if (visit === storeVisit && !$('admin-store').hidden) status('Store prices saved.');
+      if (visit === storeVisit) {
+        for (const input of changed) input.defaultValue = input.value;
+        for (const [category, order] of Object.entries(orders)) savedStoreOrders[category] = order.itemIds;
+        if (!$('admin-store').hidden) status('Store changes saved.');
+      }
     } catch (error) {
       if (visit === storeVisit && !$('admin-store').hidden) status(error.message);
     } finally {
@@ -147,29 +209,26 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     openPanel('store');
     const visit = ++storeVisit;
     const active = () => visit === storeVisit && !$('admin-store').hidden;
-    const list = $('store-prices');
-    list.replaceChildren();
+    storeItems.replaceChildren();
+    savedStoreOrders = {};
     storeSave.disabled = true;
     try {
       if (storeWrite) await storeWrite.catch(() => {});
       const { items } = await adminRequest('/api/customization', { cache: 'no-store' });
       if (!active()) return;
-      for (const [title, isTheme] of [['Accessories', false], ['Themes', true]]) {
+      for (const [category, title] of [['accessories', 'Accessories'], ['themes', 'Themes']]) {
         const group = document.createElement('fieldset');
         const legend = document.createElement('legend');
         legend.textContent = title;
-        group.append(legend);
-        for (const item of items.filter(i => i.isStoreItem && (i.slot === 'theme') === isTheme)) {
-          const label = document.createElement('label');
-          label.className = 'admin-control';
-          label.textContent = item.name + ' (coins)';
-          const input = document.createElement('input');
-          Object.assign(input, { type: 'number', min: '0', max: '2147483647', step: '1', required: true,
-            name: item.id, defaultValue: item.price });
-          label.append(input);
-          group.append(label);
-        }
-        list.append(group);
+        const rows = document.createElement('div');
+        rows.className = 'store-item-list';
+        rows.dataset.storeCategory = category;
+        const categoryItems = items.filter(i => (i.slot === 'theme') === (category === 'themes'));
+        savedStoreOrders[category] = categoryItems.map(item => item.id);
+        rows.append(...categoryItems.map(item => storeRow(item, rows)));
+        updateMoveButtons(rows);
+        group.append(legend, rows);
+        storeItems.append(group);
       }
     } catch (error) { if (active()) status(error.message); }
   };

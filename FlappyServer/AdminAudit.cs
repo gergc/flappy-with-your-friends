@@ -52,7 +52,10 @@ internal sealed class AdminAudit(GameDatabase? database)
                 return (item?.Name ?? "Unknown item", $"Price: {Amount(data, "expectedPrice")} -> {Amount(data, "price")} coins");
             }
             if ((ctx.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText == "/api/admin/store")
+            {
+                if (HttpMethods.IsPatch(ctx.Request.Method)) return ("Store", "");
                 return ("Store", string.Join(", ", Customization.Items.Where(i => i.IsStoreItem && json.RootElement.TryGetProperty(i.Id, out _)).Select(i => i.Name)));
+            }
             var fields = new List<string>();
             foreach (var pair in json.RootElement.EnumerateObject())
             {

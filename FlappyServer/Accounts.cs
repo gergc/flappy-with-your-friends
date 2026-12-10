@@ -123,8 +123,10 @@ public class Accounts
     {
         _store = store;
         var overrides = Database?.Read(db => db.Set<StorePrice>().ToDictionary(row => row.ItemId, row => row.Price));
-        _catalog = Customization.Items.Select(item => item.IsStoreItem && overrides?.TryGetValue(item.Id, out var price) == true
-            ? item with { Price = price } : item).ToArray();
+        var orders = Database?.Read(db => db.Set<StoreOrder>().ToDictionary(row => row.Category, row => row.ItemIds)) ?? [];
+        var pricedItems = Customization.Items.Select(item => item.IsStoreItem && overrides?.TryGetValue(item.Id, out var price) == true
+            ? item with { Price = price } : item);
+        _catalog = Customization.OrderStoreItems(pricedItems, orders);
         Load();
         _store.CompleteImport(() => JsonSerializer.Serialize(_accounts.Values.ToList()));
     }
@@ -628,39 +630,60 @@ public class Accounts
     private volatile Customization.Item[] _catalog;
     internal IReadOnlyList<Customization.Item> Catalog => _catalog;
 
-    internal bool TrySetStorePrices(Dictionary<string, (int Previous, int Price)> edits, AdminAuditEntry entry)
+    internal string? SaveStore(Dictionary<string, (int Previous, int Price)> prices,
+        Dictionary<string, (string[] Previous, string[] ItemIds)> orders, AdminAuditEntry entry)
     {
         lock (_lock)
         {
-            var items = _catalog.Where(i => edits.ContainsKey(i.Id)).ToArray();
-            if (items.Any(i => i.Price != edits[i.Id].Previous)) return false;
-            var target = items.Length == 1 ? items[0].Name : "Store";
-            var fields = string.Join(", ", items.Select(i =>
-                $"{(items.Length == 1 ? "Price" : i.Name)}: {i.Price} -> {edits[i.Id].Price} coins"));
+            var items = _catalog.Where(i => prices.ContainsKey(i.Id)).ToArray();
+            if (items.Any(i => i.Price != prices[i.Id].Previous)) return "a price";
+            foreach (var (category, order) in orders)
+                if (!_catalog.Where(i => Customization.StoreCategory(i) == category).Select(i => i.Id).SequenceEqual(order.Previous))
+                    return "the item order";
+
+            var singlePrice = items.Length == 1 && orders.Count == 0;
+            var target = singlePrice ? items[0].Name : "Store";
+            var fields = items.Select(i => $"{(singlePrice ? "Price" : i.Name)}: {i.Price} -> {prices[i.Id].Price} coins").ToList();
+            foreach (var (category, order) in orders)
+            {
+                var label = category == "themes" ? "Themes" : "Accessories";
+                fields.Add($"{label} order: {ItemNames(order.Previous)} -> {ItemNames(order.ItemIds)}");
+            }
+            var summary = string.Join(", ", fields);
             if (Database is { } database) database.Read(db =>
             {
                 foreach (var item in items)
                 {
-                    var price = edits[item.Id].Price;
+                    var price = prices[item.Id].Price;
                     var row = db.Set<StorePrice>().Find(item.Id);
                     if (row == null) db.Add(new StorePrice { ItemId = item.Id, Price = price });
                     else row.Price = price;
                 }
+                foreach (var (category, order) in orders)
+                {
+                    var row = db.Set<StoreOrder>().Find(category);
+                    if (row == null) db.Add(new StoreOrder { Category = category, ItemIds = order.ItemIds });
+                    else row.ItemIds = order.ItemIds;
+                }
                 var log = db.Set<AdminAuditEntry>().Find(entry.Id) ?? throw new IOException("Missing store audit entry.");
                 log.Target = target;
-                log.Fields = fields;
+                log.Fields = summary;
                 log.Result = "Succeeded";
                 return db.SaveChanges();
             });
             else
             {
-                entry.Fields = fields;
+                entry.Fields = summary;
                 Audit.Finish(entry, "Succeeded", target);
             }
-            _catalog = _catalog.Select(i => edits.TryGetValue(i.Id, out var edit) ? i with { Price = edit.Price } : i).ToArray();
-            return true;
+            var pricedItems = _catalog.Select(i => prices.TryGetValue(i.Id, out var edit) ? i with { Price = edit.Price } : i);
+            _catalog = Customization.OrderStoreItems(pricedItems, orders.ToDictionary(pair => pair.Key, pair => pair.Value.ItemIds));
+            return null;
         }
     }
+
+    private static string ItemNames(IEnumerable<string> ids) =>
+        string.Join(", ", ids.Select(id => Customization.Find(id)!.Name));
 
     public (Wallet? Wallet, string? Error) ChangeCustomization(string name, string? id, string? action, int? expectedPrice = null)
     {

@@ -78,6 +78,8 @@ Guest enrollment allows 20 new devices per source and 120 overall per minute, up
 
 The Store Prices migration adds `flappy_store_prices`. Grant the runtime login SELECT, INSERT and UPDATE on this table. Rows override the built-in coin prices. Rolling back this migration restores catalog defaults and preserves player inventories and the audit history.
 
+The Store Order migration adds `flappy_store_order`. Grant the runtime login SELECT, INSERT and UPDATE on this table. Rolling back this migration restores the default display order for accessories and themes.
+
 The admin Audit Log lists privileged edits newest first. A pending entry means the action began and its outcome has not been confirmed. Grant the runtime login SELECT, INSERT and UPDATE on flappy_admin_audit and USAGE on its identity sequence. Secrets and release-note bodies are excluded. Rolling this migration back removes audit history, guest activity dates, and stable crew identity mappings. Retain the migrated database when rolling back after admitting players.
 
 Crew records keep a stable account identity across renames. Verified roster names follow the account. Legacy rosters that stored only display text remain historical and confer no account badge. New account passwords accept 15–128 UTF-16 code units. Existing password hashes remain valid.

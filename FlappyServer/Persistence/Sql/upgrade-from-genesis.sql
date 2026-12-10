@@ -88,3 +88,15 @@ INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
 VALUES ('20261210033243_StorePrices', '10.0.16');
 
 COMMIT;
+
+START TRANSACTION;
+CREATE TABLE flappy_store_order (
+    "Category" text NOT NULL,
+    "ItemIds" text[] NOT NULL,
+    CONSTRAINT "PK_flappy_store_order" PRIMARY KEY ("Category")
+);
+
+INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+VALUES ('20261210052729_StoreOrder', '10.0.16');
+
+COMMIT;

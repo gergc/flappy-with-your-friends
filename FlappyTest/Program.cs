@@ -2023,6 +2023,42 @@ await UnrankedLobbyTests.Check(Check);
             "claiming a zero-coin item preserves ownership when its price rises");
         Check(accounts.Audit.Page(null).Any(e => e.Actor == "Storekeeper" && e.Target == "Berry Beanie" &&
             e.Result == "Succeeded" && e.Fields == "Price: 450 -> 6 coins"), "store audit records the admin, item and committed price change");
+
+        var accessories = accounts.Catalog.Where(i => i.Slot != "theme").Select(i => i.Id).ToArray();
+        var themes = accounts.Catalog.Where(i => i.Slot == "theme").Select(i => i.Id).ToArray();
+        var reorderedThemes = themes.Reverse().ToArray();
+        var orderEdit = new
+        {
+            prices = new Dictionary<string, object> { ["berry-beanie"] = new { expectedPrice = 6, price = 12 } },
+            orders = new { themes = new { expected = themes, itemIds = reorderedThemes } }
+        };
+        const string store = "/api/admin/store";
+        Check((await http.PatchAsJsonAsync(store, orderEdit)).StatusCode == HttpStatusCode.Forbidden,
+            "only admins can change Store order");
+        var duplicate = reorderedThemes.ToArray();
+        duplicate[0] = duplicate[1];
+        Check((await operatorHttp.PatchAsJsonAsync(store, orderEdit with
+        {
+            orders = new { themes = new { expected = themes, itemIds = duplicate } }
+        })).StatusCode == HttpStatusCode.BadRequest && accounts.Catalog.Single(i => i.Id == "berry-beanie").Price == 6,
+            "an invalid order rejects the price edit in the same save");
+        (await operatorHttp.PatchAsJsonAsync(store, orderEdit)).EnsureSuccessStatusCode();
+        using var orderedShop = JsonDocument.Parse(await http.GetStringAsync("/api/customization"));
+        Check(orderedShop.RootElement.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetString())
+            .SequenceEqual(accessories.Concat(reorderedThemes)), "the public catalog follows the saved theme order, including Classic");
+        Check((await operatorHttp.PatchAsJsonAsync(store, orderEdit with
+        {
+            prices = new Dictionary<string, object> { ["berry-beanie"] = new { expectedPrice = 12, price = 13 } }
+        })).StatusCode == HttpStatusCode.Conflict && accounts.Catalog.Single(i => i.Id == "berry-beanie").Price == 12,
+            "a stale order rejects the price edit in the same save");
+        (await operatorHttp.PatchAsJsonAsync(store, new
+        {
+            orders = new { accessories = new { expected = accessories, itemIds = accessories.Reverse().ToArray() } }
+        })).EnsureSuccessStatusCode();
+        Check(accounts.Catalog.Select(i => i.Id).SequenceEqual(accessories.Reverse().Concat(reorderedThemes))
+            && accounts.Audit.Page(null).Any(e => e.Action == "PATCH /api/admin/store" && e.Result == "Succeeded" &&
+                e.Fields.Contains("Themes order") && e.Fields.Contains("Berry Beanie: 6 -> 12 coins")),
+            "an order-only save preserves the other category, and the audit records combined edits");
     }
 
     await app.StopAsync();

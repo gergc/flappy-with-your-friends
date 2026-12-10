@@ -665,15 +665,20 @@ button.stat-plate:disabled { cursor: default; }
   min-height: 38px; min-width: 0; max-width: 100%; padding: 6px 8px;
   border: 1px solid #668b91; border-radius: 7px; background: #fff; color: #143745; font: inherit;
 }
-#admin-gameplay-fields, #store-prices {
+#admin-gameplay-fields, #store-items {
   display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 245px), 1fr)); gap: 12px;
   margin-bottom: 14px;
 }
-#admin-gameplay-fields fieldset, #store-prices fieldset, .admin-accessories, .admin-scores {
+#admin-gameplay-fields fieldset, #store-items fieldset, .admin-accessories, .admin-scores {
   min-width: 0; display: grid; align-content: start; gap: 9px; padding: 9px 10px 10px;
   border: 1px solid #a0bdbe; border-radius: 9px;
 }
-#admin-gameplay-fields legend, #store-prices legend, .admin-accessories legend, .admin-scores legend { padding-inline: 4px; font-weight: 750; }
+#admin-gameplay-fields legend, #store-items legend, .admin-accessories legend, .admin-scores legend { padding-inline: 4px; font-weight: 750; }
+.store-item-list { display: grid; gap: 9px; }
+.store-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.store-item > span { align-self: center; }
+.store-move { display: flex; gap: 4px; }
+.store-move .admin-button { min-width: 38px; min-height: 38px; padding: 4px; }
 #admin-gameplay-form > .admin-actions {
   position: sticky; bottom: 0; z-index: 1; padding-block: 8px;
   border-top: 1px solid #a0bdbe; background: #f8fcfb;
