@@ -228,6 +228,15 @@ public sealed class Stats : IDisposable
         catch (OperationCanceledException) { /* disposed */ }
     }
 
+    internal void ForgetDevices(IEnumerable<string> expired)
+    {
+        foreach (var key in expired)
+        {
+            _users.TryRemove(key, out _);
+            _batches.Forget(key);
+        }
+    }
+
     internal object SyncRoot => _lock;
     internal void ReloadAfterRollback()
     {

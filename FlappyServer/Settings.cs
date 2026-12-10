@@ -1,6 +1,7 @@
 using FlappyServer.Persistence;
 using FlappyServer.Persistence.Entities;
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 
 namespace FlappyServer;
 
@@ -60,6 +61,8 @@ public class Settings
     /// gets fresh defaults.</summary>
     public Profile Get(string name)
     {
+        if (_store is RelationalStore rows)
+            return rows.Query(db => Find(db, name) is { } row ? FromRow(row) : new Profile());
         lock (_lock)
             return _byName.TryGetValue(name, out var p) ? Clone(p) : new Profile();
     }
@@ -71,14 +74,11 @@ public class Settings
         var saved = (profile ?? new Profile()).Clamped();
         lock (_lock)
         {
-            if (profile is not null && _byName.TryGetValue(name, out var previous))
-                saved.PreserveOtherFlapSounds(previous);
-            // Privacy changes use their own endpoint so audio/display saves
-            // from another browser cannot overwrite the account preference.
-            saved.HideRankedHistory = _byName.TryGetValue(name, out var current) && current.HideRankedHistory;
-            saved.ChangelogReadId = current?.ChangelogReadId ?? 0;
-            _byName[name] = saved;
-            Save();
+            var previous = Get(name);
+            saved.PreserveOtherFlapSounds(previous);
+            saved.HideRankedHistory = previous.HideRankedHistory;
+            saved.ChangelogReadId = previous.ChangelogReadId;
+            WriteProfile(name, saved);
         }
         return saved;
     }
@@ -91,10 +91,26 @@ public class Settings
         if (string.Equals(oldName, newName, StringComparison.OrdinalIgnoreCase)) return;
         lock (_lock)
         {
+            if (_store is RelationalStore rows)
+            {
+                rows.Save(db =>
+                {
+                    if (Find(db, oldName) is { } old)
+                    {
+                        if (Find(db, newName) == null) db.Add(ToRow(newName, FromRow(old)));
+                        db.Remove(old);
+                    }
+                    return () => { };
+                });
+                return;
+            }
             if (!_byName.TryGetValue(oldName, out var profile)) return;
+            var next = new Dictionary<string, Profile>(_byName, StringComparer.OrdinalIgnoreCase);
+            next.Remove(oldName);
+            next.TryAdd(newName, profile);
+            _store.Write(JsonSerializer.Serialize(next));
             _byName.Remove(oldName);
-            if (!_byName.ContainsKey(newName)) _byName[newName] = profile;
-            Save();
+            _byName.TryAdd(newName, profile);
         }
     }
 
@@ -121,10 +137,19 @@ public class Settings
 
     private void WriteProfile(string name, Profile updated)
     {
-        var next = new Dictionary<string, Profile>(_byName, StringComparer.OrdinalIgnoreCase) { [name] = updated };
         if (_store is RelationalStore rows)
-                WriteRows(rows, next);
-            else _store.Write(JsonSerializer.Serialize(next));
+        {
+            rows.Save(db =>
+            {
+                var row = Find(db, name);
+                if (row == null) db.Add(ToRow(name, updated));
+                else db.Entry(row).CurrentValues.SetValues(ToRow(row.Player, updated));
+                return () => { };
+            });
+            return;
+        }
+        var next = new Dictionary<string, Profile>(_byName, StringComparer.OrdinalIgnoreCase) { [name] = updated };
+        _store.Write(JsonSerializer.Serialize(next));
         _byName[name] = updated;
     }
 
@@ -141,20 +166,22 @@ public class Settings
         ChangelogReadId = p.ChangelogReadId,
     };
 
-    private static void WriteRows(RelationalStore rows, Dictionary<string, Profile> profiles) =>
-        rows.Save(db => rows.Settings.Stage(db, profiles.Select(e => new FlappySetting
-        {
-            Player = e.Key,
-            Music = e.Value.Music,
-            Sfx = e.Value.Sfx,
-            Fps = e.Value.Fps,
-            LiveScores = e.Value.LiveScores,
-            Muted = e.Value.Muted,
-            FlapSounds = e.Value.FlapSounds,
-            OtherFlapSounds = e.Value.OtherFlapSounds,
-            HideRankedHistory = e.Value.HideRankedHistory,
-            ChangelogReadId = e.Value.ChangelogReadId,
-        })));
+    private static FlappySetting? Find(FlappyDbContext db, string name) =>
+        db.FlappySettings.FirstOrDefault(row => row.Player.ToLower() == name.ToLower());
+
+    private static FlappySetting ToRow(string name, Profile p) => new()
+    {
+        Player = name, Music = p.Music, Sfx = p.Sfx, Fps = p.Fps, LiveScores = p.LiveScores,
+        Muted = p.Muted, FlapSounds = p.FlapSounds, OtherFlapSounds = p.OtherFlapSounds,
+        HideRankedHistory = p.HideRankedHistory, ChangelogReadId = p.ChangelogReadId
+    };
+
+    private static Profile FromRow(FlappySetting p) => new()
+    {
+        Music = p.Music, Sfx = p.Sfx, Fps = p.Fps, LiveScores = p.LiveScores,
+        Muted = p.Muted, FlapSounds = p.FlapSounds, OtherFlapSounds = p.OtherFlapSounds,
+        HideRankedHistory = p.HideRankedHistory, ChangelogReadId = p.ChangelogReadId ?? 0
+    };
 
     internal object SyncRoot => _lock;
     internal void ReloadAfterRollback()
@@ -168,23 +195,7 @@ public class Settings
     {
         try
         {
-            if (_store is RelationalStore rows)
-            {
-                foreach (var r in rows.Query(rows.Settings.Load))
-                    _byName.Add(r.Player, new Profile
-                    {
-                        Music = r.Music,
-                        Sfx = r.Sfx,
-                        Fps = r.Fps,
-                        LiveScores = r.LiveScores,
-                        Muted = r.Muted,
-                        FlapSounds = r.FlapSounds,
-                        OtherFlapSounds = r.OtherFlapSounds,
-                        HideRankedHistory = r.HideRankedHistory,
-                        ChangelogReadId = r.ChangelogReadId ?? 0,
-                    });
-                return;
-            }
+            if (_store is RelationalStore) return;
             if (_store.Read() is not { } snapshot) return;
             var map = JsonSerializer.Deserialize<Dictionary<string, Profile>>(snapshot);
             if (map is null) return;
@@ -197,14 +208,4 @@ public class Settings
         catch when (_store.IsFixture) { /* corrupt or unreadable fixture: start fresh rather than crash */ }
     }
 
-    private void Save()
-    {
-        try
-        {
-            if (_store is RelationalStore rows)
-                WriteRows(rows, _byName);
-            else _store.Write(JsonSerializer.Serialize(_byName));
-        }
-        catch { /* best effort — never crash the server over settings */ }
-    }
 }

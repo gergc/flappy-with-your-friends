@@ -66,6 +66,55 @@ public static class Bootstrap
         gameplay ??= new GameplaySettings();
         ratings ??= new Ratings();
         changelog ??= new Changelog();
+        var audit = accounts.Audit;
+        app.Use(async (ctx, next) =>
+        {
+            try { await next(); }
+            catch (Exception e) when (!ctx.Response.HasStarted && e is IOException or Microsoft.EntityFrameworkCore.DbUpdateException or Npgsql.NpgsqlException)
+            {
+                ServerLog.Error($"Storage request failed: {e.GetBaseException().Message}");
+                await Results.Problem("Could not save or load the requested data. Try again.", statusCode: 503).ExecuteAsync(ctx);
+            }
+        });
+        app.Use(async (ctx, next) =>
+        {
+            var route = (ctx.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText ?? "";
+            bool mutation = !HttpMethods.IsGet(ctx.Request.Method) && (route.StartsWith("/api/admin/", StringComparison.Ordinal)
+                || route is "/api/chat/delete" or "/api/chat/clear");
+            if (!mutation || ResolveAccountName(ctx, accounts) is not { } actor || !accounts.IsAdmin(actor))
+            {
+                await next();
+                return;
+            }
+            if (ctx.Request.ContentLength > 128 * 1024) { ctx.Response.StatusCode = 413; return; }
+            var (target, fields) = await AdminAudit.Describe(ctx);
+            if (route == "/api/admin/admins") fields = "Admin=true";
+            if (route.StartsWith("/api/chat/") && target.Length == 0) target = "Global chat";
+            if (route == "/api/admin/gameplay") target = "All modes";
+            var entry = audit.Begin(actor, ctx.Request.Method + " " + route, target, fields);
+            bool failed = false;
+            try
+            {
+                ctx.Response.OnStarting(() =>
+                {
+                    if (!failed) audit.Finish(entry, ctx.Response.StatusCode < 400 ? "Succeeded" : $"Rejected ({ctx.Response.StatusCode})", ctx.Items["audit-target"] as string);
+                    return Task.CompletedTask;
+                });
+                await next();
+            }
+            catch
+            {
+                failed = true;
+                audit.Finish(entry, "Failed");
+                throw;
+            }
+        });
+        app.MapGet("/api/admin/audit", (HttpContext ctx, long? before) =>
+        {
+            if (RequireAdmin(ctx, accounts) is { } denied) return denied;
+            var page = audit.Page(before);
+            return Results.Json(new { entries = page.Take(50), more = page.Count > 50 });
+        });
         app.Lifetime.ApplicationStopped.Register(stats.Dispose);
         var logLine = log ?? (msg => ServerLog.Info($"[flappy] {msg}"));
         var unranked = new UnrankedLobbies((mode, allowModeChanges) => new GameHub(logLine, leaderboard, accounts, records, stats,
@@ -154,8 +203,8 @@ public static class Bootstrap
             var presence = stats.OpenPresence(accountName is null ? null : ctx.Request.Cookies[Accounts.CookieName]);
             try
             {
-                if (ranked) await matchmaker.AcceptAsync(ws, accountName, () => watch?.Moderated == true, watch?.Closed ?? default);
-                else await unranked.AcceptAsync(ws, accountName, ctx.RequestAborted, Persistence.GuestPreferences.Key(ctx), watch?.Closed ?? default);
+                if (ranked) await matchmaker.AcceptAsync(ws, accountName, () => watch?.Moderated == true, watch?.Closed ?? default, ctx.RequestAborted);
+                else await unranked.AcceptAsync(ws, accountName, ctx.RequestAborted, accountName == null ? Persistence.GuestPreferences.ActiveKey(ctx, accounts.Database) : null, watch?.Closed ?? default);
             }
             finally { stats.ClosePresence(presence); }
         });
@@ -179,7 +228,7 @@ public static class Bootstrap
             using var disconnect = watch?.Closed.Register(socket.Abort);
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted, watch?.Closed ?? default);
             var presence = stats.OpenPresence(accountName is null ? null : ctx.Request.Cookies[Accounts.CookieName]);
-            try { await solo.PlayAsync(socket, accountName, lifetime.Token, Persistence.GuestPreferences.Key(ctx)); }
+            try { await solo.PlayAsync(socket, accountName, lifetime.Token, accountName == null ? Persistence.GuestPreferences.ActiveKey(ctx, accounts.Database) : null); }
             finally { stats.ClosePresence(presence); }
         });
         app.MapGet("/api/lobbies", (HttpContext ctx) =>
@@ -555,7 +604,12 @@ public static class Bootstrap
             var body = draft?.Body?.Trim();
             if (title is not { Length: > 0 and <= 100 } || body is not { Length: > 0 and <= 20000 })
                 return Results.BadRequest(new { error = "Enter a title (up to 100 characters) and notes (up to 20,000 characters)." });
-            if (id == null) return Results.Json(changelog.Publish(title, body), statusCode: 201);
+            if (id == null)
+            {
+                var entry = changelog.Publish(title, body);
+                ctx.Items["audit-target"] = entry.Id.ToString();
+                return Results.Json(entry, statusCode: 201);
+            }
             var (updated, conflict) = changelog.Edit(id.Value, title, body, draft!);
             if (conflict) return Results.Conflict(new { error = "Another admin edited this entry. Reload it before saving." });
             return updated == null ? Results.NotFound(new { error = "Changelog entry not found." }) : Results.Json(updated);
@@ -651,6 +705,8 @@ public static class Bootstrap
             if (watch == null) { ctx.Response.StatusCode = 403; return; }
             using var socket = await ctx.WebSockets.AcceptWebSocketAsync();
             using var disconnect = watch.Closed.Register(socket.Abort);
+            var observation = audit.Begin(account!, "Spectate", id!, "");
+            audit.Finish(observation, "Authorized");
             if (hub is not null) await hub.ObserveAsync(socket, account, ctx.RequestAborted);
             else await solo.ObserveAsync(socket, id, account, ctx.RequestAborted);
         });
@@ -683,12 +739,15 @@ public static class Bootstrap
                 if (original is null) return (null, null);
                 if (edit.RevokeAdmin && string.Equals(actor, original.Name, StringComparison.OrdinalIgnoreCase))
                     return (null, "Another admin must remove your admin access.");
+                if (edit.RevokeAdmin && accounts.IsLastActiveAdmin(original.Name))
+                    return (null, "Keep at least one active administrator.");
                 var name = original.Name;
                 if (rename)
                 {
                     var result = accounts.RenameUser(name, edit.NewName);
                     if (result.Profile == null) return result;
                     var next = result.Profile.Name;
+                    records.RenameMember(name, next);
                     leaderboard.Rename(name, next);
                     chat.RenameAuthor(name, next);
                     settings.Rename(name, next);
@@ -707,6 +766,7 @@ public static class Bootstrap
             Accounts.Profile? updated;
             // Use the rename lock order so a single save can change the name, scores and rating together.
             lock (leaderboard.SyncRoot)
+            lock (records.SyncRoot)
             lock (chat.SyncRoot)
             lock (settings.SyncRoot)
             lock (ratings.SyncRoot)
@@ -730,6 +790,7 @@ public static class Bootstrap
                     ratings.ReloadAfterRollback();
                     if (rename)
                     {
+                        records.ReloadAfterRollback();
                         chat.ReloadAfterRollback();
                         settings.ReloadAfterRollback();
                         stats.ReloadAfterRollback();

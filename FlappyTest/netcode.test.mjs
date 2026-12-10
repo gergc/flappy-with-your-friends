@@ -22,6 +22,17 @@ const at = frame => frame * 1000 / TICK + 0.01;
 const birdSkins = ['default', 'pigeon', 'robin', 'cardinal', 'raven', 'falcon', 'goose', 'hawk', 'eagle',
   'albatross', 'cassowary', 'ostrich', 'quetzalcoatlus'];
 
+test('fixed shifts accept both endpoints, one endpoint and impossible constraints', () => {
+  const sim = new Sim(17, { tuning: { ...new Sim(17).tuning, minGapShift: 90, maxGapShift: 90 } });
+  for (let i = 0; i < 16; i++) {
+    assert.ok([10, 190].includes(sim.sampleGapY(10, 190, 100)));
+    assert.equal(sim.sampleGapY(20, 190, 100), 190);
+    assert.equal(sim.sampleGapY(10, 175, 100), 10);
+    const fallback = sim.sampleGapY(50, 150, 100);
+    assert.ok(fallback >= 50 && fallback <= 150);
+  }
+});
+
 test('reused name elements show gold only for admins and render the name as text', () => {
   const classes = new Set();
   const name = { classList: { toggle(key, on) { if (on) classes.add(key); else classes.delete(key); } } };

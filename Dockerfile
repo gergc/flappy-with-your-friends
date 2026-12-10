@@ -14,6 +14,8 @@ RUN dotnet publish FlappyServer/FlappyServer.csproj -c Release -o /app --no-rest
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
 WORKDIR /app
 COPY --from=build /app .
+ARG APP_VERSION
+ENV APP_VERSION=$APP_VERSION
 ENV PORT=8080
 EXPOSE 8080
 ENTRYPOINT ["dotnet", "FlappyServer.dll"]

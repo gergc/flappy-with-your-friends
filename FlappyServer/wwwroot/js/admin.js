@@ -64,13 +64,47 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   function openPanel(panel) {
     ++searchId;
     if (panel === 'changelog') openChangelog();
-    for (const name of ['gameplay', 'users', 'online-users', 'games', 'changelog']) {
+    for (const name of ['gameplay', 'users', 'online-users', 'games', 'changelog', 'audit']) {
       $(`admin-${name}`).hidden = panel !== name;
       $(`btn-admin-${name}`).setAttribute('aria-pressed', String(panel === name));
     }
     status('');
   }
 
+  const auditActions = {
+    'PUT /api/admin/users': 'Edit player', 'POST /api/admin/admins': 'Grant admin',
+    'POST /api/admin/users/ban': 'Change ban', 'PUT /api/admin/users/rating': 'Edit Elo',
+    'PUT /api/admin/users/scores': 'Edit scores', 'POST /api/chat/delete': 'Delete chat message',
+    'POST /api/chat/clear': 'Clear chat', 'POST /api/admin/changelog': 'Publish changelog',
+    'PUT /api/admin/changelog/{id:long}': 'Edit changelog', 'DELETE /api/admin/changelog/{id:long}': 'Delete changelog',
+    'PUT /api/admin/gameplay': 'Import gameplay settings', 'PUT /api/admin/gameplay/{mode}': 'Edit gameplay settings'
+  };
+  let auditCursors = [null], lastAuditId, auditRequest = 0;
+  async function readAudit() {
+    const request = ++auditRequest;
+    const before = auditCursors.at(-1);
+    try {
+      const { entries, more } = await adminRequest('/api/admin/audit' + (before ? '?before=' + before : ''));
+      if (request !== auditRequest || $('admin-audit').hidden) return;
+      const rows = entries.map(entry => {
+        const row = document.createElement('tr');
+        for (const value of [new Date(entry.whenUtc).toLocaleString(), entry.actor, auditActions[entry.action] ?? entry.action, entry.target, entry.fields, entry.result]) {
+          const cell = row.insertCell();
+          cell.textContent = value || '—';
+        }
+        return row;
+      });
+      $('audit-entries').replaceChildren(...rows);
+      lastAuditId = entries.at(-1)?.id;
+      $('audit-newer').disabled = auditCursors.length === 1;
+      $('audit-older').disabled = !more;
+      status(rows.length ? '' : 'No admin actions recorded yet.');
+    } catch (error) { if (request === auditRequest && !$('admin-audit').hidden) status(error.message); }
+  }
+  $('btn-admin-audit').onclick = () => { openPanel('audit'); auditCursors = [null]; readAudit(); };
+  $('audit-refresh').onclick = () => { auditCursors = [null]; readAudit(); };
+  $('audit-older').onclick = () => { if (lastAuditId) { auditCursors.push(lastAuditId); lastAuditId = null; readAudit(); } };
+  $('audit-newer').onclick = () => { if (auditCursors.length > 1) { auditCursors.pop(); readAudit(); } };
   $('btn-admin-changelog').addEventListener('click', () => openPanel('changelog'));
 
   function renderSettings(values) {
@@ -242,6 +276,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     grantAdmin.disabled = user.admin && me?.().toLowerCase() === user.name.toLowerCase();
     $('admin-grant-label').textContent = 'Admin access';
     // Banning yourself is rejected server-side; don't even offer it.
+    banButton.disabled = false;
     banButton.hidden = me?.().toLowerCase() === user.name.toLowerCase();
     banButton.textContent = user.banned ? 'Unban user' : 'Ban user';
     for (const input of choices.querySelectorAll('input')) input.checked = Boolean(user.accessories & Number(input.value));
@@ -381,13 +416,17 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
         body: JSON.stringify({ name: user.name, banned: banning }),
       });
       user.banned = banning;
+      const listed = users.find(item => item.name === user.name);
+      if (listed) listed.banned = banning;
       const button = [...userList.querySelectorAll('button')].find(b => b.dataset.name === user.name);
       if (button) button.lastElementChild.textContent = userDetail(user);
+      if (selectedUser?.name !== user.name) return;
+      selectedUser.banned = banning;
       $('admin-edit-summary').textContent = `Level ${user.level} · ${user.xp.toLocaleString()} XP${user.banned ? ' · Banned' : ''}`;
       banButton.textContent = banning ? 'Unban user' : 'Ban user';
       status(banning ? `${user.name} is banned.` : `${user.name} can sign in again.`);
-    } catch (error) { status(error.message); }
-    finally { banButton.disabled = false; }
+    } catch (error) { if (selectedUser?.name === user.name) status(error.message); }
+    finally { if (selectedUser?.name === user.name) banButton.disabled = false; }
   });
 
   $('admin-search').addEventListener('submit', event => {

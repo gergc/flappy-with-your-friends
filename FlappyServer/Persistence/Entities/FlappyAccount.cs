@@ -7,6 +7,8 @@ public partial class FlappyAccount
 {
     public string Name { get; set; } = null!;
 
+    public string? CrewIdentity { get; set; }
+
     public string PasswordHash { get; set; } = null!;
 
     public long Xp { get; set; }

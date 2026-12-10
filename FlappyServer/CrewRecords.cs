@@ -107,6 +107,32 @@ public sealed class CrewRecords
         }
     }
 
+    internal void RenameMember(string oldName, string newName)
+    {
+        lock (_gate)
+        {
+            var old = EncodeMember(oldName, true);
+            var affected = _scores.Where(pair => pair.Value.Members?.Contains(old, StringComparer.OrdinalIgnoreCase) == true).ToArray();
+            if (affected.Length == 0) return;
+            foreach (var (key, entry) in affected)
+                _scores[key] = entry with { Members = entry.Members!.Select(m =>
+                    string.Equals(m, old, StringComparison.OrdinalIgnoreCase) ? EncodeMember(newName, true) : m).ToArray() };
+            try { Save(); }
+            catch
+            {
+                foreach (var (key, entry) in affected) _scores[key] = entry;
+                throw;
+            }
+        }
+    }
+
+    private void Save()
+    {
+        if (_store is RelationalStore rows)
+            rows.Save(db => rows.Crews.Stage(db, _scores.Select(e => new FlappyCrew { Crew = e.Key, Score = e.Value.Score, Members = e.Value.Members?.ToList(), WhenUtc = e.Value.WhenUtc })));
+        else _store.Write(JsonSerializer.Serialize(_scores));
+    }
+
     public void Submit(string key, int score, IReadOnlyList<string> members)
     {
         lock (_gate)
@@ -119,9 +145,7 @@ public sealed class CrewRecords
                 score > best ? DateTime.UtcNow : previous?.WhenUtc);
             try
             {
-                if (_store is RelationalStore rows)
-                rows.Save(db => rows.Crews.Stage(db, _scores.Select(e => new FlappyCrew { Crew = e.Key, Score = e.Value.Score, Members = e.Value.Members?.ToList(), WhenUtc = e.Value.WhenUtc })));
-            else _store.Write(JsonSerializer.Serialize(_scores));
+                Save();
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

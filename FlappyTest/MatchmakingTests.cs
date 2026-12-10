@@ -17,6 +17,7 @@ internal static class MatchmakingTests
         await CloseRatingsMatchWithoutWaiting(check);
         await FarRatingsWaitThenWiden(check);
         await GuestIsRefused(check);
+        await SlowAndIdleSockets(check);
         await AsManyLobbiesAsNeeded(check);
         await ThirdPlayerWaitsForOpponent(check);
         await QueueCancellationReleasesAccount(check);
@@ -29,6 +30,38 @@ internal static class MatchmakingTests
         await ReadyRoomDeparture(check, moderated: false);
         await ReadyRoomDeparture(check, moderated: true);
         await ModeratedDeparture(check);
+    }
+
+    private static async Task SlowAndIdleSockets(Action<bool, string> check)
+    {
+        var store = Store(("Slow", 1500), ("Alice", 1500), ("Bob", 1500));
+        using var mm = NewMatchmaker(store, TimeSpan.FromMinutes(1));
+        using var slow = new MultiplayerTimingTests.TestSocket();
+        using var idle = new MultiplayerTimingTests.TestSocket();
+        using var alice = new MultiplayerTimingTests.TestSocket();
+        using var bob = new MultiplayerTimingTests.TestSocket();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var sending = slow.BlockNext("matchmaking");
+        var stalled = mm.AcceptAsync(idle, "Idle");
+        var sessions = new[] { mm.AcceptAsync(slow, "Slow"), mm.AcceptAsync(alice, "Alice"), mm.AcceptAsync(bob, "Bob"), stalled };
+        try
+        {
+            slow.Input(Join("Slow"));
+            await sending.Entered.Task.WaitAsync(timeout.Token);
+            alice.Input(Join("Alice")); bob.Input(Join("Bob"));
+            using var quick = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await alice.Receive("joined", quick.Token);
+            await bob.Receive("joined", quick.Token);
+            check(!sending.Release.Task.IsCompleted, "two healthy equal-rated ranked sockets match while a third status send is blocked");
+            sending.Release.TrySetResult();
+            await stalled.WaitAsync(timeout.Token);
+            check(true, "ranked admission expires an idle socket before it can enter the queue");
+        }
+        finally
+        {
+            sending.Release.TrySetResult();
+            await CleanUpAsync(mm, store, timeout.Token, [slow, idle, alice, bob], sessions);
+        }
     }
 
     // ---- 1. two nearby ratings fly together right away ----
@@ -76,6 +109,9 @@ internal static class MatchmakingTests
         try
         {
             alice.Input(Join("Alice"));
+            // Establish Alice as the first waiter, independently of task scheduling.
+            await alice.Receive("matchmaking", timeout.Token);
+            await Task.Delay(150, timeout.Token);
             bob.Input(Join("Bob"));
 
             // Just outside the window, nobody is placed yet.

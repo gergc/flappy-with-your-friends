@@ -71,3 +71,11 @@ Use a writable primary endpoint for the game and migration job. Database updates
 ## Provision the first administrator
 
 After migration and before starting the game, run the image with `--create-admin NAME` using the runtime database login. Supply the new account's password as one line on standard input through your secret manager. The command takes the same exclusive database lease as the game and refuses an existing username. Existing installations retain the admin flags already stored in PostgreSQL. Public signup always creates a regular player. A signed-in admin can grant another existing player access through the admin panel.
+
+## Guest retention and admin history
+
+Guest enrollment allows 20 new devices per source and 120 overall per minute, up to 50,000 stored devices. Existing devices can still load their settings at the limit. Activity is refreshed at most hourly. Startup and hourly expiry remove the device and its settings together after 90 inactive days. Existing devices start their retention period at migration time.
+
+The admin Audit Log lists privileged edits newest first. A pending entry means the action began and its outcome has not been confirmed. Grant the runtime login SELECT, INSERT and UPDATE on flappy_admin_audit and USAGE on its identity sequence. Secrets and release-note bodies are excluded. Rolling this migration back removes audit history, guest activity dates, and stable crew identity mappings. Retain the migrated database when rolling back after admitting players.
+
+Crew records keep a stable account identity across renames. Verified roster names follow the account. Legacy rosters that stored only display text remain historical and confer no account badge. New account passwords accept 15–128 UTF-16 code units. Existing password hashes remain valid.
