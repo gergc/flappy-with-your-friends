@@ -474,6 +474,10 @@
         <section class="admin-card admin-edit" aria-label="Edit user">
           <p id="admin-select-hint">Select a user to edit their name, XP, access, accessories, and leaderboard scores.</p>
           <form id="admin-user-form" hidden>
+            <div class="admin-user-actions">
+              <button type="submit" class="admin-button admin-primary">Save</button>
+              <button id="btn-admin-ban" class="admin-button admin-danger" type="button">Ban user</button>
+            </div>
             <div class="admin-user-preview">
               <canvas id="admin-bird-preview" width="176" height="144" aria-hidden="true"></canvas>
               <div><h2 id="admin-edit-name"></h2><p id="admin-edit-summary"></p></div>
@@ -485,9 +489,20 @@
               <input id="admin-user-xp" type="number" min="0" step="1" required>
             </label>
             <label class="admin-grant"><input id="admin-grant" type="checkbox"> <span id="admin-grant-label">Grant admin access</span></label>
+            <fieldset class="admin-accessories" id="admin-loadout">
+              <legend>Equipped customization</legend>
+              <div id="admin-equipped-slots" class="admin-score-fields"></div>
+              <details><summary>Owned shop items</summary><div id="admin-owned-items"></div></details>
+            </fieldset>
             <fieldset class="admin-accessories">
-              <legend>Accessories</legend>
+              <legend>Admin accessories and unlocks</legend>
               <div id="admin-accessory-choices"></div>
+            </fieldset>
+            <fieldset class="admin-scores">
+              <legend>Ranked 1v1</legend>
+              <label class="admin-control">Elo rating
+                <input id="admin-user-elo" type="number" min="0" max="4000" step="1" required disabled>
+              </label>
             </fieldset>
             <fieldset class="admin-scores">
               <legend>Best scores</legend>
@@ -502,16 +517,14 @@
                   <input id="admin-score-race" type="number" min="0" max="999999" step="1" placeholder="No entry" disabled>
                 </label>
               </div>
-              <p>Empty means no entry. Save Scores replaces the stored best; it does not only raise it.</p>
+              <p>Leave a score blank to clear its leaderboard entry.</p>
             </fieldset>
             <div class="admin-actions">
-              <button id="btn-admin-save-user" class="admin-button admin-primary">Save User</button>
-              <button id="btn-admin-save-scores" class="admin-button" type="button" disabled>Save Scores</button>
-              <button id="btn-admin-ban" class="admin-button admin-danger" type="button">Ban user</button>
+              <button id="btn-admin-save-user" type="submit" class="admin-button admin-primary">Save</button>
             </div>
           </form>
-          <section id="admin-ranked-history" class="ranked-history" hidden></section>
         </section>
+        <section id="admin-ranked-history" class="admin-card ranked-history" hidden></section>
       </section>
       <section id="admin-online-users" class="admin-card" aria-labelledby="admin-online-users-title" hidden>
         <h2 id="admin-online-users-title">Online accounts</h2>

@@ -123,7 +123,12 @@ public sealed class Matchmaker : IDisposable
     public void RefreshAppearance(string accountName)
     {
         Lobby[] lobbies;
-        lock (_gate) lobbies = _lobbies.ToArray();
+        lock (_gate)
+        {
+            var ticket = _queue.Find(t => string.Equals(t.AccountName, accountName, StringComparison.OrdinalIgnoreCase));
+            if (ticket != null) ticket.Rating = _ratings.Get(accountName).Rating;
+            lobbies = _lobbies.ToArray();
+        }
         foreach (var lobby in lobbies) lobby.Hub.RefreshAppearance(accountName);
     }
 

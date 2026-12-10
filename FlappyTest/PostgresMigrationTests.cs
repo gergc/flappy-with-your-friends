@@ -193,6 +193,21 @@ internal static class PostgresMigrationTests
             var nextEntry = reopenedChangelog.Publish("Next update", "Fresh notes");
             check(nextEntry.Id == 3 && reopenedChangelog.Delete(1) && reopenedChangelog.Entries.Single() == nextEntry,
                 "PostgreSQL preserves deleted IDs across restart and can remove an older entry independently");
+            var mattBeforeEdit = ratings.Get("Matt");
+            ratings.SetRating("Matt", 1875.5);
+            var editedRatings = new Ratings(new RelationalStore(storage, "Ratings"));
+            check(editedRatings.Get("Matt") == (mattBeforeEdit with { Rating = 1875.5 }) && editedRatings.Games("Matt") == 4,
+                "PostgreSQL reloads the admin rating edit and preserves competitive games, deviation and volatility");
+            var combinedBoard = new Leaderboard(new RelationalStore(storage, "Leaderboard"));
+            storage.Atomic(() =>
+            {
+                ratings.SetRating("Matt", 1742);
+                combinedBoard.SetScore("Matt", 38, Leaderboard.ScoreMode.SinglePlayerEasy);
+                return true;
+            });
+            check(new Ratings(new RelationalStore(storage, "Ratings")).Get("Matt").Rating == 1742
+                && new Leaderboard(new RelationalStore(storage, "Leaderboard")).Best("Matt", Leaderboard.ScoreMode.SinglePlayerEasy)?.Score == 38,
+                "PostgreSQL commits the admin Elo and leaderboard edits in a shared transaction");
             var history = ratings.History("Matt", 1);
             check(history.Matches.Count == 2
                 && history.Matches.Any(match => match is { Result: "Loss", Forfeit: true })

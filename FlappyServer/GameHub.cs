@@ -517,6 +517,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 client.Level = profile.Level;
                 client.Skin = profile.Skin;
                 client.Accessories = profile.VisibleAccessories;
+                if (_ranked) client.CompRating = _ratings!.Get(profile.Name).Rating;
             }
             BroadcastLobby();
             if (_round is { } round) Publish(round);

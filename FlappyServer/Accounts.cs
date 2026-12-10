@@ -79,6 +79,7 @@ public class Accounts
         string Skin, bool Admin, BirdAccessory Accessories, bool Banned = false,
         BirdAccessory EquippedCosmetics = BirdAccessory.None)
     {
+        public Wallet? Wallet { get; init; }
         public BirdAccessory VisibleAccessories => Accessories | EquippedCosmetics;
     }
     public sealed record Wallet(long Coins, string[] Owned, BirdAccessory Equipped, string Theme);
@@ -326,7 +327,15 @@ public class Accounts
         BirdAccessory.DetroitCap | BirdAccessory.MagicWand | BirdAccessory.Liopleurodon |
         BirdAccessory.Bacon | BirdAccessory.Coffee;
 
-    public Profile? UpdateUser(string? name, bool grantAdmin, BirdAccessory accessories, long? xp = null)
+    public Profile? GetAdminProfile(string? name)
+    {
+        lock (_lock) return _accounts.TryGetValue(CleanName(name), out var account) ? MakeAdminProfile(account) : null;
+    }
+
+    private static Profile MakeAdminProfile(Account account) => MakeProfile(account) with { Wallet = MakeWallet(account) };
+
+    public Profile? UpdateUser(string? name, bool grantAdmin, BirdAccessory accessories, long? xp = null,
+        Customization.AdminEdit? appearance = null)
     {
         lock (_lock)
         {
@@ -335,26 +344,63 @@ public class Accounts
             var oldAdmin = account.Admin;
             var oldXp = account.Xp;
             var oldSkin = account.Skin;
+            var oldWallet = MakeWallet(account);
             account.Accessories = accessories;
             account.Admin |= grantAdmin;
             if (xp is { } total)
             {
                 account.Xp = total;
-                if (Skins.Find(account.Skin) is { } skin && skin.UnlockLevel > LevelForXp(total))
+                if (Skins.Find(account.Skin) is { } skin && skin.UnlockLevel <= LevelForXp(oldXp) && skin.UnlockLevel > LevelForXp(total))
                     account.Skin = Skins.DefaultId;
             }
             // A special skin's accessory is its key: when the edit takes the
             // accessory away, the equipped bird falls back to the default.
             account.Skin = ResolveSkin(account.Skin, accessories);
+            if (appearance != null)
+            {
+                if (appearance.Skin is { } id && Skins.Find(id) is { } skin)
+                {
+                    account.Skin = skin.Id;
+                    account.Accessories |= skin.RequiresAccessory;
+                }
+                var owned = account.OwnedCosmetics.ToHashSet();
+                foreach (var (itemId, granted) in appearance.Ownership ?? [])
+                {
+                    if (granted) owned.Add(itemId);
+                    else
+                    {
+                        owned.Remove(itemId);
+                        var item = Customization.Find(itemId)!;
+                        account.EquippedCosmetics &= ~item.Accessory;
+                        if (account.Theme == item.Id) account.Theme = Customization.ClassicTheme;
+                    }
+                }
+                foreach (var (slot, selection) in appearance.Slots ?? [])
+                {
+                    var item = Customization.Find(selection);
+                    if (slot == "theme") account.Theme = item!.Id;
+                    else
+                    {
+                        foreach (var option in Customization.Items.Where(option => option.Slot == slot))
+                            account.EquippedCosmetics &= ~option.Accessory;
+                        if (item != null) account.EquippedCosmetics |= item.Accessory;
+                    }
+                    if (item is { Price: > 0 }) owned.Add(item.Id);
+                }
+                account.OwnedCosmetics = owned.ToArray();
+            }
             if (!Save(account))
             {
                 account.Accessories = oldAccessories;
                 account.Admin = oldAdmin;
                 account.Xp = oldXp;
                 account.Skin = oldSkin;
+                account.EquippedCosmetics = oldWallet.Equipped;
+                account.Theme = oldWallet.Theme;
+                account.OwnedCosmetics = oldWallet.Owned;
                 throw new IOException("Could not save changes to the account.");
             }
-            return MakeProfile(account);
+            return MakeAdminProfile(account);
         }
     }
 

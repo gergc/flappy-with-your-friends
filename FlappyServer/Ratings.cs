@@ -108,6 +108,29 @@ public class Ratings
         }
     }
 
+    internal void SetRating(string name, double value)
+    {
+        lock (_lock)
+        {
+            Entry updated;
+            if (_store is RelationalStore rows)
+            {
+                var row = rows.Query(db => RoundWrites.SetRating(db, name, value));
+                rows.RatingsRows.Remember(row);
+                updated = new Entry { Name = name, Rating = row.Rating, Rd = row.Rd, Vol = row.Vol, Games = row.Games };
+            }
+            else
+            {
+                var previous = Get(name);
+                updated = new Entry { Name = name, Rating = value, Rd = previous.Rd, Vol = previous.Vol, Games = Games(name) };
+                var entries = new Dictionary<string, Entry>(_entries, StringComparer.OrdinalIgnoreCase) { [name] = updated };
+                _store.Write(JsonSerializer.Serialize(entries.Values));
+            }
+            _entries[name] = updated;
+            Interlocked.Increment(ref _rankVersion);
+        }
+    }
+
     public int Games(string? name)
     {
         name = CleanName(name);

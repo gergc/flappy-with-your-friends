@@ -1,6 +1,7 @@
 import { playerName, setPlayerName } from './player-name.js';
 import { ACCESSORY_OPTIONS, drawBirdSprite } from './birds.js';
 
+import { createAdminLoadout } from './admin-loadout.js';
 import { createRankedHistory } from './ranked-history.js';
 
 const $ = id => document.getElementById(id);
@@ -34,12 +35,16 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   const userForm = $('admin-user-form');
   const userList = $('admin-user-list');
   const choices = $('admin-accessory-choices');
+  const loadout = createAdminLoadout($('admin-equipped-slots'), $('admin-owned-items'),
+    $('admin-bird-preview'), choices, updatePreview);
   const grantAdmin = $('admin-grant');
+  const eloInput = $('admin-user-elo');
+  const saveButtons = userForm.querySelectorAll('button[type=submit]');
+  let savingUser = false;
   const xpInput = $('admin-user-xp');
   const gamesPanel = $('admin-games');
   const gamesList = $('admin-games-list');
   const scoreInputs = { easy: $('admin-score-easy'), hard: $('admin-score-hard'), race: $('admin-score-race') };
-  const saveScores = $('btn-admin-save-scores');
   const banButton = $('btn-admin-ban');
   let profiles, defaults, fields;
   let page = 1, query = '';
@@ -143,13 +148,13 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   function updatePreview() {
     if (!selectedUser) return;
     const admin = selectedUser.admin || grantAdmin.checked;
-    paintBird($('admin-bird-preview'), selectedUser.skin, admin, selectedAccessories());
+    const skin = loadout.preview(admin, selectedAccessories());
     for (const option of choices.querySelectorAll('label')) {
       const flag = Number(option.querySelector('input').value);
       // Full-replacement accessories (Liopleurodon) no longer transform the
       // user's bird on their own — the option previews the skin it unlocks.
       const unlock = ACCESSORY_OPTIONS.find(entry => entry.flag === flag);
-      paintBird(option.querySelector('canvas'), unlock?.skin ?? selectedUser.skin, false, flag);
+      paintBird(option.querySelector('canvas'), unlock?.skin ?? skin, false, flag);
     }
   }
 
@@ -157,13 +162,17 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
 
   async function loadScores(name) {
     const id = ++scoreId;
+    eloInput.value = '';
+    eloInput.disabled = true;
     for (const input of Object.values(scoreInputs)) { input.disabled = true; input.value = ''; }
-    saveScores.disabled = true;
+    for (const button of saveButtons) button.disabled = true;
     try {
       const scores = await adminRequest('/api/admin/users/scores?name=' + encodeURIComponent(name));
       if (id !== scoreId || selectedUser?.name !== name) return;
-      for (const [key, input] of Object.entries(scoreInputs)) { input.disabled = false; input.value = scores[key] ?? ''; }
-      saveScores.disabled = false;
+      for (const [key, input] of Object.entries(scoreInputs)) { input.disabled = false; input.defaultValue = input.value = scores[key] ?? ''; }
+      eloInput.defaultValue = eloInput.value = scores.rating;
+      eloInput.disabled = false;
+      for (const button of saveButtons) button.disabled = false;
     } catch (error) { if (id === scoreId) status(error.message); }
   }
 
@@ -181,7 +190,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     userForm.hidden = !user;
     if (!user) {
       for (const input of Object.values(scoreInputs)) { input.disabled = true; input.value = ''; }
-      saveScores.disabled = true;
+      for (const button of saveButtons) button.disabled = true;
       return;
     }
     setPlayerName($('admin-edit-name'), user.name, user.admin);
@@ -194,11 +203,25 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     banButton.hidden = me?.().toLowerCase() === user.name.toLowerCase();
     banButton.textContent = user.banned ? 'Unban user' : 'Ban user';
     for (const input of choices.querySelectorAll('input')) input.checked = Boolean(user.accessories & Number(input.value));
+    loadout.selectUser(user);
     updatePreview();
     loadScores(user.name);
   }
 
-  async function loadUsers(targetPage) {
+  async function openUser(name) {
+    selectUser(null);
+    const selection = ++searchId;
+    status('Loading user…');
+    try {
+      const profile = await adminRequest('/api/admin/users/profile?name=' + encodeURIComponent(name));
+      if (selection !== searchId) return;
+      selectUser(profile);
+      status('');
+      userForm.scrollIntoView({ block: 'nearest' });
+    } catch (error) { if (selection === searchId) status(error.message); }
+  }
+
+  async function loadUsers(targetPage, selectedName) {
     const id = ++searchId;
     $('btn-admin-prev').disabled = $('btn-admin-next').disabled = true;
     userList.replaceChildren();
@@ -207,7 +230,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     status('Loading users…');
     try {
       const params = new URLSearchParams({ q: query, page: targetPage });
-      const data = await adminRequest('/api/admin/users?' + params);
+      const [data] = await Promise.all([adminRequest('/api/admin/users?' + params), loadout.load(adminRequest)]);
       if (id !== searchId) return;
       page = data.page;
       users = data.users;
@@ -225,14 +248,12 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
         setPlayerName(name, user.name, user.admin);
         detail.textContent = userDetail(user);
         button.append(name, detail);
-        button.addEventListener('click', () => {
-          selectUser(users.find(item => item.name === user.name));
-          userForm.scrollIntoView({ block: 'nearest' });
-        });
+        button.addEventListener('click', () => openUser(button.dataset.name));
         row.append(button);
         userList.append(row);
       }
       status(data.total ? '' : 'No users match your search.');
+      if (selectedName) await openUser(selectedName);
     } catch (error) {
       if (id === searchId) status(error.message);
     }
@@ -254,9 +275,9 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   grantAdmin.addEventListener('change', updatePreview);
   userForm.addEventListener('submit', async event => {
     event.preventDefault();
-    if (!selectedUser) return;
+    if (!selectedUser || eloInput.disabled || savingUser) return;
     const name = selectedUser.name;
-    const edit = { name, grantAdmin: grantAdmin.checked, accessories: selectedAccessories() };
+    const edit = { name, grantAdmin: grantAdmin.checked, accessories: selectedAccessories(), appearance: loadout.changes() };
     // A changed username rides along on the same save: the server renames the
     // account and carries its scores, stats, settings, ratings and chat
     // history across before applying the rest of the edit.
@@ -270,8 +291,14 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
       }
       edit.xp = xp;
     }
-    const save = $('btn-admin-save-user');
-    save.disabled = true;
+    if (eloInput.value !== eloInput.defaultValue) edit.rating = eloInput.valueAsNumber;
+    for (const [key, input] of Object.entries(scoreInputs)) {
+      if (input.value === input.defaultValue) continue;
+      (edit.scores ??= {})[key] = input.value === '' ? null : input.valueAsNumber;
+    }
+    savingUser = true;
+    userForm.inert = true;
+    for (const button of saveButtons) button.disabled = true;
     try {
       const updated = await adminRequest('/api/admin/users', {
         method: 'PUT', headers: jsonHeaders,
@@ -290,32 +317,11 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
       if (renamed) accountEdited(updated.name);
       status(renamed ? `Renamed ${name} to ${updated.name}.` : `Saved changes for ${name}.`);
     } catch (error) { status(error.message); }
-    finally { save.disabled = false; }
-  });
-
-  saveScores.addEventListener('click', async () => {
-    if (!selectedUser) return;
-    const name = selectedUser.name;
-    const edit = { name };
-    for (const [key, input] of Object.entries(scoreInputs)) {
-      if (input.disabled) return;             // scores still loading
-      if (input.value === '') { edit[key] = null; continue; }
-      const score = input.valueAsNumber;
-      if (!Number.isInteger(score) || score < 0 || score > 999999) {
-        status('Scores must be whole numbers between 0 and 999,999, or empty.');
-        return;
-      }
-      edit[key] = score;
+    finally {
+      savingUser = false;
+      userForm.inert = false;
+      for (const button of saveButtons) button.disabled = eloInput.disabled || !selectedUser;
     }
-    saveScores.disabled = true;
-    try {
-      const scores = await adminRequest('/api/admin/users/scores', {
-        method: 'PUT', headers: jsonHeaders, body: JSON.stringify(edit),
-      });
-      for (const [key, input] of Object.entries(scoreInputs)) input.value = scores[key] ?? '';
-      status(`Saved leaderboard scores for ${name}.`);
-    } catch (error) { status(error.message); }
-    finally { if (selectedUser?.name === name && scoreInputs.easy.disabled === false) saveScores.disabled = false; }
   });
 
   banButton.addEventListener('click', async () => {
@@ -431,12 +437,24 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     try {
       const { users, admins = [] } = await adminRequest('/api/admin/online-users', { cache: 'no-store' });
       if (!onlineVisible()) return;
+      const existing = [...onlineList.querySelectorAll('button')];
+      onlineStatus.textContent = users.length ? '' : 'No signed-in users are online.';
+      if (users.length === existing.length && users.every((name, i) =>
+        existing[i].textContent === name && existing[i].classList.contains('admin-name') === admins.includes(name))) return;
       onlineList.replaceChildren(...users.map(name => {
         const item = document.createElement('li');
-        setPlayerName(item, name, admins.includes(name));
+        const link = document.createElement('button');
+        link.type = 'button';
+        link.className = 'name-link';
+        setPlayerName(link, name, admins.includes(name));
+        link.addEventListener('click', () => {
+          openPanel('users');
+          query = $('admin-search-name').value = name;
+          loadUsers(1, name);
+        });
+        item.append(link);
         return item;
       }));
-      onlineStatus.textContent = users.length ? '' : 'No signed-in users are online.';
     } catch (error) {
       onlineList.replaceChildren();
       onlineStatus.textContent = error.message;
