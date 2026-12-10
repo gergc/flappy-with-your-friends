@@ -20,6 +20,9 @@ public static class Customization
         new("stardust", "Stardust Trail", "trail", 650, BirdAccessory.Stardust),
         new(ClassicTheme, "Classic", "theme", 0),
         new("golden-hour", "Golden Hour", "theme", 550),
+        new("winter", "Winter", "theme", 800),
+        new("underwater", "Underwater", "theme", 800),
+        new("cityscape", "Cityscape", "theme", 800),
         new("night-flight", "Night Flight", "theme", 800),
     ];
 

@@ -2,6 +2,8 @@ import { BIRD_R, GROUND, H, PHASE, PIPE_W, TICK, W, clampBirdAngle } from './sim
 import { birdModel, wingBeat } from './birds.js';
 import { DEPTH_Y, bakeMeshSprite, makeMesh } from './mesh.js';
 
+import { snowPine, kelp, drawThemeHorizon, drawRoadside, drawThemeAtmosphere, drawCityPipe } from './theme-scenery.js';
+
 const FLOOR = H - GROUND;
 const RIM_HEIGHT = 19;
 const TUBE_INSET = 12;
@@ -19,6 +21,9 @@ function skyMesh(top, bottom) {
   ]);
 }
 const skyColors = {
+  winter: ['#8dbedb', '#f6faff'],
+  underwater: ['#269fac', '#075476'],
+  cityscape: ['#4cb9e2', '#d6ecdf'],
   classic: ['#66adca', '#f2e8c2'],
   'golden-hour': ['#745186', '#ffc48d'],
   'night-flight': ['#142344', '#6876a7'],
@@ -67,11 +72,14 @@ const pine = makeMesh(m => {
   }
   m.box(-2, 30, -2, 4, PINE_BASE - 30, 5, '#8c775e');
 });
-const terrain = makeMesh(m => {
-  m.box(0, 0, -12, 1, 16, 30, '#78af63');
-  m.box(0, 16, -12, 1, 7, 30, '#497d62');
-  m.box(0, 23, -12, 1, 83, 30, '#ddbb86');
-});
+function groundMesh(surface, edge, base) {
+  return makeMesh(m => {
+    m.box(0, 0, -12, 1, 16, 30, surface);
+    m.box(0, 16, -12, 1, 7, 30, edge);
+    m.box(0, 23, -12, 1, 83, 30, base);
+  });
+}
+const terrain = groundMesh('#78af63', '#497d62', '#ddbb86');
 const stone = makeMesh(m => m.oval(0, 0, 0, 7, 2.5, 1.5, '#b39376', 0.16, 3, 6));
 const tube = makeMesh(m => m.cylinder(30, 18, '#47ac83'));
 const rim = makeMesh(m => m.cylinder(33, 21, '#7bc792'));
@@ -102,6 +110,18 @@ function themedMeshes(landscapeTint, pipeTint) {
   ]);
 }
 const worldThemes = {
+  winter: new Map([
+    [stone, tint(stone, [1.12, 1.55, 1.85])], [pine, snowPine], [terrain, groundMesh('#f4fdff', '#accddf', '#8baebc')],
+    [hill, tint(hill, [2.45, 1.62, 1.83])], [distantHill, tint(distantHill, [1.65, 1.33, 1.48])],
+    [tube, makeMesh(m => m.cylinder(30, 18, '#78bace'))], [rim, makeMesh(m => m.cylinder(33, 21, '#e5f7fc'))],
+  ]),
+  underwater: new Map([
+    [pine, kelp], [terrain, groundMesh('#709a90', '#438782', '#52797c')],
+    [hill, tint(hill, [.21, .62, .87])], [distantHill, tint(distantHill, [.22, .71, .89])],
+    [tube, makeMesh(m => m.cylinder(30, 18, '#29b8c3'))], [rim, makeMesh(m => m.cylinder(33, 21, '#7cdddb'))],
+    [band, makeMesh(m => m.cylinder(31, 19, '#268d98'))], [stone, tint(stone, [.62, 1.1, 1.15])],
+  ]),
+  cityscape: new Map([[terrain, groundMesh('#7c9690', '#566e72', '#8b989a')]]),
   'golden-hour': themedMeshes([1.25, 0.74, 0.75], [1.65, 0.88, 0.48]),
   'night-flight': themedMeshes([0.54, 0.61, 0.86], [0.76, 1.05, 1.24]),
 };
@@ -207,10 +227,12 @@ export class WorldRenderer {
   }
 
   add(mesh, x, y, z, sx = 1, sy = 1, sz = 1, angle = 0, alpha = 1) {
+    if (mesh === cloud && this.theme === 'underwater') return;
     this.objects.push({ mesh: worldThemes[this.theme]?.get(mesh) ?? mesh, x, y, z, sx, sy, sz, angle, alpha });
   }
 
   addSun(width, time, horizontal = 0.76, screenY = 90) {
+    if (this.theme === 'underwater') return;
     const x = Math.min(width * horizontal, Math.max(width / 2, width - 60));
     const y = screenY - SUN_DEPTH * DEPTH_Y;
     if (this.theme === 'night-flight') {
@@ -245,6 +267,7 @@ export class WorldRenderer {
     // The sky plane has a depth of its own. Offset its ground-space y so
     // it fills the viewport under the same side-on projection as the meshes.
     this.add(skies[this.theme] ?? skies.classic, 0, 1250 * DEPTH_Y, -1250, width, H);
+    drawThemeHorizon(this, width, cameraX, FLOOR);
     const tile = 285;
     const hillScroll = cameraX * 0.14;
     let tileIndex = Math.floor(hillScroll / tile);
@@ -252,10 +275,13 @@ export class WorldRenderer {
       const mirror = tileIndex % 2 === 0 ? 1 : -1;
       for (const ridge of RIDGES) this.addRidge(x + ridge.offset, ridge, mirror, width);
     }
-    for (let x = -130 - wrap(cameraX * 0.29, 152); x < width + 45; x += 152) {
-      this.plantPine(x, FLOOR, -9, 0.76, width);
-      this.plantPine(x + 39, FLOOR, -5, 0.64, width);
-      this.plantPine(x + 104, FLOOR, -11, 0.93, width);
+    if (this.theme === 'cityscape') drawRoadside(this, width, cameraX, FLOOR);
+    else {
+      for (let x = -130 - wrap(cameraX * 0.29, 152); x < width + 45; x += 152) {
+        this.plantPine(x, FLOOR, -9, 0.76, width);
+        this.plantPine(x + 39, FLOOR, -5, 0.64, width);
+        this.plantPine(x + 104, FLOOR, -11, 0.93, width);
+      }
     }
     this.add(terrain, -1, FLOOR, 0, width + 2);
     for (let x = -wrap(cameraX, 54); x < width + 12; x += 54) {
@@ -273,9 +299,10 @@ export class WorldRenderer {
   drawMenuForeground(width, time, animate = true, theme = 'classic') {
     this.theme = theme;
     this.objects.length = 0;
-    this.addSun(width, time, 0.87);
+    drawThemeAtmosphere(this, width, time);
+    if (this.theme !== 'underwater') this.addSun(width, time, 0.87);
     const cloudDepth = -188;
-    for (const { position, y, size, speed } of this.titleClouds) {
+    for (const { position, y, size, speed } of this.theme === 'underwater' ? [] : this.titleClouds) {
       const x = wrap(width * position + time * speed, width);
       const height = y - cloudDepth * DEPTH_Y;
       this.add(cloud, x, height, cloudDepth, size, size * 0.82, size);
@@ -303,6 +330,10 @@ export class WorldRenderer {
   }
 
   addPipe(x, top, bottom, scale) {
+    if (this.theme === 'cityscape') {
+      drawCityPipe(this, x, top, bottom, scale, FLOOR);
+      return;
+    }
     // End each tube inside its rim so the two end caps never overlap.
     this.add(tube, x, -25, 0, scale, top + 25 - TUBE_INSET);
     this.add(rim, x, top - RIM_HEIGHT, 0, scale, RIM_HEIGHT);
@@ -321,6 +352,7 @@ export class WorldRenderer {
     const cloudX = wrap(width * 0.16 + 150 - seconds * 12, width + 300) - 150;
     this.add(cloud, cloudX, 170, -175, 2, 2, 2);
     const scale = 5;
+    drawThemeAtmosphere(this, width, now / 1000);
     const wing = wingBeat((now % 420) * TICK / 1000, 0);
     this.add(birdModel(skin, admin, wing, accessories), width / 2, 288, 28, scale, scale, scale, -0.10);
     this.paint(width);
@@ -331,12 +363,15 @@ export class WorldRenderer {
     const time = sim.timeSeconds();
     this.landscape(width, cameraX);
     // The bird's lane follows the right edge as the viewport widens.
-    this.addSun(width, animateSun ? time : 0, 1, 64);
-    const cloudPath = width + 200;
-    for (let i = 0; i < 4; i++) {
-      const slide = (i * cloudPath / 4 + time * (7 + i)) % cloudPath;
-      this.add(cloud, slide - 90, 138 + (i % 3) * 48, -175 - i * 14, 0.88 + i * 0.08, 0.72, 0.82);
+    if (this.theme !== 'underwater') {
+      this.addSun(width, animateSun ? time : 0, 1, 64);
+      const cloudPath = width + 200;
+      for (let i = 0; i < 4; i++) {
+        const slide = (i * cloudPath / 4 + time * (7 + i)) % cloudPath;
+        this.add(cloud, slide - 90, 138 + (i % 3) * 48, -175 - i * 14, 0.88 + i * 0.08, 0.72, 0.82);
+      }
     }
+    drawThemeAtmosphere(this, width, time);
     const shift = sim.distance - cameraX;
     const pipeWidth = sim.tuning.pipeWidth, pipeScale = pipeWidth / PIPE_W;
     for (const pipe of sim.pipes) {

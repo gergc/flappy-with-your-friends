@@ -622,6 +622,8 @@ button.stat-plate:disabled { cursor: default; }
 #menu[data-theme="golden-hour"] {
   background: linear-gradient(#745186, #ffc48d);
 }
+#menu[data-theme="underwater"] #menu-content > section > .menu-heading h2,
+#menu[data-theme="underwater"] .byline,
 #menu[data-theme="night-flight"] #menu-content > section > .menu-heading h2,
 #menu[data-theme="night-flight"] .byline {
   color: #fff3d3; text-shadow: 0 1px 4px #142344;
