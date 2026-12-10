@@ -15,7 +15,7 @@ docker build -t flappy:latest .
 
 ## 2. Configure PostgreSQL and run Flappy
 
-Use a dedicated PostgreSQL 18 database. Run the release image with `--migrate` using the migration login, then start the same image with the runtime login. The game listens on port 8080. The [database runbook](docs/database.md) covers Genesis adoption, runtime grants, legacy imports, readiness, and rollback.
+Use a dedicated PostgreSQL 18 database and set `FLAPPY_POSTGRES`. The game applies pending schema migrations before listening on port 8080. If the runtime login has restricted permissions, have the deployment job run the image with `--migrate` using the migration login and grant access to any new tables before starting the game. The [database runbook](docs/database.md) covers Genesis adoption, runtime grants, legacy imports, readiness, and rollback.
 
 ## 3. Reverse proxy for your domain
 

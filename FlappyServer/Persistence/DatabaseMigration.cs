@@ -14,27 +14,36 @@ internal static class DatabaseMigration
         using var db = FlappyDbFactory.Open(connectionString);
         var connection = (NpgsqlConnection)db.Database.GetDbConnection();
         db.Database.OpenConnection();
-        if (connection.PostgreSqlVersion.Major < 18)
-            throw new InvalidOperationException("Flappy requires PostgreSQL 18 or newer.");
-        var migrations = db.Database.GetMigrations().ToArray();
-        if (target != null && !migrations.Contains(target))
-            throw new ArgumentException("Use a known migration ID at or after Genesis.");
         using var guard = new NpgsqlCommand("SELECT pg_try_advisory_lock(710241835129)", connection);
         if (guard.ExecuteScalar() is not true)
             throw new InvalidOperationException("Drain the active Flappy server or retry after the other migrator finishes.");
         try
         {
-            var applied = db.Database.GetAppliedMigrations().ToArray();
-            if (!applied.SequenceEqual(migrations.Take(applied.Length)))
-                throw new InvalidOperationException("Database migration history does not match this image.");
-            if (applied.Length == 0) AdoptExisting(db, connection);
-            db.GetService<IMigrator>().Migrate(target);
+            ApplyUnderLease(db, target);
         }
         finally
         {
             using var unlock = new NpgsqlCommand("SELECT pg_advisory_unlock(710241835129)", connection);
             unlock.ExecuteScalar();
         }
+    }
+
+    internal static void ApplyUnderLease(FlappyDbContext db, string? target = null)
+    {
+        var connection = (NpgsqlConnection)db.Database.GetDbConnection();
+        if (connection.PostgreSqlVersion.Major < 18)
+            throw new InvalidOperationException("Flappy requires PostgreSQL 18 or newer.");
+        var migrations = db.Database.GetMigrations().ToArray();
+        if (target != null && !migrations.Contains(target))
+            throw new ArgumentException("Use a known migration ID at or after Genesis.");
+        var applied = db.Database.GetAppliedMigrations().ToArray();
+        if (!applied.SequenceEqual(migrations.Take(applied.Length)))
+            throw new InvalidOperationException("Database migration history does not match this image.");
+        if (target == null && applied.Length == migrations.Length) return;
+
+        Console.WriteLine($"Migrating the Flappy database from {applied.LastOrDefault() ?? "an unversioned schema"} to {target ?? migrations[^1]}.");
+        if (applied.Length == 0) AdoptExisting(db, connection);
+        db.GetService<IMigrator>().Migrate(target);
     }
 
     private static string Resource(string name)

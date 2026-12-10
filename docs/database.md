@@ -9,7 +9,6 @@ Use the .NET 10 SDK, PostgreSQL 18, and a dedicated disposable database. Set `FL
 ```sh
 dotnet tool restore
 dotnet restore flappy.sln
-dotnet run --project FlappyServer -- --migrate
 dotnet run --project FlappyServer
 ```
 
@@ -31,6 +30,10 @@ node --test FlappyTest/netcode.test.mjs
 ```
 
 ## Deploy an image
+
+On normal startup, Flappy takes its exclusive database lease and applies pending schema migrations before serving traffic. An empty Flappy database is initialized automatically. A current database needs only the usual runtime grants. Startup stops if another game owns the lease, the migration history is incompatible, or a migration fails. A downgrade requires an explicit operator command.
+
+For a single-login deployment, set `FLAPPY_POSTGRES` to the owner of the dedicated Flappy database and start the image. For deployments with a restricted game login, keep the owner-only migration and grant steps in the deployment pipeline. The staged procedure below supports rollback to the previous database. File-based installations should complete the one-time JSON import below before starting the game.
 
 1. Pin both image digests and retain the previous container configuration, including its original database connection. With the candidate image and the migration login pointed at the active Flappy database, run `docker run --rm -e FLAPPY_POSTGRES "$IMAGE" --schema-status`. It reads the migration history and prints `current` or `migration-required`. Stop on an error. Attach the PostgreSQL Docker network if the connection uses a service hostname.
 2. Drain players, prevent new connections, and stop the old app so its counters flush and it releases the writer lease. Take a restricted `pg_dump -Fc` of the Flappy database and verify it restores. Dumps contain password and session hashes. If the status was `migration-required` on an existing installation, restore the final dump into a **new, empty Flappy database**. Point the candidate migration job and runtime at that copy. Keep the previous image's database intact. On a new installation, use its empty Flappy database directly. Run `docker run --rm -e FLAPPY_POSTGRES "$IMAGE" --migrate` with the candidate database-owner connection where migration is required.

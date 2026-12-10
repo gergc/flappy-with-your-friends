@@ -37,7 +37,7 @@ internal sealed class GameDatabase : IDisposable
     internal bool ClaimResult(Guid id) => Read(db => db.Database.ExecuteSqlInterpolated(
         $"INSERT INTO flappy_coin_awards (\"Id\") VALUES ({id}) ON CONFLICT DO NOTHING") == 1);
 
-    internal GameDatabase(string connectionString)
+    internal GameDatabase(string connectionString, bool migrateOnStartup = false)
     {
         lease = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString);
         options = new DbContextOptionsBuilder<FlappyDbContext>().UseNpgsql(lease).Options;
@@ -48,7 +48,15 @@ internal sealed class GameDatabase : IDisposable
             if (command.ExecuteScalar() is not true)
                 throw new InvalidOperationException("Another Flappy server is using this database.");
             using var db = new FlappyDbContext(options);
-            if (!db.Database.GetMigrations().SequenceEqual(db.Database.GetAppliedMigrations()))
+            if (migrateOnStartup)
+            {
+                try { DatabaseMigration.ApplyUnderLease(db); }
+                catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.InsufficientPrivilege)
+                {
+                    throw new InvalidOperationException("The game login lacks database permissions. Run --migrate with the migration login and grant the game login access before restarting.", ex);
+                }
+            }
+            else if (!db.Database.GetMigrations().SequenceEqual(db.Database.GetAppliedMigrations()))
                 throw new InvalidOperationException("Database revision mismatch. Run this image with --migrate first.");
         }
         catch { lease.Dispose(); throw; }
