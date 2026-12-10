@@ -114,6 +114,50 @@ test('solo predicts takeoff and collision while the server confirms the final sc
   assert.equal(round.flap(1200), null);
 });
 
+for (const difficulty of ['easy', 'hard']) {
+  test(`solo ${difficulty} animates a predicted pipe hit once through replay and confirmation`, () => {
+    const round = new RoundPrediction(start, 0, null, difficulty);
+    const server = new Sim(start.seed, { difficulty });
+    round.flap(0);
+    server.flap();
+    server.step();
+    server.birdY = 260;
+    server.setBirdVelocity(100);
+    server.pipes = [{ X: server.birdX + 32, GapY: 320, Gap: 150 }];
+    const player = { playerId: 0, inputAck: 1 };
+    round.reconcile(capture(server, player), at(1));
+    server.step();
+    const delayed = capture(server, player);
+    while (server.state === PHASE.Playing && server.frame < TICK) server.step();
+    assert.equal(server.impact?.surface, 'upperPipe');
+    const contact = at(server.frame);
+    round.advance(contact);
+    const sim = round.sim, fall = round.soloFall;
+    assert.ok(fall.pipeHit);
+    assert.equal(sim.birdY, server.birdY);
+    round.advance(contact + 100);
+    const droppedY = sim.birdY;
+    assert.ok(droppedY > server.birdY);
+    assert.equal(sim.frame, server.frame);
+    assert.equal(sim.distance, server.distance);
+    assert.equal(round.finished, false);
+
+    assert.ok(round.reconcile(delayed, contact + 100));
+    assert.equal(round.soloFall, fall, 'a pre-contact checkpoint does not start a second bonk');
+    assert.equal(sim.birdY, droppedY);
+    round.advance(contact + 190);
+    const beforeResult = sim.birdY;
+    const final = capture(server, { ...player, deathFrame: server.frame, impact: server.impact, score: 7 });
+    assert.ok(round.reconcile(final, contact + 190, true));
+    assert.equal(round.soloFall, fall);
+    assert.equal(sim.impact, server.impact);
+    assert.equal(sim.score, 7);
+    assert.equal(sim.birdY, beforeResult, 'confirmation continues the fall from the visible pose');
+    round.advance(contact + 215);
+    assert.ok(sim.birdY > beforeResult);
+  });
+}
+
 test('solo can recover from a provisional collision and previews only newly passed pipes', () => {
   const startAt = 1000;
   const round = new RoundPrediction(start, 0, null, 'easy');
@@ -121,10 +165,14 @@ test('solo can recover from a provisional collision and previews only newly pass
   const server = new Sim(start.seed);
   server.flap();
   server.frame = 16;
-  server.birdY = 505;
-  server.setBirdVelocity(450);
+  server.birdY = 260;
+  server.setBirdVelocity(100);
+  server.pipes = [{ X: server.birdX, GapY: 320, Gap: 150 }];
   assert.ok(round.reconcile(capture(server, { playerId: 0, inputAck: 1 }), startAt + at(20)));
   assert.equal(round.sim.state, PHASE.Dead);
+  assert.ok(round.soloFall.pipeHit);
+  round.advance(startAt + at(22));
+  assert.ok(round.sim.birdY > round.sim.impact.y);
 
   server.frame = 18;
   server.birdY = 260;
@@ -133,13 +181,15 @@ test('solo can recover from a provisional collision and previews only newly pass
     { X: -120, GapY: 160, Gap: 200 },
     { X: BIRD_X - BIRD_REAR_CLEARANCE - PIPE_W + 4, GapY: 160, Gap: 200 },
   ];
-  assert.ok(round.reconcile(capture(server, { playerId: 0, inputAck: 1, score: 4 }), startAt + at(20)));
+  assert.ok(round.reconcile(capture(server, { playerId: 0, inputAck: 1, score: 4 }), startAt + at(22)));
   assert.equal(round.sim.state, PHASE.Playing);
+  assert.equal(round.soloFall, null);
   assert.equal(round.sim.impact, null);
   assert.equal(round.sim.deathWorldX, null);
   assert.equal(round.sim.score, 4, 'restoring a passed pipe does not count it again');
   round.advance(startAt + at(24));
   assert.equal(round.sim.score, 5, 'a newly passed pipe scores before its checkpoint arrives');
+  assert.ok(round.flap(startAt + at(25)), 'control resumes after the server corrects a predicted death');
 });
 
 test('Hard solo keeps its flap frames and course motion through delayed and bunched checkpoints', () => {
