@@ -1,3 +1,4 @@
+import { apiFetch } from './client-build.js';
 import { drawBirdSprite } from './birds.js';
 import { WorldRenderer } from './world3d.js';
 
@@ -14,7 +15,7 @@ export function createCustomization({ getAccount, isOpen, loadSkins, onEquip }) 
   let category = 'skins';
 
   async function loadItems() {
-    const response = await fetch('/api/customization', { cache: 'no-store' });
+    const response = await apiFetch('/api/customization', { cache: 'no-store' });
     if (!response.ok) throw new Error();
     return (await response.json()).items;
   }
@@ -176,7 +177,7 @@ export function createCustomization({ getAccount, isOpen, loadSkins, onEquip }) 
     for (const button of list.querySelectorAll('.cosmetic-actions button:not(.alt)')) button.disabled = true;
     status.textContent = '';
     try {
-      const response = await fetch(isSkin ? '/api/auth/skin' : '/api/auth/customization', {
+      const response = await apiFetch(isSkin ? '/api/auth/skin' : '/api/auth/customization', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(isSkin ? { skin: item.id } : { item: item.id, action, expectedPrice: item.price }),

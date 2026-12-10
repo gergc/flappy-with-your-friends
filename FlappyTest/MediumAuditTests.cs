@@ -55,10 +55,10 @@ internal static class MediumAuditTests
             guests.Map(app, changelog);
             await app.StartAsync();
             var uri = new Uri(app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First());
-            using var guest = new HttpClient(new HttpClientHandler { UseCookies = false }) { BaseAddress = uri };
-            using var admin = new HttpClient { BaseAddress = uri };
+            using var guest = new GameTestClient(new HttpClientHandler { UseCookies = false }) { BaseAddress = uri };
+            using var admin = new GameTestClient { BaseAddress = uri };
             admin.DefaultRequestHeaders.Add("Cookie", Accounts.CookieName + "=" + actor.Token);
-            using var returning = new HttpClient { BaseAddress = uri };
+            using var returning = new GameTestClient { BaseAddress = uri };
             (await returning.PostAsJsonAsync("/api/device", new { })).EnsureSuccessStatusCode();
             storage.Read(db => db.Database.ExecuteSqlRaw("""
                 INSERT INTO flappy_guest_devices ("TokenHash","DisplayName","LastActiveUtc")

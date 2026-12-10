@@ -132,7 +132,7 @@ for (const difficulty of ['easy', 'hard']) {
     assert.equal(server.impact?.surface, 'upperPipe');
     const contact = at(server.frame);
     round.advance(contact);
-    const sim = round.sim, fall = round.soloFall;
+    const sim = round.sim, fall = round.fall;
     assert.ok(fall.pipeHit);
     assert.equal(sim.birdY, server.birdY);
     round.advance(contact + 100);
@@ -143,13 +143,13 @@ for (const difficulty of ['easy', 'hard']) {
     assert.equal(round.finished, false);
 
     assert.ok(round.reconcile(delayed, contact + 100));
-    assert.equal(round.soloFall, fall, 'a pre-contact checkpoint does not start a second bonk');
+    assert.equal(round.fall, fall, 'a pre-contact checkpoint does not start a second bonk');
     assert.equal(sim.birdY, droppedY);
     round.advance(contact + 190);
     const beforeResult = sim.birdY;
     const final = capture(server, { ...player, deathFrame: server.frame, impact: server.impact, score: 7 });
     assert.ok(round.reconcile(final, contact + 190, true));
-    assert.equal(round.soloFall, fall);
+    assert.equal(round.fall, fall);
     assert.equal(sim.impact, server.impact);
     assert.equal(sim.score, 7);
     assert.equal(sim.birdY, beforeResult, 'confirmation continues the fall from the visible pose');
@@ -170,7 +170,7 @@ test('solo can recover from a provisional collision and previews only newly pass
   server.pipes = [{ X: server.birdX, GapY: 320, Gap: 150 }];
   assert.ok(round.reconcile(capture(server, { playerId: 0, inputAck: 1 }), startAt + at(20)));
   assert.equal(round.sim.state, PHASE.Dead);
-  assert.ok(round.soloFall.pipeHit);
+  assert.ok(round.fall.pipeHit);
   round.advance(startAt + at(22));
   assert.ok(round.sim.birdY > round.sim.impact.y);
 
@@ -183,7 +183,7 @@ test('solo can recover from a provisional collision and previews only newly pass
   ];
   assert.ok(round.reconcile(capture(server, { playerId: 0, inputAck: 1, score: 4 }), startAt + at(22)));
   assert.equal(round.sim.state, PHASE.Playing);
-  assert.equal(round.soloFall, null);
+  assert.equal(round.fall, null);
   assert.equal(round.sim.impact, null);
   assert.equal(round.sim.deathWorldX, null);
   assert.equal(round.sim.score, 4, 'restoring a passed pipe does not count it again');
@@ -297,6 +297,7 @@ function capture(sim, bird = {}) {
 function worldAt(frame) {
   const sim = new Sim(start.seed);
   sim.multiplayer = true;
+  sim.predictCollisions = false; // This fixture advances the course without a pilot.
   sim.state = PHASE.Countdown;
   while (sim.frame < frame) sim.step();
   return sim;
@@ -305,11 +306,10 @@ function worldAt(frame) {
 test('an alive checkpoint replays pending inputs, and an ack removes rejected prediction', () => {
   const round = makeRound();
   const server = worldAt(800);
-  server.birdY = 505;
+  server.birdY = 300;
   server.setBirdVelocity(450);
   assert.ok(round.reconcile(capture(server), at(800)));
-  assert.ok(round.sim.birdY > 506, 'the prediction crosses a collision boundary');
-  assert.equal(round.sim.state, PHASE.Playing, 'a predicted collision never locks input');
+  assert.ok(round.sim.birdY > server.birdY, 'the client predicts ahead of the server');
   const flap = round.flap(at(801));
   assert.equal(flap.seq, 1);
   assert.equal(round.sim.birdV, -340, 'the player feels immediate feedback');
@@ -346,6 +346,107 @@ test('an alive checkpoint replays pending inputs, and an ack removes rejected pr
   assert.equal(round.sim.flapFrame, null, 'an acknowledged but rejected flap does not keep animating');
   assert.equal(round.reconcile(live, at(server.frame)), false, 'ignore an older checkpoint');
   assert.equal(round.reconcile({ ...rejected, roundId: 9 }, at(server.frame)), false);
+});
+
+for (const mode of ['race', 'endurance']) {
+  test(`${mode} pilot predicts a pipe hit and reconciles the fall from delayed server poses`, () => {
+    const clock = new ServerClock();
+    clock.observe(start.startAtMs, 0);
+    const pilot = new RoundPrediction({ ...start, mode }, 1, clock);
+    const observer = new RoundPrediction({ ...start, mode, spectating: mode === 'race' }, 2, clock);
+    const server = worldAt(800);
+    server.predictCollisions = true;
+    server.birdY = 250;
+    server.setBirdVelocity(60);
+    server.pipes = [{ X: server.birdX + 20, GapY: 320, Gap: 150 }];
+    const snapshot = () => ({
+      ...capture(server, { x: server.deathWorldX ?? server.worldX(), deathFrame, impact: server.impact }),
+      team: mode === 'endurance' ? { pilotId: 1, controlEpoch: 1, playerIds: [1, 2] } : null,
+    });
+    let deathFrame = null;
+    const first = snapshot();
+    assert.ok(pilot.reconcile(first, at(800)));
+    assert.ok(observer.reconcile(first, at(800)));
+    const contact = pilot.sim.impact, fall = pilot.fall;
+    assert.equal(contact.surface, 'upperPipe');
+    assert.equal(pilot.confirmedDead, false);
+    const hitFrame = pilot.sim.frame;
+    server.step();
+    const stale = snapshot();
+    pilot.advance(at(818));
+    const fallingY = pilot.sim.birdY;
+    assert.ok(fallingY > contact.y);
+    assert.ok(pilot.reconcile(stale, at(818)));
+    assert.equal(pilot.fall, fall);
+    assert.equal(pilot.sim.birdY, fallingY);
+    observer.advance(at(818));
+    assert.equal(observer.fall, null, 'other players do not invent a hit');
+    while (server.frame < hitFrame) server.step();
+    assert.equal(server.state, PHASE.Dead);
+    deathFrame = server.frame;
+    while (server.frame < 820) server.step();
+    assert.ok(pilot.reconcile(snapshot(), at(822)));
+    assert.equal(pilot.confirmedDead, true);
+    assert.equal(pilot.fall, fall, 'confirmation does not replay the impact');
+    assert.ok(pilot.sim.birdY >= fallingY);
+    while (server.frame < pilot.sim.frame) server.step();
+    assert.equal(pilot.sim.birdY, server.birdY, 'server-reported gravity is applied exactly once');
+    assert.equal(pilot.flap(at(823)), null);
+  });
+}
+
+test('a corrected multiplayer pipe hit clears feedback and replays the tap sent during the fall', () => {
+  const round = makeRound();
+  const server = worldAt(800);
+  server.birdY = 260;
+  server.pipes = [{ X: server.birdX, GapY: 320, Gap: 150 }];
+  round.reconcile(capture(server), at(800));
+  assert.ok(round.fall.pipeHit);
+  const input = round.flap(at(806));
+  assert.ok(input.frame > round.sim.frame);
+  server.step();
+  server.pipes = [];
+  server.setBirdVelocity(0);
+  round.reconcile(capture(server), at(810));
+  assert.equal(round.fall, null);
+  assert.equal(round.sim.impact, null);
+  assert.equal(round.sim.deathWorldX, null);
+  assert.equal(round.sim.state, PHASE.Playing);
+  assert.equal(round.sim.flapFrame, input.frame);
+});
+
+test('the last multiplayer hit stops the course while the fall continues behind the results', () => {
+  const client = makeRound();
+  const server = worldAt(800);
+  server.birdY = 35;
+  server.setBirdVelocity(-180);
+  const deathFrame = server.frame;
+  const x = server.worldX();
+  const impact = { surface: 'upperPipe', x, y: server.birdY, pipeX: x + 10, edgeY: 65 };
+  const snapshot = () => ({ ...capture(server, { deathFrame, x, impact, score: 4 }), courseStopFrame: deathFrame });
+  server.state = PHASE.Dead;
+  server.courseStopFrame = deathFrame;
+  const course = snapshot().course;
+  assert.ok(client.reconcile(snapshot(), at(800)));
+  const spectator = new RoundPrediction({ ...start, spectating: true }, 99, client.clock);
+  assert.ok(spectator.reconcile(snapshot(), at(800)));
+  spectator.advance(at(850));
+  assert.deepEqual(capture(spectator.sim).course, course);
+  const resultFrame = deathFrame + TICK * 3 / 4;
+  while (server.frame < resultFrame) server.step();
+  client.advance(at(resultFrame + 4));
+  const visibleY = client.sim.birdY;
+  assert.ok(visibleY < H - GROUND - BIRD_R);
+  assert.ok(client.reconcile(snapshot(), at(resultFrame + 4), true));
+  assert.equal(client.sim.birdY, visibleY, 'a delayed results packet does not rewind the fall');
+  client.advance(at(resultFrame + 30));
+  assert.ok(client.sim.birdY > visibleY);
+  client.advance(at(resultFrame + 3 * TICK));
+  assert.equal(client.sim.birdY, H - GROUND - BIRD_R);
+  assert.equal(client.sim.birdV, 0);
+  assert.deepEqual(capture(client.sim).course, course);
+  assert.equal(client.sim.timeSeconds(), deathFrame / TICK);
+  assert.equal(client.sim.score, 4);
 });
 
 test('a suspended client resumes from the new course and only confirmed death ends input', () => {
@@ -423,7 +524,9 @@ test('a remote crash keeps its impact and continues falling between snapshots', 
   for (let tick = 0; tick < 12; tick++) sim.fallAfterDeath();
   const dropped = { x: 100, y: sim.birdY, angle: sim.birdAngle, dead: true };
   assert.deepEqual(ghostPosition(ghost, 742, sim.tuning), dropped);
-  assert.deepEqual(ghostPosition(ghost, 760, sim.tuning), dropped);
+  sim.fallAfterDeath(18);
+  assert.deepEqual(ghostPosition(ghost, 760, sim.tuning), { ...dropped, y: sim.birdY, angle: sim.birdAngle });
+  assert.deepEqual(ghostPosition(ghost, 2000, sim.tuning), { ...dropped, y: H - GROUND - BIRD_R, angle: 0 });
 });
 
 test('score feedback pulses on an increase, resets between runs, and respects reduced motion', () => {
@@ -983,14 +1086,14 @@ test('browser predictor matches a live C# server through asymmetric latency and 
     }
     const versionResponse = await fetch(url + '/api/version');
     assert.ok(versionResponse.ok, 'the test clients can load the current build stamp');
-    const { version: build } = await versionResponse.json();
+    const { version: build, build: stamp } = await versionResponse.json();
 
     const clock = new ServerClock();
     // Both queues preserve WebSocket order, including head-of-line blocking.
     const up = orderedDelay([55, 135, 80, 65, 120, 95, 50]);
     const down = orderedDelay([75, 40, 105, 45, 60, 85, 55]);
-    const socket = new WebSocket(url.replace('http', 'ws') + '/ws');
-    const peer = new WebSocket(url.replace('http', 'ws') + '/ws');
+    const socket = new WebSocket(url.replace('http', 'ws') + '/ws?build=' + encodeURIComponent(stamp));
+    const peer = new WebSocket(url.replace('http', 'ws') + '/ws?build=' + encodeURIComponent(stamp));
     sockets.push(socket, peer);
     await Promise.all(sockets.map(ws => once(ws, 'open')));
     socket.onmessage = event => down.push(JSON.parse(event.data), performance.now());

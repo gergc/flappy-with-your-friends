@@ -1,3 +1,4 @@
+import { apiFetch } from './client-build.js';
 import { playerName } from './player-name.js';
 import { drawModeCardBird } from './birds.js';
 import { renderRankGuide } from './rank-badges.js';
@@ -42,7 +43,7 @@ function initRankHelp() {
     pending = true;
     status.textContent = 'Loading ranks…';
     try {
-      const res = await fetch('/api/ranks');
+      const res = await apiFetch('/api/ranks');
       if (!res.ok) throw new Error();
       renderRankGuide(list, (await res.json()).ranks);
       status.hidden = true;
@@ -157,7 +158,7 @@ export function initMultiplayer({ enter, back, play }) {
     if (panel.hidden || requestPending) return;
     requestPending = true;
     try {
-      const response = await fetch('/api/lobbies', { cache: 'no-store' });
+      const response = await apiFetch('/api/lobbies', { cache: 'no-store' });
       if (!response.ok) throw new Error();
       const { lobbies, fields, quickPlayPlayers } = await response.json();
       if (panel.hidden) return;

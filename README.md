@@ -110,3 +110,5 @@ WebSocket upgrade support — ready-made Caddy/nginx configs are in
 - `Dockerfile` — multi-stage build; `PORT` env overrides 8080.
 
 See the [database development and operator guide](docs/database.md) for local setup, migrations, and rollback.
+
+The browser pins the build supplied with the page. API clients should read the `build` field from `GET /api/version` and send it in `X-Flappy-Build` on game requests. EventSource and WebSocket clients can use the `build` query parameter instead. A stale or missing build receives HTTP 409 with `X-Flappy-Update: required`, or an update message on a game socket. Reload the client before continuing. Health and readiness probes remain available during version checks.

@@ -1,3 +1,4 @@
+import { apiFetch } from './client-build.js';
 // WebAudio engine: preloaded, phase-based gameplay soundtrack plus the
 // title / lobby / dead loops.
 //
@@ -73,14 +74,16 @@ export class AudioEngine {
   async _doInit() {
     this.ctx = new (window.AudioContext || window.webkitAudioContext)();
     this.musicGain = this.ctx.createGain();
-    this.musicGain.connect(this.ctx.destination);
     this.sfxGain = this.ctx.createGain();
+    // Preferences can arrive before the context exists. Both new gains default to 1.
+    this._applyVolumes();
+    this.musicGain.connect(this.ctx.destination);
     this.sfxGain.connect(this.ctx.destination);
 
     // Phase list is derived from the recorded files (server scans the folder,
     // so dropping in more Phase_N pairs just works — no client change).
     let man = { phases: [] };
-    try { man = await (await fetch('api/music')).json(); } catch { }
+    try { man = await (await apiFetch('api/music')).json(); } catch { }
     this.phases = (man.phases || []).slice().sort((a, b) => a.number - b.number);
 
     const names = ['title', 'lobby', 'dead', 'quack'];

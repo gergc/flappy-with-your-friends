@@ -636,7 +636,15 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 return;
             }
         }
-        else if (!round.Racers.Remove(client.Id) || round.Racers.Count > 0) return;
+        else
+        {
+            if (!round.Racers.Remove(client.Id)) return;
+            if (round.Racers.Count > 0)
+            {
+                ScheduleResultsIfAllDead(round);
+                return;
+            }
+        }
 
         CancelRound(round);
     }
@@ -662,8 +670,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                 while (round.Frame < target)
                 {
                     Step(round);
-                    if (round.ResultsFrame is null && round.Racers.Values.All(r => r.DeathFrame is not null))
-                        round.ResultsFrame = round.Frame + ResultsDelayFrames;
+                    ScheduleResultsIfAllDead(round);
                     if (round.Frame >= round.ResultsFrame) break;
                 }
 
@@ -893,6 +900,14 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         }
     }
 
+    private void ScheduleResultsIfAllDead(Round round)
+    {
+        if (round.ResultsFrame is not null || round.Racers.Values.Any(r => r.DeathFrame is null)) return;
+        round.ResultsFrame = round.Frame + ResultsDelayFrames;
+        round.LastSnapshotMs = Environment.TickCount64;
+        Publish(round);
+    }
+
     private void Step(Round round)
     {
         foreach (var racer in round.Racers.Values)
@@ -918,7 +933,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
                     if (peer != pilot.Outbox) peer.PlaySound(sound);
             }
 
-            racer.Sim.Step();
+            racer.Sim.Step(advanceCourse: round.ResultsFrame is null);
             if (racer.DeathFrame is null && racer.Sim.State == GameSim.Phase.Dead)
             {
                 racer.DeathFrame = racer.Sim.Frame;
@@ -946,6 +961,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     {
         RoundId = round.Id, Frame = round.Frame, ServerTimeMs = Environment.TickCount64,
         Course = round.Racers.Values.First().Sim.CaptureCourse(),
+        CourseStopFrame = round.ResultsFrame - ResultsDelayFrames,
         Players = round.Shared is { } shared
             ? [shared.Snapshot(round.Team.Find(c => c.Id == round.PilotId))]
             : round.Racers.Values.Select(r => r.Snapshot()).ToArray(),

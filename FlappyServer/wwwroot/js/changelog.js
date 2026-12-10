@@ -1,3 +1,4 @@
+import { apiFetch } from './client-build.js';
 const $ = id => document.getElementById(id);
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
@@ -66,7 +67,7 @@ function renderEntry(container, title, body, publishedUtc) {
 }
 
 async function request(path, options) {
-  const response = await fetch(path, options);
+  const response = await apiFetch(path, options);
   if (response.status === 204) return;
   const data = await response.json().catch(() => null);
   if (!response.ok) throw new Error(data?.error || 'The server could not complete the request.');

@@ -150,6 +150,7 @@ public static class Protocol
         public int Frame { get; set; }
         public long ServerTimeMs { get; set; }
         public required CourseState Course { get; set; }
+        public int? CourseStopFrame { get; set; }
         public required BirdState[] Players { get; set; }
         public TeamState? Team { get; set; }
     }

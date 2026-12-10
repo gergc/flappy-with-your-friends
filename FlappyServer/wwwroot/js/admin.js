@@ -1,3 +1,4 @@
+import { apiFetch } from './client-build.js';
 import { WorldRenderer } from './world3d.js';
 import { playerName, setPlayerName } from './player-name.js';
 import { ACCESSORY_OPTIONS, drawBirdSprite } from './birds.js';
@@ -9,7 +10,7 @@ const $ = id => document.getElementById(id);
 const jsonHeaders = { 'Content-Type': 'application/json' };
 
 async function adminRequest(path, options) {
-  const response = await fetch(path, options);
+  const response = await apiFetch(path, options);
   const data = response.status === 204 ? null : await response.json().catch(() => null);
   if (response.ok) return data;
   const message = response.status === 401 || response.status === 403 ? 'Sign in as an admin.'
