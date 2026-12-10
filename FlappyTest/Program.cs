@@ -151,6 +151,11 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     }
     Check(respectsMin, "min gap center shift keeps consecutive openings at least that far apart");
 
+    var fixedShift = new GameSim(17, GameplayTuning.Race with { MinGapShift = 90, MaxGapShift = 90 });
+    var sample = typeof(GameSim).GetMethod("SampleGapY", BindingFlags.NonPublic | BindingFlags.Instance)!;
+    double Gap(double lo, double hi) => (double)sample.Invoke(fixedShift, [lo, hi, (double?)100])!;
+    Check(Gap(10, 190) is 10 or 190 && Gap(20, 190) == 190 && Gap(10, 175) == 10 && Gap(50, 150) is >= 50 and <= 150,
+        "pipe sampler accepts exact left, right and paired endpoints and stays in bounds for an impossible shift");
     var bothShifted = new GameSim(777, GameplayTuning.Race with { MaxGapShift = 120, MinGapShift = 50 }) { Spectate = true };
     bothShifted.Flap();
     for (int i = 0; i < 240 * 20; i++) bothShifted.Step();
@@ -310,7 +315,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         var cookies = new CookieContainer();
         using var client = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
         var up = await client.PostAsync("/api/auth/signup",
-            new StringContent($$"""{"name":"{{name}}","password":"pw12345"}""", Encoding.UTF8, "application/json"));
+            new StringContent($$"""{"name":"{{name}}","password":"pw12345-test-passphrase"}""", Encoding.UTF8, "application/json"));
         if (!up.IsSuccessStatusCode)
             throw new InvalidOperationException(
                 $"signup failed: {name} ({(int)up.StatusCode}): {await up.Content.ReadAsStringAsync()}");
@@ -464,7 +469,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         Check(me0.StatusCode == HttpStatusCode.Unauthorized, "guest has no session");
 
         var up = await auth.PostAsync("/api/auth/signup",
-            new StringContent("""{"name":"Flappy","password":"hunter2"}""", Encoding.UTF8, "application/json"));
+            new StringContent("""{"name":"Flappy","password":"hunter2-test-passphrase"}""", Encoding.UTF8, "application/json"));
         Check(up.IsSuccessStatusCode, "signup succeeds");
 
         var me1 = await auth.GetStringAsync("/api/auth/me");
@@ -621,7 +626,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var cookies = new CookieContainer();
     using var http = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
     var up = await http.PostAsync("/api/auth/signup",
-        new StringContent("""{"name":"MpAce","password":"hunter2"}""", Encoding.UTF8, "application/json"));
+        new StringContent("""{"name":"MpAce","password":"hunter2-test-passphrase"}""", Encoding.UTF8, "application/json"));
     Check(up.IsSuccessStatusCode, "MP XP test: signup succeeds");
     var cookie = cookies.GetCookies(new Uri(url)).Single(c => c.Name == Accounts.CookieName).ToString();
 
@@ -790,7 +795,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     var cookies = new CookieContainer();
     using var http = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
     var up = await http.PostAsync("/api/auth/signup",
-        new StringContent("""{"name":"Matt","password":"hunter2"}""", Encoding.UTF8, "application/json"));
+        new StringContent("""{"name":"Matt","password":"hunter2-test-passphrase"}""", Encoding.UTF8, "application/json"));
     Check(up.IsSuccessStatusCode, "admin test: signup succeeds");
     using var oversized = await http.PostAsJsonAsync("/api/auth/login", new { name = "Matt", password = new string('p', 5000) });
     Check((int)oversized.StatusCode == 413, "oversized auth requests are rejected before credential verification");
@@ -805,7 +810,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         Check((await guestHttp.GetAsync("/api/admin/admins")).StatusCode == HttpStatusCode.Unauthorized,
             "the admin list rejects guests");
     await http.PostAsync("/api/auth/signup",
-        new StringContent("""{"name":"Norm","password":"hunter2"}""", Encoding.UTF8, "application/json"));
+        new StringContent("""{"name":"Norm","password":"hunter2-test-passphrase"}""", Encoding.UTF8, "application/json"));
     Check((await http.GetAsync("/api/admin/admins")).StatusCode == HttpStatusCode.Forbidden,
         "the admin list rejects signed-in non-admins");
     var promoteAsNorm = await http.PostAsync("/api/admin/admins",
@@ -815,7 +820,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     // Matt signs back in and promotes Norm through the menu; the promotions
     // are validated server-side (unknown name, already-admin, blank).
     await http.PostAsync("/api/auth/login",
-        new StringContent("""{"name":"Matt","password":"hunter2"}""", Encoding.UTF8, "application/json"));
+        new StringContent("""{"name":"Matt","password":"hunter2-test-passphrase"}""", Encoding.UTF8, "application/json"));
     var add = await http.PostAsync("/api/admin/admins",
         new StringContent("""{"name":"Norm"}""", Encoding.UTF8, "application/json"));
     var addDoc = JsonDocument.Parse(await add.Content.ReadAsStringAsync()).RootElement;
@@ -845,7 +850,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
     using (var randoHttp = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(url) })
     {
         await randoHttp.PostAsync("/api/auth/signup",
-            new StringContent("""{"name":"Rando","password":"hunter2"}""", Encoding.UTF8, "application/json"));
+            new StringContent("""{"name":"Rando","password":"hunter2-test-passphrase"}""", Encoding.UTF8, "application/json"));
         Check((await randoHttp.PostAsync("/api/chat/clear", null)).StatusCode == HttpStatusCode.Forbidden,
             "clearing the chat rejects signed-in non-admins");
         Check((await randoHttp.PostAsync("/api/chat/delete",
@@ -1274,6 +1279,13 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
         new Accounts(new TestSnapshot(TestFile("accounts.json"))).GetProfile("Renamed/User") is { Admin: true },
         "the rename persists and the old name is free");
 
+    using var auditGuest = new HttpClient { BaseAddress = uri };
+    Check((await auditGuest.GetAsync("/api/admin/audit")).StatusCode == HttpStatusCode.Unauthorized
+        && (await rando.GetAsync("/api/admin/audit")).StatusCode == HttpStatusCode.Forbidden, "audit history is admin-only");
+    var auditEntries = (await admin.GetFromJsonAsync<JsonElement>("/api/admin/audit")).GetProperty("entries");
+    Check(auditEntries.EnumerateArray().Any(e => e.GetProperty("actor").GetString() == "Matt" &&
+        e.GetProperty("action").GetString() == "PUT /api/admin/users" && e.GetProperty("result").GetString() == "Succeeded"),
+        "the audit menu returns completed user edits with actor and outcome");
     // ---- admin bans ----
     const string banRoute = "/api/admin/users/ban";
     Check((await rando.PostAsJsonAsync(banRoute, new { name = "Player00", banned = true })).StatusCode == HttpStatusCode.Forbidden,
@@ -1486,6 +1498,7 @@ await MultiplayerTimingTests.CheckSlowPeer(Check);
 await MultiplayerTimingTests.CheckEndurance(Check);
 await MultiplayerTimingTests.CheckRanked(Check);
 await MatchmakingTests.Check(Check);
+await MediumAuditTests.Solo(Check);
 await UnrankedLobbyTests.Check(Check);
 
 {
@@ -1642,21 +1655,21 @@ await UnrankedLobbyTests.Check(Check);
     var path = Path.Combine(Path.GetTempPath(), $"flappy-acc-unit-{Guid.NewGuid():N}.json");
     var acc = new Accounts(new TestSnapshot(path));
 
-    var up = acc.Signup("Zed", "s3cr3t-pw");
+    var up = acc.Signup("Zed", "s3cr3t-pw-test-passphrase");
     Check(up.Error is null && up.Name == "Zed" && up.Token.Length > 0, "signup returns a session token");
-    Check(acc.Login("zed", "s3cr3t-pw").Error is null, "login is case-insensitive on the username");
+    Check(acc.Login("zed", "s3cr3t-pw-test-passphrase").Error is null, "login is case-insensitive on the username");
     Check(acc.Login("Zed", "wrong").Error is not null, "login rejects a wrong password");
     Check(acc.Signup("zed", "other").Error is not null, "signup rejects a duplicate username");
-    Check(acc.Signup("", "pw").Error is not null && acc.Signup("Zed2", "").Error is not null,
+    Check(acc.Signup("", "fixture-password").Error is not null && acc.Signup("Zed2", "").Error is not null,
         "signup rejects blank username or password");
 
     // The file must hold hashes, never the plain-text password.
-    Check(!File.ReadAllText(path).Contains("s3cr3t-pw"), "password is stored hashed, not in plain text");
+    Check(!File.ReadAllText(path).Contains("s3cr3t-pw-test-passphrase"), "password is stored hashed, not in plain text");
 
     // "Server restart": a fresh store over the same file keeps everything.
     var reloaded = new Accounts(new TestSnapshot(path));
     Check(reloaded.ResolveSession(up.Token) == "Zed", "session tokens survive a restart");
-    Check(reloaded.Login("Zed", "s3cr3t-pw").Error is null, "password hashes survive a restart");
+    Check(reloaded.Login("Zed", "s3cr3t-pw-test-passphrase").Error is null, "password hashes survive a restart");
     reloaded.Logout(up.Token);
     Check(reloaded.ResolveSession(up.Token) is null, "logout invalidates the token");
     File.Delete(path);
@@ -1678,7 +1691,7 @@ await UnrankedLobbyTests.Check(Check);
 
     var path = Path.Combine(Path.GetTempPath(), $"flappy-xp-unit-{Guid.NewGuid():N}.json");
     var acc = new Accounts(new TestSnapshot(path));
-    acc.Signup("Zed", "s3cr3t-pw");
+    acc.Signup("Zed", "s3cr3t-pw-test-passphrase");
 
     Check(acc.AwardXp("Zed", 10) is { XpGained: 15, LevelBefore: 0, LevelAfter: 0 }, "running credits XP to the account");
     Check(acc.AwardXp("zed", 10) is { Xp: 30 }, "XP award is case-insensitive on the name and accumulates");
@@ -1724,11 +1737,11 @@ await UnrankedLobbyTests.Check(Check);
 {
     var path = Path.Combine(Path.GetTempPath(), $"flappy-admin-test-{Guid.NewGuid():N}.json");
     var acc = new Accounts(new TestSnapshot(path));
-    Check(acc.Signup("Matt", "pw").Error is null && acc.Signup("Greg", "pw").Error is null,
+    Check(acc.Signup("Matt", "fixture-password").Error is null && acc.Signup("Greg", "fixture-password").Error is null,
         "default admin signups succeed");
-    acc.Signup("Norm", "pw");
-    var first = acc.Login("Norm", "pw");
-    var other = acc.Login("Norm", "pw");
+    acc.Signup("Norm", "fixture-password");
+    var first = acc.Login("Norm", "fixture-password");
+    var other = acc.Login("Norm", "fixture-password");
     using var watching = acc.WatchSession(first.Token, "Norm")!;
     using var independent = acc.WatchSession(other.Token, "Norm")!;
     acc.Logout(first.Token);
@@ -1747,6 +1760,31 @@ await UnrankedLobbyTests.Check(Check);
     Check(!acc.AddAdmin("Norm").Ok, "promoting an existing admin reports it");
     Check(!acc.AddAdmin("Ghost").Ok, "promoting a nonexistent account is rejected");
     Check(!acc.AddAdmin("  ").Ok, "promoting a blank name is rejected");
+    var limits = new Accounts();
+    var salt = new byte[16];
+    var oldHash = System.Security.Cryptography.Rfc2898DeriveBytes.Pbkdf2("short", salt, 100000,
+        System.Security.Cryptography.HashAlgorithmName.SHA256, 32);
+    var legacy = new MemorySnapshot();
+    legacy.Write(JsonSerializer.Serialize(new[] { new Accounts.Account { Name = "LegacyPass",
+        PasswordHash = $"pbkdf2$100000${Convert.ToBase64String(salt)}${Convert.ToBase64String(oldHash)}" } }));
+    Check(new Accounts(legacy).Login("LegacyPass", "short").Error == null,
+        "an existing account can sign in with its pre-policy short password");
+    Check(limits.Signup("Small", new string('a', 14)).Error != null &&
+        limits.Signup("Minimum", new string('a', 15)).Error == null &&
+        limits.Signup("Maximum", new string('a', 128)).Error == null &&
+        limits.Login("Maximum", new string('a', 128)).Error == null &&
+        limits.Signup("Excess", new string('a', 129)).Error != null, "signup and login handle password length boundaries without truncation");
+    Check(acc.RenameUser("Norm", "NewNorm").Error != null, "a live game connection prevents renaming its account");
+    var alias = limits.CrewIdentity("Minimum");
+    var crew = new CrewRecords();
+    var historicalKey = CrewRecords.Key([(alias, "Minimum")]);
+    crew.Submit(historicalKey, 13, [CrewRecords.EncodeMember("Minimum", true)]);
+    crew.RenameMember("Minimum", "Later");
+    Check(crew.Best(historicalKey) == 13 && crew.Top(1)[0].Accounts![0] == "Later",
+        "the renamed pilot remains attached to the verified historic roster and original score");
+    limits.RenameUser("Minimum", "Later");
+    limits.Signup("Minimum", "distinct-account-password");
+    Check(alias == limits.CrewIdentity("Later") && alias != limits.CrewIdentity("Minimum"), "renamed and newly reused display names have distinct crew identities");
     var isolated = new Accounts();
     var owner = isolated.ProvisionAdmin("Operator", "fixture-password");
     Check(owner.Error == null && isolated.IsAdmin("Operator") &&
@@ -1829,7 +1867,7 @@ await UnrankedLobbyTests.Check(Check);
         "the catalog leads with the accessory-gated special Liopleurodon skin");
 
     await http.PostAsync("/api/auth/signup",
-        new StringContent("""{"name":"Flyer","password":"pw12345"}""", Encoding.UTF8, "application/json"));
+        new StringContent("""{"name":"Flyer","password":"pw12345-test-passphrase"}""", Encoding.UTF8, "application/json"));
 
     var me = JsonDocument.Parse(await http.GetStringAsync("/api/auth/me")).RootElement;
     Check(me.GetProperty("name").GetString() == "Flyer" && me.GetProperty("level").GetInt32() == 0
@@ -1890,7 +1928,7 @@ await UnrankedLobbyTests.Check(Check);
     using (var guest = new HttpClient { BaseAddress = new Uri(url) })
     {
         await guest.PostAsync("/api/auth/signup",
-            new StringContent("""{"name":"Other","password":"pw12345"}""", Encoding.UTF8, "application/json"));
+            new StringContent("""{"name":"Other","password":"pw12345-test-passphrase"}""", Encoding.UTF8, "application/json"));
         accounts.AwardXp("Other", 247);
         await guest.PostAsync("/api/auth/logout", null);
         await guest.PostAsync("/api/score",
@@ -1940,7 +1978,7 @@ await UnrankedLobbyTests.Check(Check);
     var cookies = new CookieContainer();
     using var http = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
     await http.PostAsync("/api/auth/signup",
-        new StringContent("""{"name":"Flyer","password":"hunter2"}""", Encoding.UTF8, "application/json"));
+        new StringContent("""{"name":"Flyer","password":"hunter2-test-passphrase"}""", Encoding.UTF8, "application/json"));
 
     // An account that never saved anything reads back the client's defaults.
     var fresh = JsonDocument.Parse(await http.GetStringAsync("/api/settings/me")).RootElement;
@@ -1968,7 +2006,7 @@ await UnrankedLobbyTests.Check(Check);
     using (var other = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() }) { BaseAddress = new Uri(url) })
     {
         await other.PostAsync("/api/auth/signup",
-            new StringContent("""{"name":"Wing","password":"hunter2"}""", Encoding.UTF8, "application/json"));
+            new StringContent("""{"name":"Wing","password":"hunter2-test-passphrase"}""", Encoding.UTF8, "application/json"));
         Check(JsonDocument.Parse(await other.GetStringAsync("/api/settings/me")).RootElement
             .GetProperty("music").GetInt32() == 100,
             "a different account still reads the defaults");
@@ -2080,7 +2118,7 @@ await UnrankedLobbyTests.Check(Check);
         using var http = new HttpClient(new HttpClientHandler { CookieContainer = new CookieContainer() })
             { BaseAddress = new Uri(url) };
         await http.PostAsync("/api/auth/signup",
-            new StringContent("""{"name":"Racer","password":"pw12345"}""", Encoding.UTF8, "application/json"));
+            new StringContent("""{"name":"Racer","password":"pw12345-test-passphrase"}""", Encoding.UTF8, "application/json"));
 
         var ranks = JsonDocument.Parse(await http.GetStringAsync("/api/ranks")).RootElement;
         Check(ranks.GetProperty("ranks").GetArrayLength() == 10, "GET /api/ranks serves the ten-bird ladder");
@@ -2132,7 +2170,7 @@ await UnrankedLobbyTests.Check(Check);
             var cookies = new CookieContainer();
             using var client = new HttpClient(new HttpClientHandler { CookieContainer = cookies }) { BaseAddress = new Uri(url) };
             var up = await client.PostAsync("/api/auth/signup",
-                new StringContent($$"""{"name":"{{name}}","password":"pw12345"}""", Encoding.UTF8, "application/json"));
+                new StringContent($$"""{"name":"{{name}}","password":"pw12345-test-passphrase"}""", Encoding.UTF8, "application/json"));
             if (!up.IsSuccessStatusCode)
                 throw new InvalidOperationException($"signup failed: {name}");
             return cookies.GetCookies(new Uri(url)).Single(c => c.Name == Accounts.CookieName).ToString();
@@ -2190,13 +2228,13 @@ await UnrankedLobbyTests.Check(Check);
     await app.StartAsync();
     var url = app.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!.Addresses.First();
     var wsUrl = new Uri(url.Replace("http", "ws") + "/ws/solo");
-    var signup = accounts.Signup("SoloPilot", "pw12345");
+    var signup = accounts.Signup("SoloPilot", "pw12345-test-passphrase");
     var initialXp = accounts.AwardXp("SoloPilot", 35)!.Xp;
     string cookie = $"{Accounts.CookieName}={signup.Token}";
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
 
     using var adminHttp = new HttpClient { BaseAddress = new Uri(url) };
-    var admin = accounts.ProvisionAdmin("Matt", "pw12345");
+    var admin = accounts.ProvisionAdmin("Matt", "pw12345-test-passphrase");
     adminHttp.DefaultRequestHeaders.Add("Cookie", $"{Accounts.CookieName}={admin.Token}");
     async Task<JsonElement> ActiveGames() =>
         (await adminHttp.GetFromJsonAsync<JsonElement>("/api/admin/games")).GetProperty("games");

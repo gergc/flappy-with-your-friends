@@ -23,6 +23,42 @@ namespace FlappyServer.Persistence.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("FlappyServer.Persistence.Entities.AdminAuditEntry", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Actor")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Fields")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Result")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("Target")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("WhenUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("flappy_admin_audit", (string)null);
+                });
+
             modelBuilder.Entity("FlappyServer.Persistence.Entities.CoinAwardReceipt", b =>
                 {
                     b.Property<Guid>("Id")
@@ -65,6 +101,9 @@ namespace FlappyServer.Persistence.Migrations
 
                     b.Property<long>("Coins")
                         .HasColumnType("bigint");
+
+                    b.Property<string>("CrewIdentity")
+                        .HasColumnType("text");
 
                     b.Property<int>("EquippedCosmetics")
                         .HasColumnType("integer");
@@ -490,7 +529,14 @@ namespace FlappyServer.Persistence.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("character varying(16)");
 
+                    b.Property<DateTime>("LastActiveUtc")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasDefaultValueSql("CURRENT_TIMESTAMP");
+
                     b.HasKey("TokenHash");
+
+                    b.HasIndex("LastActiveUtc");
 
                     b.ToTable("flappy_guest_devices", (string)null);
                 });

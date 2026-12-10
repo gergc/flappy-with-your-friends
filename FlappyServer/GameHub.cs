@@ -433,11 +433,13 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
     private void ForceStartRound(Client client)
     {
         if (!client.IsAdmin || _ranked || _round is not null) return;
+        var entry = accounts.Audit.Begin(client.AccountName!, "Force start", _mode, "");
         client.Spectator = false;   // an admin pressing start is always a player
         client.Ready = true;
         _startScheduled = false;    // skip the ready grace window: admins mean it now
         BroadcastLobby();
         StartRoundIfReady(force: true);
+        accounts.Audit.Finish(entry, _round == null ? "Rejected" : "Succeeded");
     }
 
     private async Task StartAfterReadyWindowAsync()
@@ -469,7 +471,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         if (round.Mode == Protocol.Endurance)
         {
             round.Team.AddRange(players);
-            round.CrewKey = CrewRecords.Key(players.Select(p => (p.AccountName, p.Name)));
+            round.CrewKey = CrewRecords.Key(players.Select(p => (accounts.CrewIdentity(p.AccountName), p.Name)));
             round.CrewMembers = players.Select(p => CrewRecords.EncodeMember(p.Name, p.AccountName != null)).ToArray();
             round.CrewBest = _records.Best(round.CrewKey);
             round.Shared = CreateRacer(round, players[0], fixedDifficulty: true);

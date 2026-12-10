@@ -217,7 +217,7 @@ export class Sim {
     // pipe's center; the minimum shift excludes a band around it.
     const aLo = minY, aHi = Math.min(maxY, alignedY - minGapShift);
     const bLo = Math.max(minY, alignedY + minGapShift), bHi = maxY;
-    const aOk = aHi > aLo, bOk = bHi > bLo;
+    const aOk = aHi >= aLo, bOk = bHi >= bLo;
     if (aOk && bOk)
       return this.nextRandom() < 0.5
         ? aLo + this.nextRandom() * (aHi - aLo)

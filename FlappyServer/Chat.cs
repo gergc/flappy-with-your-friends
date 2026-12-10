@@ -46,7 +46,7 @@ public class Chat
 
     private readonly SnapshotStore _store;
     private readonly object _lock = new();
-    private readonly List<Message> _messages = new();
+    private List<Message> _messages = new();
     private int _nextId;   // last id handed out; seeded from the log on load
 
     /// <summary>
@@ -75,12 +75,9 @@ public class Chat
 
         lock (_lock)
         {
-            var msg = new Message { Id = ++_nextId, Name = name, Text = text, WhenUtc = DateTime.UtcNow, Level = level };
-            _messages.Add(msg);
-            if (_messages.Count > MaxHistory)
-                _messages.RemoveRange(0, _messages.Count - MaxHistory);
-            Version++;
-            Save();
+            var msg = new Message { Id = _nextId + 1, Name = name, Text = text, WhenUtc = DateTime.UtcNow, Level = level };
+            Commit(_messages.Append(msg).TakeLast(MaxHistory).ToList());
+            _nextId = msg.Id;
             return msg;
         }
     }
@@ -101,9 +98,7 @@ public class Chat
         {
             var msg = _messages.Find(m => m.Id == id);
             if (msg is null) return false;
-            _messages.Remove(msg);
-            Version++;
-            Save();
+            Commit(_messages.Where(m => m.Id != id).ToList());
             return true;
         }
     }
@@ -115,18 +110,9 @@ public class Chat
     {
         lock (_lock)
         {
-            var changed = false;
-            foreach (var msg in _messages)
-                if (string.Equals(msg.Name, oldName, StringComparison.OrdinalIgnoreCase))
-                {
-                    msg.Name = newName;
-                    changed = true;
-                }
-            if (changed)
-            {
-                Version++;
-                Save();
-            }
+            if (!_messages.Any(m => string.Equals(m.Name, oldName, StringComparison.OrdinalIgnoreCase))) return;
+            Commit(_messages.Select(m => string.Equals(m.Name, oldName, StringComparison.OrdinalIgnoreCase)
+                ? new Message { Id = m.Id, Name = newName, Text = m.Text, WhenUtc = m.WhenUtc, Level = m.Level } : m).ToList());
         }
     }
 
@@ -136,9 +122,7 @@ public class Chat
     {
         lock (_lock)
         {
-            _messages.Clear();
-            Version++;
-            Save();
+            Commit([]);
         }
     }
 
@@ -210,20 +194,17 @@ public class Chat
                 _messages.RemoveRange(0, _messages.Count - MaxHistory);
             // A GUID log stays readable by the previous build through startup
             // and its health check. The next chat write saves the numeric ids.
-            if (assigned && _store.IsFixture && !list.Any(m => m.HasGuidId)) Save();
+            if (assigned && _store.IsFixture && !list.Any(m => m.HasGuidId)) Commit(_messages);
         }
         catch when (_store.IsFixture) { /* corrupt or unreadable fixture: start fresh rather than crash */ }
     }
 
-    private bool Save()
+    private void Commit(List<Message> messages)
     {
-        try
-        {
-            if (_store is RelationalStore rows)
-                rows.Save(db => rows.Chat.Stage(db, _messages.Select(r => new FlappyChat { Id = r.Id, Name = r.Name, Text = r.Text, WhenUtc = r.WhenUtc, Level = r.Level })));
-            else _store.Write(JsonSerializer.Serialize(_messages));
-            return true;
-        }
-        catch { return false; }
+        if (_store is RelationalStore rows)
+            rows.Save(db => rows.Chat.Stage(db, messages.Select(r => new FlappyChat { Id = r.Id, Name = r.Name, Text = r.Text, WhenUtc = r.WhenUtc, Level = r.Level })));
+        else _store.Write(JsonSerializer.Serialize(messages));
+        _messages = messages;
+        Version++;
     }
 }

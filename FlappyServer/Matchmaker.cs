@@ -32,6 +32,7 @@ public sealed class Matchmaker : IDisposable
     private static readonly TimeSpan DefaultTick = TimeSpan.FromMilliseconds(500);
     private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(5);
 
+    private readonly SemaphoreSlim _admission = new(64);
     private readonly object _gate = new();
     private readonly List<Ticket> _queue = new();
     private readonly List<Lobby> _lobbies = new();
@@ -64,6 +65,10 @@ public sealed class Matchmaker : IDisposable
         /// <summary>The player's Glicko-2 rating, snapshotted at queue time —
         /// the match is judged on the rating they brought with them.</summary>
         public double Rating { get; set; }
+        // A ticket can accept a match between completed status writes. A blocked
+        // peer cannot reserve the opponent another responsive ticket needs.
+        public bool ReadyToPair { get; set; }
+        public bool Widened { get; set; }
         public Lobby? Lobby { get; set; }
         public TaskCompletionSource<bool> Dispatched { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -139,18 +144,26 @@ public sealed class Matchmaker : IDisposable
     /// session. Returns when the lobby session ends (or immediately, for an
     /// invalid join / a player who goes away while queued).
     /// </summary>
-    public async Task AcceptAsync(WebSocket socket, string? accountName, Func<bool>? moderated = null, CancellationToken revoked = default)
+    public async Task AcceptAsync(WebSocket socket, string? accountName, Func<bool>? moderated = null, CancellationToken revoked = default, CancellationToken requestAborted = default)
     {
+        if (accountName is null || !_admission.Wait(0))
+        {
+            await GameHub.SendErrorAsync(socket, accountName is null ? "Competitive requires a signed-in account." : "Ranked admission is busy. Try again.");
+            return;
+        }
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(revoked, requestAborted, _stopping, _cts.Token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(10));
         Protocol.JoinMsg? join;
         try
         {
-            join = Protocol.Deserialize(await GameHub.ReceiveTextAsync(socket, revoked) ?? "")
+            join = Protocol.Deserialize(await GameHub.ReceiveTextAsync(socket, deadline.Token) ?? "")
                 as Protocol.JoinMsg;
         }
         catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or ObjectDisposedException)
         {
             return;   // the player went away before joining
         }
+        finally { _admission.Release(); }
         if (GameHub.ValidateJoin(join, accountName, _serverVersion, ranked: true) is { } error)
         {
             await GameHub.SendErrorAsync(socket, error);
@@ -168,13 +181,13 @@ public sealed class Matchmaker : IDisposable
         int queued;
         lock (_gate)
         {
-            admitted = !revoked.IsCancellationRequested && _activeAccounts.Add(accountName!);
+            admitted = _queue.Count < 256 && !revoked.IsCancellationRequested && _activeAccounts.Add(accountName!);
             if (admitted) _queue.Add(ticket);
             queued = _queue.Count;
         }
         if (!admitted)
         {
-            await GameHub.SendErrorAsync(socket, "This account is already in Competitive.");
+            await GameHub.SendErrorAsync(socket, queued >= 256 ? "Competitive queue is full." : "This account is already in Competitive.");
             return;
         }
         _log($"'{accountName}' entered the competitive queue. ({queued} waiting)");
@@ -184,15 +197,45 @@ public sealed class Matchmaker : IDisposable
             // Observe disconnects as soon as they happen. Hand the pending
             // read to the hub when matched so neither reader aborts the socket.
             var incoming = ReceiveQueuedAsync(socket);
-            while (await Task.WhenAny(ticket.Dispatched.Task, incoming) == incoming)
+            using var timer = new PeriodicTimer(_tick);
+            var nextStatus = Task.FromResult(true);
+            while (!ticket.Dispatched.Task.IsCompleted)
             {
-                if (await incoming is null) return;
-                incoming = ReceiveQueuedAsync(socket);
+                if (nextStatus.IsCompleted)
+                {
+                    int count;
+                    lock (_gate)
+                    {
+                        if (ticket.Dispatched.Task.IsCompleted) break;
+                        ticket.ReadyToPair = false;
+                        count = _queue.Count;
+                    }
+                    var waited = Environment.TickCount64 - ticket.EnqueuedAtMs;
+                    var status = Protocol.Serialize(new Protocol.MatchmakingMsg
+                    {
+                        Queued = count, WaitingMs = waited, Widened = waited >= _widenAfter.TotalMilliseconds
+                    });
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(revoked, requestAborted, _cts.Token);
+                    timeout.CancelAfter(SendTimeout);
+                    await socket.SendAsync(Encoding.UTF8.GetBytes(status), WebSocketMessageType.Text, true, timeout.Token);
+                    lock (_gate)
+                    {
+                        ticket.Widened = waited >= _widenAfter.TotalMilliseconds;
+                        ticket.ReadyToPair = true;
+                    }
+                    nextStatus = timer.WaitForNextTickAsync().AsTask();
+                }
+                await Task.WhenAny(ticket.Dispatched.Task, incoming, nextStatus);
+                if (incoming.IsCompleted)
+                {
+                    if (await incoming is null) return;
+                    incoming = ReceiveQueuedAsync(socket);
+                }
             }
             await ticket.Dispatched.Task;
             await ticket.Lobby!.Hub.HandleAsync(socket, accountName, ticket.Join, incoming, moderated, revoked: revoked);
         }
-        catch (TaskCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or ObjectDisposedException)
         {
             return;   // shut down, or the formation pass dropped a dead socket
         }
@@ -228,7 +271,6 @@ public sealed class Matchmaker : IDisposable
             while (await timer.WaitForNextTickAsync(_cts.Token))
             {
                 RetireEmptyLobbies();
-                await UpdateQueuedStatusAsync();
                 FormLobbies();
             }
         }
@@ -246,35 +288,6 @@ public sealed class Matchmaker : IDisposable
             foreach (var lobby in empty) _lobbies.Remove(lobby);
         }
         if (empty.Count > 0) _log("Retired an emptied competitive lobby.");
-    }
-
-    /// <summary>Queue status for every player still waiting, so the client
-    /// can show how long the search has been running and whether it widened.
-    /// Sent from the loop thread only: a ticket here is by definition not
-    /// dispatched yet, so no lobby outbox can be writing to the socket.</summary>
-    private async Task UpdateQueuedStatusAsync()
-    {
-        Ticket[] queued;
-        long now = Environment.TickCount64;
-        lock (_gate) queued = _queue.ToArray();
-        foreach (var ticket in queued)
-        {
-            if (ticket.Socket.State != WebSocketState.Open) continue;
-            long waited = now - ticket.EnqueuedAtMs;
-            var json = Protocol.Serialize(new Protocol.MatchmakingMsg
-            {
-                Queued = queued.Length,
-                WaitingMs = waited,
-                Widened = waited >= _widenAfter.TotalMilliseconds,
-            });
-            try
-            {
-                using var timeout = new CancellationTokenSource(SendTimeout);
-                await ticket.Socket.SendAsync(Encoding.UTF8.GetBytes(json),
-                    WebSocketMessageType.Text, true, timeout.Token);
-            }
-            catch { /* the socket died between queueing and this sweep */ }
-        }
     }
 
     private void FormLobbies()
@@ -296,13 +309,16 @@ public sealed class Matchmaker : IDisposable
                     ticket.Dispatched.TrySetCanceled();
                 }
 
+                var eligible = _queue.Where(t => t.ReadyToPair).ToArray();
+                if (eligible.Length == 0) return;
+
                 // The remaining player's replacement search starts when the seat opens.
                 // As with a new pair, the longer of the two waits determines the window.
                 foreach (var lobby in _lobbies.ToArray())
                 {
-                    if (lobby.Players.Count != 1 || !lobby.Hub.CanTopUp || _queue.Count == 0) continue;
+                    if (lobby.Players.Count != 1 || !lobby.Hub.CanTopUp) continue;
                     var remainingRating = _ratings.Get(lobby.Players[0].AccountName).Rating;
-                    var pick = _queue
+                    var pick = eligible
                         .Where(t => Math.Abs(t.Rating - remainingRating) <= MatchWindow
                             || now - Math.Min(t.EnqueuedAtMs, lobby.VacancySinceMs) >= _widenAfter.TotalMilliseconds)
                         .OrderBy(t => Math.Abs(t.Rating - remainingRating))
@@ -322,11 +338,11 @@ public sealed class Matchmaker : IDisposable
                 //    wait decides how wide the search may be — past
                 //    WidenAfter the window opens completely and the nearest
                 //    opponents win, whatever the rating gap.
-                foreach (var seed in _queue.OrderBy(t => t.EnqueuedAtMs).ToArray())
+                foreach (var seed in eligible.OrderBy(t => t.EnqueuedAtMs))
                 {
-                    bool widened = now - seed.EnqueuedAtMs >= _widenAfter.TotalMilliseconds;
+                    bool widened = seed.Widened;
                     double window = widened ? double.PositiveInfinity : MatchWindow;
-                    var mates = _queue
+                    var mates = eligible
                         .Where(t => !ReferenceEquals(t, seed) && Math.Abs(t.Rating - seed.Rating) <= window)
                         .OrderBy(t => Math.Abs(t.Rating - seed.Rating))
                         .ThenBy(t => t.EnqueuedAtMs)

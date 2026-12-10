@@ -2329,8 +2329,9 @@ function pushSettings() {
         method: owner ? 'POST' : 'PUT', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(profile),
       });
-      if (response.ok && !owner) deviceSettings = profile;
-    } catch { /* Keep the session settings while offline. */ }
+      if (!response.ok) throw new Error('Settings save failed');
+      if (!owner) deviceSettings = profile;
+    } catch { showToast('Settings are active here, but could not be saved. Please try again.'); }
   }, 400);
 }
 // Apply a server-served bundle to the live settings state (volumes clamped to

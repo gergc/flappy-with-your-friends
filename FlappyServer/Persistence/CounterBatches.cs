@@ -12,6 +12,8 @@ internal sealed class CounterBatches
     private Dictionary<string, Stats.UserStats> saved = new(StringComparer.OrdinalIgnoreCase);
     private Pending? pending;
 
+    public void Forget(string player) => saved.Remove(player);
+
     public void Seed(string player, Stats.UserStats counters) => saved.Add(player, counters);
 
     public (long Total, long Revision) Flush(RelationalStore store, long previousTotal, long total, long revision,

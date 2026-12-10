@@ -1157,3 +1157,6 @@ button.stat-plate:disabled { cursor: default; }
   color: #ffd76b;
   text-shadow: none;
 }
+
+.audit-table { width: 100%; border-collapse: collapse; text-align: left; }
+.audit-table th, .audit-table td { padding: .65rem; border-bottom: 1px solid #b0c9cc; vertical-align: top; }

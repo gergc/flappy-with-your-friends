@@ -79,7 +79,7 @@ internal static class PostgresMigrationTests
             check(accounts.GetProfile("matt") is { Admin: true, Xp: 12 }, "PostgreSQL imports legacy account data");
             check(accounts.GetWallet("Matt") is { Coins: 0, Owned.Length: 0, Theme: Customization.ClassicTheme },
                 "legacy accounts start with an empty wallet and the Classic theme");
-            var signup = accounts.Signup("TestFlyer", "test-secret");
+            var signup = accounts.Signup("TestFlyer", "test-secret-test-passphrase");
             check(signup.Error is null, "PostgreSQL saves new accounts");
             token = signup.Token;
             check(accounts.AwardXp("TestFlyer", 2700, coinAwardId, earnsXp: false) is { CoinsGained: 557 }
@@ -216,6 +216,7 @@ internal static class PostgresMigrationTests
                 "PostgreSQL reads stored ranked matches and head-to-head after restart");
         }
 
+        MediumAuditTests.Database(connectionString, check).GetAwaiter().GetResult();
         ConcurrentStorageTests.Run(connectionString,check);
         CheckFailedRound(connectionString, check).GetAwaiter().GetResult();
         using var connection = new NpgsqlConnection(connectionString);
@@ -249,8 +250,8 @@ internal static class PostgresMigrationTests
         using var stats = new Stats(Store("Stats"));
         var hub = new GameHub(_ => { }, board, accounts, new CrewRecords(Store("CrewRecords")), stats);
         const string first = "CommitPilot", second = "RollbackPilot";
-        accounts.Signup(first, "fixture");
-        accounts.Signup(second, "fixture");
+        accounts.Signup(first, "fixture-password");
+        accounts.Signup(second, "fixture-password");
         using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
         async Task Sql(string sql)

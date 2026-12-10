@@ -40,7 +40,9 @@ if (args is ["--create-admin", var username])
     if (!Console.IsInputRedirected) throw new ArgumentException("Pipe the new admin password on standard input.");
     using var adminStorage = new GameDatabase(connectionString);
     var adminAccounts = new Accounts(new RelationalStore(adminStorage, "Accounts"));
+    var audit = adminAccounts.Audit.Begin("Deployment operator", "Provision administrator", username, "Admin");
     var created = adminAccounts.ProvisionAdmin(username, Console.ReadLine() ?? "");
+    adminAccounts.Audit.Finish(audit, created.Error == null ? "Succeeded" : "Rejected");
     if (created.Error != null) throw new InvalidOperationException(created.Error);
     adminAccounts.Logout(created.Token);
     Console.WriteLine($"Provisioned admin account {created.Name}.");
@@ -60,7 +62,7 @@ var changelog = new Changelog(Store("Changelog"));
 using var stats = new Stats(Store("Stats"));
 var app = Bootstrap.Create(leaderboard: leaderboard, chat: chat, accounts: accounts, records: records,
     stats: stats, settings: settings, gameplay: gameplay, ratings: ratings, changelog: changelog);
-new GuestPreferences(storage).Map(app, changelog);
+new GuestPreferences(storage, stats).Map(app, changelog);
 app.MapGet("/ready", () =>
 {
     try

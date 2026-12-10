@@ -81,8 +81,6 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
                 return;
             }
 
-            string? startJson = null;
-            string? snapshot = null;
             if (FindRun(id) is { } found)
             {
                 lock (found)
@@ -91,22 +89,21 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
                     {
                         found.Observers.Add(outbox);
                         run = found;
-                        startJson = JsonSerializer.Serialize(new
+                        var startJson = JsonSerializer.Serialize(new
                         {
                             type = "soloStart", roundId = found.Id, seed = found.Seed,
                             tuning = found.Tuning, startYOffset = found.StartYOffset,
                         }, Protocol.Json);
-                        snapshot = found.LatestSnapshot.Length > 0 ? found.LatestSnapshot : null;
+                        outbox.Control(startJson, roundBoundary: false);
+                        if (found.LatestSnapshot.Length > 0) outbox.Publish(found.LatestSnapshot);
                     }
                 }
             }
-            if (startJson is null)
+            if (run is null)
             {
                 await GameHub.SendErrorAsync(socket, "That run has ended.");
                 return;
             }
-            outbox.Control(startJson, roundBoundary: false);
-            if (snapshot is not null) outbox.Publish(snapshot);
 
             writer = outbox.WriteAsync();
             while (await GameHub.ReceiveTextAsync(socket, lifetime.Token) is { } line)
@@ -133,7 +130,7 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
         using var joinTimeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         joinTimeout.CancelAfter(TimeSpan.FromSeconds(10));
         Task<string?>? input = null;
-        int? activeRunId = null;
+        Run? activeRun = null;
         try
         {
             var line = await GameHub.ReceiveTextAsync(socket, joinTimeout.Token);
@@ -181,7 +178,7 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
             sim.Flap();
             var run = new Run(roundId, join.Difficulty, name ?? "Guest", accounts.IsAdmin(account),
                 seed, tuning, startYOffset);
-            activeRunId = roundId;
+            activeRun = run;
             _activeRuns[roundId] = run;
 
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(8));
@@ -231,7 +228,6 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
                 }
                 if (sim.State == GameSim.Phase.Dead)
                 {
-                    _activeRuns.TryRemove(roundId, out _);
                     // Only this loop can commit, and it exits after the terminal
                     // state. Sending the result is independent of saving it.
                     if (lifetime.IsCancellationRequested || (input.IsCompleted && await input is null))
@@ -243,9 +239,8 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
                     }
                     var result = SaveResult(sim, join.Difficulty, account, account ?? guestKey, coinAwardId);
                     var terminal = JsonSerializer.Serialize(new { type = "soloResult", state = Capture(), result }, Protocol.Json);
-                    await SendAsync(socket, terminal, lifetime.Token);
-                    // The observer view ends on the same terminal frame the player got.
                     RetireRun(run, terminal);
+                    await SendAsync(socket, terminal, lifetime.Token);
                     using var closeTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
                     await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Run over", closeTimeout.Token);
                     await input.WaitAsync(closeTimeout.Token);
@@ -286,7 +281,7 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
         {
             // An interrupted run (socket closed, server stopping) still ends the
             // observers' view; the death path already retired its own run.
-            if (activeRunId is int id && _activeRuns.TryRemove(id, out var retired)) RetireRun(retired, terminalJson: null);
+            if (activeRun != null) RetireRun(activeRun, terminalJson: null);
             lifetime.Cancel();
             if (input is not null)
             {
@@ -335,6 +330,7 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
         {
             if (run.Ended) return;
             run.Ended = true;
+            _activeRuns.TryRemove(run.Id, out _);
             var json = terminalJson
                 ?? JsonSerializer.Serialize(new Protocol.ErrorMsg { Reason = "That run has ended." }, Protocol.Json);
             foreach (var observer in run.Observers)

@@ -305,7 +305,7 @@ public class GameSim
         // pipe's center; the minimum shift excludes a band around it.
         double aLo = minY, aHi = Math.Min(maxY, anchor - Tuning.MinGapShift);
         double bLo = Math.Max(minY, anchor + Tuning.MinGapShift), bHi = maxY;
-        bool aOk = aHi > aLo, bOk = bHi > bLo;
+        bool aOk = aHi >= aLo, bOk = bHi >= bLo;
         if (aOk && bOk)
             return NextDouble() < 0.5
                 ? aLo + NextDouble() * (aHi - aLo)

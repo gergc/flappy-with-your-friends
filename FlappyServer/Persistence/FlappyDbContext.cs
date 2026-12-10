@@ -203,10 +203,18 @@ public partial class FlappyDbContext : DbContext
             entity.Property(e => e.Name).HasColumnName("name");
         });
 
+        modelBuilder.Entity<AdminAuditEntry>(entity =>
+        {
+            entity.ToTable("flappy_admin_audit");
+            entity.HasKey(e => e.Id);
+        });
+
         modelBuilder.Entity<GuestDevice>(entity =>
         {
             entity.ToTable("flappy_guest_devices");
             entity.HasKey(e => e.TokenHash);
+            entity.HasIndex(e => e.LastActiveUtc);
+            entity.Property(e => e.LastActiveUtc).HasDefaultValueSql("CURRENT_TIMESTAMP");
             entity.Property(e => e.DisplayName).HasMaxLength(16);
         });
 

@@ -18,6 +18,7 @@ namespace FlappyServer;
 public class Accounts
 {
     public const int MaxNameLength = 16;
+    public const int MinPasswordLength = 15;
     public const int MaxPasswordLength = 128;
     public const int MaxSessionsPerAccount = 10;
     public const string CookieName = "fwyf-session";
@@ -29,6 +30,7 @@ public class Accounts
     public sealed class Account
     {
         public string Name { get; set; } = "";
+        public string? CrewIdentity { get; set; }
         public string PasswordHash { get; set; } = "";
         public List<Session> Sessions { get; set; } = new();
         /// <summary>Lifetime XP; the level is derived from it (never stored).</summary>
@@ -136,7 +138,7 @@ public class Accounts
         if (name.Length == 0) return new AuthResult(null, "", "Pick a username.");
         if (ProfanityFilter.IsProfaneUsername(name))
             return new AuthResult(null, "", "Choose a username without profanity.");
-        if (password.Length == 0) return new AuthResult(null, "", "Pick a password.");
+        if (password.Length < MinPasswordLength) return new AuthResult(null, "", $"Use at least {MinPasswordLength} characters for your password.");
         if (password.Length > MaxPasswordLength) return new AuthResult(null, "", "Password is too long.");
         lock (_lock)
             if (_accounts.ContainsKey(name)) return new AuthResult(null, "", "That username is taken.");
@@ -146,7 +148,7 @@ public class Accounts
         {
             if (_accounts.ContainsKey(name))
                 return new AuthResult(null, "", "That username is taken.");
-            var acc = new Account { Name = name, PasswordHash = hash, Admin = admin };
+            var acc = new Account { Name = name, CrewIdentity = Guid.NewGuid().ToString("N"), PasswordHash = hash, Admin = admin };
             var token = NewToken();
             acc.Sessions.Add(new Session { TokenHash = HashToken(token), CreatedUtc = DateTime.UtcNow });
             _accounts[name] = acc;
@@ -236,6 +238,22 @@ public class Accounts
         public void Dispose() { release(this); _closed.Dispose(); }
     }
 
+    internal bool IsLastActiveAdmin(string name)
+    {
+        lock (_lock) return _accounts.TryGetValue(name, out var account) && account.Admin && !account.Banned
+            && _accounts.Values.Count(a => a.Admin && !a.Banned) == 1;
+    }
+
+    internal string? CrewIdentity(string? name)
+    {
+        lock (_lock) return name != null && _accounts.TryGetValue(name, out var a) ? a.CrewIdentity ?? a.Name : name;
+    }
+
+    private readonly Dictionary<string, int> _playing = new(StringComparer.OrdinalIgnoreCase);
+
+    private AdminAudit? _audit;
+    internal AdminAudit Audit { get { lock (_lock) return _audit ??= new AdminAudit(Database); } }
+
     internal LiveSession? WatchSession(string? token, string name, bool requireAdmin = false)
     {
         if (string.IsNullOrEmpty(token)) return null;
@@ -245,10 +263,12 @@ public class Accounts
             if (!_accounts.TryGetValue(name, out var acc) || acc.Banned || (requireAdmin && !acc.Admin) || !acc.Sessions.Any(s => s.TokenHash == hash))
                 return null;
             if (!_connections.TryGetValue(hash, out var watchers)) _connections.Add(hash, watchers = []);
+            _playing[name] = _playing.GetValueOrDefault(name) + 1;
             var watch = new LiveSession(w =>
             {
                 lock (_lock)
                 {
+                    if (--_playing[name] == 0) _playing.Remove(name);
                     watchers.Remove(w);
                     if (watchers.Count == 0 && _connections.GetValueOrDefault(hash) == watchers) _connections.Remove(hash);
                 }
@@ -384,6 +404,8 @@ public class Accounts
         lock (_lock)
         {
             if (!_accounts.TryGetValue(CleanName(name), out var account)) return null;
+            if (revokeAdmin && IsLastActiveAdmin(account.Name))
+                throw new InvalidOperationException("Keep at least one active administrator.");
             var oldAccessories = account.Accessories;
             var oldAdmin = account.Admin;
             var oldXp = account.Xp;
@@ -470,6 +492,8 @@ public class Accounts
                 return (MakeProfile(account), null);
             if (_accounts.ContainsKey(to))
                 return (null, "That username is taken.");
+            if (_playing.ContainsKey(from)) return (null, "Leave the active game or queue before renaming this player.");
+            account.CrewIdentity ??= account.Name;
             var oldName = account.Name;
             _accounts.Remove(oldName);
             account.Name = to;
@@ -526,6 +550,8 @@ public class Accounts
         {
             if (!_accounts.TryGetValue(name, out var acc))
                 return (false, $"No account named '{name}' yet — they need to sign up first.");
+            if (banned && IsLastActiveAdmin(acc.Name))
+                return (false, "Keep at least one active administrator.");
             var wasBanned = acc.Banned;
             var sessions = acc.Sessions;
             if (banned || wasBanned) acc.Sessions = [];
@@ -748,7 +774,7 @@ public class Accounts
                     var accessories = (BirdAccessory)a.Accessories & AvailableAccessories;
                     _accounts.Add(a.Name, new Account
                     {
-                        Name = a.Name, PasswordHash = a.PasswordHash, Xp = a.Xp, Admin = a.Admin,
+                        Name = a.Name, CrewIdentity = a.CrewIdentity ?? a.Name, PasswordHash = a.PasswordHash, Xp = a.Xp, Admin = a.Admin,
                         Banned = a.Banned ?? false, Accessories = accessories, Skin = ResolveSkin(a.Skin, accessories),
                         Coins = a.Coins, CoinPipes = a.CoinPipes, OwnedCosmetics = a.OwnedCosmetics,
                         EquippedCosmetics = (BirdAccessory)a.EquippedCosmetics, Theme = a.Theme,
@@ -768,6 +794,7 @@ public class Accounts
                 _accounts[name] = new Account
                 {
                     Name = name,
+                    CrewIdentity = acc.CrewIdentity ?? name,
                     PasswordHash = acc.PasswordHash,
                     Sessions = acc.Sessions?.Where(s => !string.IsNullOrEmpty(s.TokenHash)).ToList() ?? new List<Session>(),
                     Xp = Math.Max(0, acc.Xp),
@@ -798,7 +825,7 @@ public class Accounts
             {
                 var account = new FlappyAccount
                 {
-                    Name = changed.Name, PasswordHash = changed.PasswordHash, Xp = changed.Xp, Skin = changed.Skin,
+                    Name = changed.Name, CrewIdentity = changed.CrewIdentity, PasswordHash = changed.PasswordHash, Xp = changed.Xp, Skin = changed.Skin,
                     Admin = changed.Admin, Accessories = (int)changed.Accessories, Banned = changed.Banned,
                     Coins = changed.Coins, CoinPipes = changed.CoinPipes, OwnedCosmetics = changed.OwnedCosmetics,
                     EquippedCosmetics = (int)changed.EquippedCosmetics, Theme = changed.Theme

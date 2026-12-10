@@ -125,8 +125,9 @@ internal static class MultiplayerTimingTests
         var records = new CrewRecords(new TestSnapshot(recordsPath));
         check(records.Best(crew) == 4 && records.Top(10).Count == 0,
             "the legacy score file keeps the private crew best without inventing its roster");
-        var accounts = new Accounts(new TestSnapshot(Path.Combine(store.FullName, "accounts.json")));
-        accounts.Signup("Pilot", "test");
+        var accountPath = Path.Combine(store.FullName, "accounts.json");
+        File.WriteAllText(accountPath, """[{"Name":"Pilot","PasswordHash":"legacy-fixture"}]""");
+        var accounts = new Accounts(new TestSnapshot(accountPath));
         accounts.AddAdmin("Pilot");
         using var stats = new Stats(new TestSnapshot(Path.Combine(store.FullName, "flaps.json")));
         var hub = new GameHub(_ => { }, leaderboard, accounts, records, stats);
@@ -267,8 +268,8 @@ internal static class MultiplayerTimingTests
         var ratingsPath = Path.Combine(store.FullName, "ratings.json");
         var leaderboard = new Leaderboard(new TestSnapshot(Path.Combine(store.FullName, "scores.json")));
         var accounts = new Accounts(new TestSnapshot(Path.Combine(store.FullName, "accounts.json")));
-        accounts.Signup("Alice", "test");
-        accounts.Signup("Bob", "test");
+        accounts.Signup("Alice", "fixture-password");
+        accounts.Signup("Bob", "fixture-password");
         var ratings = new Ratings(new TestSnapshot(ratingsPath));
         var hub = new GameHub(_ => { }, leaderboard, accounts, ratings: ratings);
         var sessions = new[]

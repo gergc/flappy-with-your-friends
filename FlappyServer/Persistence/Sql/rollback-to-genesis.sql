@@ -1,9 +1,30 @@
+﻿START TRANSACTION;
+DROP INDEX flappy_settings_player_lower
+
+DROP TABLE flappy_admin_audit;
+
+DROP INDEX "IX_flappy_guest_devices_LastActiveUtc";
+
+ALTER TABLE flappy_guest_devices DROP COLUMN "LastActiveUtc";
+
+ALTER TABLE flappy_accounts DROP COLUMN "CrewIdentity";
+
+DELETE FROM "__EFMigrationsHistory"
+WHERE "MigrationId" = '20261210030248_GuestExpiryCrewIdentityAndAudit';
+
+COMMIT;
+
 START TRANSACTION;
 DROP TABLE flappy_coin_awards;
+
 ALTER TABLE flappy_accounts DROP COLUMN "CoinPipes";
+
 ALTER TABLE flappy_accounts DROP COLUMN "Coins";
+
 ALTER TABLE flappy_accounts DROP COLUMN "EquippedCosmetics";
+
 ALTER TABLE flappy_accounts DROP COLUMN "OwnedCosmetics";
+
 ALTER TABLE flappy_accounts DROP COLUMN "Theme";
 
 DELETE FROM "__EFMigrationsHistory"

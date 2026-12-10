@@ -436,10 +436,18 @@
         <button id="btn-admin-users" class="admin-button" aria-pressed="false">Users</button>
         <button id="btn-admin-online-users" class="admin-button" aria-pressed="false">Online Users</button>
         <button id="btn-admin-games" class="admin-button" aria-pressed="false">Active Games</button>
+        <button id="btn-admin-audit" class="admin-button" aria-pressed="false">Audit Log</button>
         <button id="btn-admin-changelog" class="admin-button" aria-pressed="false">Changelog</button>
         <button id="btn-admin-clear-chat" class="admin-button admin-danger">Clear Chat</button>
       </nav>
       <p id="admin-err" class="admin-status" role="status"></p>
+      <section id="admin-audit" class="admin-card" aria-label="Admin audit log" hidden>
+        <h2>Audit Log</h2>
+        <div style="overflow-x:auto"><table class="audit-table"><thead><tr><th>Time</th><th>Admin</th><th>Action</th><th>Target</th><th>Fields</th><th>Result</th></tr></thead><tbody id="audit-entries"></tbody></table></div>
+        <div class="admin-actions"><button class="admin-button" id="audit-newer">Newer</button>
+          <button class="admin-button" id="audit-older">Older</button>
+          <button class="admin-button" id="audit-refresh">Refresh</button></div>
+      </section>
       <section id="admin-changelog" class="admin-card" aria-label="Manage changelog" hidden>
         <label class="admin-control">Changelog entry
           <select id="changelog-entry-picker"><option value="">New entry</option></select>
@@ -612,7 +620,7 @@
     </form>
     <form id="auth-signup-form" hidden>
       <label>Username<input name="username" autocomplete="username" maxlength="16" spellcheck="false" required></label>
-      <label>Password<input type="password" name="password" autocomplete="new-password" maxlength="128" required></label>
+      <label>Password<input type="password" minlength="15" title="Use 15 to 128 characters" name="password" autocomplete="new-password" maxlength="128" required></label>
       <button type="submit" class="glossy">Create account</button>
     </form>
     <p id="auth-err" role="alert"></p>
