@@ -262,7 +262,7 @@ public static class Bootstrap
         {
             ctx.Response.Headers.CacheControl = "no-store";
             return Results.Json(new { lobbies = unranked.Browse(), fields = GameplaySettings.Fields,
-                quickPlayPlayers = unranked.QuickPlayPlayerCount() });
+                quickPlayPlayers = unranked.QuickPlayPlayerCount(), rankedQueued = matchmaker.QueueCount() });
         });
 
         // ---- accounts: sign up / log in / log out / who am I ----
@@ -297,7 +297,7 @@ public static class Bootstrap
             Results.Json(new { skins = Skins.All }));
 
         app.MapGet("/api/customization", () =>
-            Results.Json(new { items = accounts.Catalog }));
+            Results.Json(accounts.StoreCatalog()));
 
         async Task<IResult> SaveStore(HttpContext ctx, string? id)
         {
@@ -331,9 +331,23 @@ public static class Bootstrap
                     return Results.BadRequest(new { error = "Include each item in the category exactly once." });
                 orders.Add(category, (expected, ids));
             }
-            if (edits.Count == 0 && orders.Count == 0) return Results.BadRequest();
+            var rewards = new Dictionary<string, (decimal Previous, decimal Value)>();
+            foreach (var (changes, fields) in new[] { (submitted?.Rewards, StoreRewards.Fields), (submitted?.Packs, CoinPacks.Fields) })
+            {
+                foreach (var (key, change) in changes ?? [])
+                {
+                    var field = fields.FirstOrDefault(f => f.Key == key);
+                    if (field == null || change?.Expected is not decimal expected || change.Value is not decimal value
+                        || (value < field.Min && !(field.Optional && value == 0)) || value > field.Max || value % field.Step != 0)
+                        return Results.BadRequest(new { error = "Invalid store setting or value." });
+                    rewards.Add(key, (expected, value));
+                }
+            }
+            if (edits.Count == 0 && orders.Count == 0 && rewards.Count == 0) return Results.BadRequest();
             if (ctx.Items["audit-entry"] is not AdminAuditEntry auditEntry) return Results.StatusCode(StatusCodes.Status403Forbidden);
-            if (accounts.SaveStore(edits, orders, auditEntry) is { } conflict)
+            var (conflict, validationError) = accounts.SaveStore(edits, orders, auditEntry, rewards);
+            if (validationError != null) return Results.BadRequest(new { error = validationError });
+            if (conflict != null)
                 return Results.Conflict(new { error = $"Another admin changed {conflict}. Reopen Store to review the current catalog." });
             ctx.Items["audit-committed"] = true;
             return id == null ? Results.NoContent() : Results.Ok(new { price = edits[id].Price });
@@ -351,6 +365,8 @@ public static class Bootstrap
             catch (JsonException) { return Results.BadRequest(); }
             catch (InvalidOperationException) { return Results.BadRequest(); }
             var (wallet, error) = accounts.ChangeCustomization(name, post?.Item, post?.Action, post?.ExpectedPrice);
+            if (error == Accounts.InsufficientCoins)
+                return Results.BadRequest(new { error, code = "insufficient_coins", balance = accounts.GetWallet(name)?.Coins });
             if (wallet is null) return Results.BadRequest(new { error });
             if (post?.Action is "equip" or "remove")
             {
@@ -602,6 +618,7 @@ public static class Bootstrap
             return Results.Json(new
             {
                 name = profile?.Name ?? name,
+                coins = profile is null ? (long?)null : accounts.GetWallet(profile.Name)?.Coins,
                 level = profile?.Level,
                 xp = profile?.Xp,
                 xpIntoLevel = profile?.XpIntoLevel,
@@ -791,6 +808,8 @@ public static class Bootstrap
                 return Results.BadRequest(new { error = "Choose accessories from the available options." });
             if (edit.Xp is < 0 or > Accounts.MaxEditableXp)
                 return Results.BadRequest(new { error = "Enter a whole XP total between 0 and 9,007,199,254,740,991." });
+            if (edit.Coins is < 0 or > Accounts.MaxEditableXp)
+                return Results.BadRequest(new { error = "Enter a non-negative whole coin balance within the supported range." });
             if (edit.Appearance?.Validate() is { } invalid) return Results.BadRequest(new { error = invalid });
             if (edit.Rating is < 0 or > 4000) return Results.BadRequest(new { error = "Elo must be between 0 and 4000." });
             if (edit.Scores?.Any(pair => !EditableBoards.ContainsKey(pair.Key) || pair.Value is < 0 or > Leaderboard.MaxScore) == true)
@@ -826,7 +845,7 @@ public static class Bootstrap
                     stats.Flush(requireSuccess: true);
                     name = next;
                 }
-                var updated = accounts.UpdateUser(name, edit.GrantAdmin, accessories, edit.Xp, edit.Appearance, edit.RevokeAdmin);
+                var updated = accounts.UpdateUser(name, edit.GrantAdmin, accessories, edit.Xp, edit.Appearance, edit.RevokeAdmin, edit.Coins);
                 if (edit.Rating is int rating) ratings.SetRating(name, rating);
                 foreach (var (board, score) in edit.Scores ?? [])
                     leaderboard.SetScore(name, score, EditableBoards[board]);
@@ -845,6 +864,8 @@ public static class Bootstrap
             lock (accounts.SyncRoot)
             {
                 var database = accounts.Database;
+                if (edit.Coins.HasValue && edit.ExpectedCoins.HasValue && accounts.GetAdminProfile(edit.Name)?.Wallet?.Coins != edit.ExpectedCoins)
+                    return Results.Conflict(new { error = "The coin balance changed. Reopen the user to edit the current balance." });
                 if (rename && database != null) stats.Flush(requireSuccess: true);
                 try
                 {
@@ -1205,9 +1226,11 @@ public static class Bootstrap
     private sealed record CustomizationPost(string? Item, string? Action, int? ExpectedPrice = null);
     private sealed record PriceEdit(int? Price, int? ExpectedPrice);
     private sealed record StoreOrderEdit(string[]? Expected, string[]? ItemIds);
-    private sealed record StoreEdit(Dictionary<string, PriceEdit?>? Prices, Dictionary<string, StoreOrderEdit?>? Orders);
+    private sealed record RewardEdit(decimal? Expected, decimal? Value);
+    private sealed record StoreEdit(Dictionary<string, PriceEdit?>? Prices, Dictionary<string, StoreOrderEdit?>? Orders,
+        Dictionary<string, RewardEdit?>? Rewards = null, Dictionary<string, RewardEdit?>? Packs = null);
     private sealed record AdminPost(string? Name);
-    private sealed record UserEdit(string? Name, bool GrantAdmin, BirdAccessory? Accessories, long? Xp = null, string? NewName = null, Customization.AdminEdit? Appearance = null, int? Rating = null, Dictionary<string, int?>? Scores = null, bool RevokeAdmin = false);
+    private sealed record UserEdit(string? Name, bool GrantAdmin, BirdAccessory? Accessories, long? Xp = null, string? NewName = null, Customization.AdminEdit? Appearance = null, int? Rating = null, Dictionary<string, int?>? Scores = null, bool RevokeAdmin = false, long? Coins = null, long? ExpectedCoins = null);
     private sealed record RatingEdit(string? Name, double? Rating);
     private static readonly Dictionary<string, Leaderboard.ScoreMode> EditableBoards = new()
     {

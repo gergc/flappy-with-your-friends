@@ -148,6 +148,7 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
             int startYOffset = Random.Shared.Next(-tuning.StartYSpread, tuning.StartYSpread + 1);
             int roundId = Interlocked.Increment(ref _nextRunId);
             var coinAwardId = Guid.NewGuid();
+            var rewards = accounts.RewardsFor(join.Difficulty);
             var appearance = accounts.GetProfile(account);
             var sim = new GameSim(seed, tuning) { StartYOffset = startYOffset, WideViewport = true };
             sim.Reset();
@@ -168,6 +169,7 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
             // The browser starts on its first tap. Give later taps room to arrive
             // before their frame, even when the connection's delay varies.
             long nextSnapshot = Environment.TickCount64;
+            int lastCoinScore = -1;
             long startedAt = nextSnapshot + InputDelayMs;
             int lastReceived = 1;
             int lastScheduledFrame = 0;
@@ -237,7 +239,7 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
                         RetireRun(run, terminalJson: null);
                         return;
                     }
-                    var result = SaveResult(sim, join.Difficulty, account, account ?? guestKey, coinAwardId);
+                    var result = SaveResult(sim, join.Difficulty, account, account ?? guestKey, coinAwardId, rewards);
                     var terminal = JsonSerializer.Serialize(new { type = "soloResult", state = Capture(), result }, Protocol.Json);
                     RetireRun(run, terminal);
                     await SendAsync(socket, terminal, lifetime.Token);
@@ -249,6 +251,12 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
 
                 if (now >= nextSnapshot)
                 {
+                    if (account is not null && lastCoinScore != sim.Score)
+                    {
+                        lastCoinScore = sim.Score;
+                        if (accounts.CoinProgress(account, roundId, sim.Score, multiplayer: false, rules: rewards) is { } coins)
+                            await SendAsync(socket, coins, lifetime.Token);
+                    }
                     // One serialization feeds the player socket and every admin
                     // observer: the checkpoint is identical for all of them.
                     var snapshot = JsonSerializer.Serialize(new { type = "soloState", state = Capture() }, Protocol.Json);
@@ -295,12 +303,12 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
         name is { Length: 9 } && name.StartsWith("Bird", StringComparison.Ordinal)
             && name.AsSpan(4).IndexOfAnyExceptInRange('0', '9') < 0 ? name : null;
 
-    private object SaveResult(GameSim sim, string difficulty, string? account, string? name, Guid coinAwardId)
+    private object SaveResult(GameSim sim, string difficulty, string? account, string? name, Guid coinAwardId, RunRewards rewards)
     {
         var mode = difficulty == "hard" ? Leaderboard.ScoreMode.SinglePlayerHard : Leaderboard.ScoreMode.SinglePlayerEasy;
         if (account is not null) leaderboard.Submit(account, sim.Score, mode);
         stats.RecordFlaps(name, sim.Flaps);
-        var award = accounts.AwardXp(account, sim.Score, sim.Score > 0 ? coinAwardId : null);
+        var award = accounts.AwardXp(account, sim.Score, sim.Score > 0 ? coinAwardId : null, rules: rewards);
         var board = account is null ? null : new
         {
             best = leaderboard.Best(account, mode)?.Score,
@@ -310,11 +318,7 @@ internal sealed class SoloGame(Leaderboard leaderboard, Accounts accounts, Stats
         return new
         {
             score = sim.Score, flaps = sim.Flaps, level = sim.Level, board,
-            progress = award is null ? null : new
-            {
-                award.XpGained, award.LevelBefore, level = award.LevelAfter, award.XpIntoLevel, award.XpForNextLevel,
-                award.CoinsGained,
-            },
+            progress = award?.Progress(),
         };
     }
 

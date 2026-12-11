@@ -15,7 +15,7 @@ async function adminRequest(path, options) {
   if (response.ok) return data;
   const message = response.status === 401 || response.status === 403 ? 'Sign in as an admin.'
     : data?.error || data?.detail || 'The server could not complete the request.';
-  throw new Error(message);
+  throw Object.assign(new Error(message), { status: response.status });
 }
 
 function paintBird(canvas, skin, admin, accessories) {
@@ -39,6 +39,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   const saveButtons = userForm.querySelectorAll('button[type=submit]');
   let savingUser = false;
   const xpInput = $('admin-user-xp');
+  const coinsInput = $('admin-user-coins');
   const gamesPanel = $('admin-games');
   const gamesList = $('admin-games-list');
   const scoreInputs = { easy: $('admin-score-easy'), hard: $('admin-score-hard'), race: $('admin-score-race') };
@@ -57,7 +58,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   function openPanel(panel) {
     ++searchId;
     if (panel === 'changelog') openChangelog();
-    for (const name of ['gameplay', 'npcs', 'users', 'online-users', 'games', 'changelog', 'audit', 'store']) {
+    for (const name of ['gameplay', 'npcs', 'users', 'online-users', 'games', 'changelog', 'audit', 'store', 'xp']) {
       $(`admin-${name}`).hidden = panel !== name;
       $(`btn-admin-${name}`).setAttribute('aria-pressed', String(panel === name));
     }
@@ -65,7 +66,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   }
 
   const auditActions = {
-    'PATCH /api/admin/store': 'Edit store catalog',
+    'PATCH /api/admin/store': 'Edit store or reward settings',
     'PUT /api/admin/store': 'Edit store prices',
     'PUT /api/admin/store/{id}': 'Edit store price',
     'PUT /api/admin/users': 'Edit player', 'POST /api/admin/admins': 'Grant admin',
@@ -103,15 +104,8 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
   $('audit-newer').onclick = () => { if (auditCursors.length > 1) { auditCursors.pop(); readAudit(); } };
   $('btn-admin-changelog').addEventListener('click', () => openPanel('changelog'));
 
-  const storeForm = $('store-form');
-  const storeSave = $('store-save');
   const storeItems = $('store-items');
   let savedStoreOrders = {};
-  let storeVisit = 0;
-  let storeWrite;
-  function changedPrices() {
-    return Array.from(storeForm.querySelectorAll('input')).filter(input => input.valueAsNumber !== Number(input.defaultValue));
-  }
   function changedOrders() {
     const changes = {};
     for (const group of storeItems.querySelectorAll('[data-store-category]')) {
@@ -122,17 +116,12 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     }
     return changes;
   }
-  function updateStoreSave() {
-    const changed = changedPrices().length || Object.keys(changedOrders()).length;
-    for (const input of storeForm.querySelectorAll('input'))
-      input.classList.toggle('is-edited', input.valueAsNumber !== Number(input.defaultValue));
+  function markOrderChanges() {
     for (const group of storeItems.children) {
       const list = group.querySelector('[data-store-category]');
       Array.from(list.children).forEach((row, i) =>
         row.classList.toggle('is-edited', savedStoreOrders[list.dataset.storeCategory][i] !== row.dataset.item));
     }
-    storeForm.classList.toggle('has-edits', !!changed);
-    storeSave.disabled = !!storeWrite || !changed || !storeForm.checkValidity();
   }
   const preview = $('store-preview');
   let storeRenderer, previewItem, previewFrame;
@@ -164,7 +153,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
       if (delta) el.animate([{ transform: `translateY(${delta}px)` }, { transform: 'none' }],
         { duration: 180, easing: 'ease-out' });
     }
-    updateStoreSave();
+    storeItems.dispatchEvent(new Event('input', { bubbles: true }));
   }
 
   function reorderHandle(row, group, item) {
@@ -255,63 +244,138 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     row.append(reorderHandle(row, group, item), label, show);
     return row;
   }
-  storeForm.oninput = updateStoreSave;
-  storeForm.onsubmit = async event => {
-    event.preventDefault();
-    if (storeSave.disabled) return;
-    const visit = storeVisit;
-    const changed = changedPrices();
-    const prices = Object.fromEntries(changed.map(input =>
-      [input.name, { price: input.valueAsNumber, expectedPrice: Number(input.defaultValue) }]));
-    const orders = changedOrders();
-    storeSave.disabled = true;
-    storeForm.inert = true;
-    status('');
-    try {
-      storeWrite = adminRequest('/api/admin/store', { method: 'PATCH', headers: jsonHeaders, body: JSON.stringify({ prices, orders }) });
-      await storeWrite;
-      if (visit === storeVisit) {
+  function renderStoreItems({ items }) {
+    savedStoreOrders = {};
+    storeItems.replaceChildren();
+    for (const [category, title] of [['hats', 'Hats'], ['glasses', 'Glasses'], ['handhelds', 'Hand-held items'], ['trails', 'Trails'], ['themes', 'Themes']]) {
+      const group = document.createElement('fieldset');
+      const legend = document.createElement('legend');
+      legend.textContent = title;
+      const rows = document.createElement('div');
+      rows.className = 'store-item-list';
+      rows.dataset.storeCategory = category;
+      const categoryItems = items.filter(i => i.category === category);
+      savedStoreOrders[category] = categoryItems.map(item => item.id);
+      rows.append(...categoryItems.map(item => storeRow(item, rows)));
+      group.append(legend, rows);
+      storeItems.append(group);
+    }
+    const item = items.find(i => i.id === previewItem?.id) ?? items[0];
+    if (item) showStorePreview(item);
+  }
+
+  function renderRewards(container, rewards) {
+    container.replaceChildren();
+    for (const name of new Set(rewards.map(f => f.group))) {
+      const section = document.createElement('fieldset');
+      const legend = document.createElement('legend');
+      legend.textContent = name;
+      section.append(legend);
+      for (const field of rewards.filter(f => f.group === name)) {
+        const label = document.createElement('label');
+        label.className = 'admin-control';
+        label.textContent = field.label;
+        const input = document.createElement('input');
+        Object.assign(input, { type: 'number', min: field.min, max: field.max, step: field.step,
+          required: !field.optional, name: field.key, defaultValue: field.optional && field.value === 0 ? '' : field.value });
+        if (field.optional) input.placeholder = 'No sale';
+        label.append(input);
+        section.append(label);
+      }
+      container.append(section);
+    }
+  }
+
+  function bindCatalogForm(form, render, successMessage) {
+    const save = form.querySelector('[type="submit"]');
+    const editsItems = form === $('store-form');
+    let writing = false, visit = 0, owner, stale = false;
+    const visible = () => !form.closest('[hidden]');
+    const valueOf = input => !input.required && input.value === '' && !input.validity.badInput ? 0 : input.valueAsNumber;
+    const changedInputs = () => Array.from(form.querySelectorAll('input'))
+      .filter(input => valueOf(input) !== Number(input.defaultValue));
+
+    function update() {
+      const inputs = changedInputs();
+      for (const input of form.querySelectorAll('input')) input.classList.toggle('is-edited', inputs.includes(input));
+      const dirty = inputs.length > 0 || (editsItems && Object.keys(changedOrders()).length > 0);
+      if (editsItems) markOrderChanges();
+      form.classList.toggle('has-edits', dirty);
+      save.disabled = writing || !dirty || !form.checkValidity();
+    }
+    form.oninput = update;
+    form.onsubmit = async event => {
+      event.preventDefault();
+      if (save.disabled || writing) return;
+      const changed = changedInputs();
+      const orders = editsItems ? changedOrders() : {};
+      const values = Object.fromEntries(changed.map(input => [input.name, editsItems
+        ? { price: input.valueAsNumber, expectedPrice: Number(input.defaultValue) }
+        : { value: valueOf(input), expected: Number(input.defaultValue) }]));
+      writing = true;
+      form.inert = true;
+      save.disabled = true;
+      status('');
+      try {
+        await adminRequest('/api/admin/store', { method: 'PATCH', headers: jsonHeaders,
+          body: JSON.stringify(editsItems ? { prices: values, orders } : { [form.id === 'packs-form' ? 'packs' : 'rewards']: values }) });
         for (const input of changed) input.defaultValue = input.value;
         for (const [category, order] of Object.entries(orders)) savedStoreOrders[category] = order.itemIds;
-        if (!$('admin-store').hidden) status('Store changes saved.');
+        if (visible()) status(successMessage);
+      } catch (error) {
+        stale = error.status === 409;
+        if (visible()) status(stale ? 'Another admin changed these settings. Reopen this section to load the saved values.' : error.message);
+      } finally {
+        writing = false;
+        form.inert = false;
+        update();
       }
-    } catch (error) {
-      if (visit === storeVisit && !$('admin-store').hidden) status(error.message);
-    } finally {
-      storeWrite = null;
-      storeForm.inert = false;
-      updateStoreSave();
-    }
-  };
-  $('btn-admin-store').onclick = async () => {
-    openPanel('store');
-    const visit = ++storeVisit;
-    const active = () => visit === storeVisit && !$('admin-store').hidden;
-    storeItems.replaceChildren();
-    savedStoreOrders = {};
-    storeForm.classList.remove('has-edits');
-    storeSave.disabled = true;
-    try {
-      if (storeWrite) await storeWrite.catch(() => {});
-      const { items } = await adminRequest('/api/customization', { cache: 'no-store' });
-      if (!active()) return;
-      showStorePreview(items[0]);
-      for (const [category, title] of [['accessories', 'Accessories'], ['trails', 'Trails'], ['themes', 'Themes']]) {
-        const group = document.createElement('fieldset');
-        const legend = document.createElement('legend');
-        legend.textContent = title;
-        const rows = document.createElement('div');
-        rows.className = 'store-item-list';
-        rows.dataset.storeCategory = category;
-        const categoryItems = items.filter(i => (i.slot === 'theme' ? 'themes' : i.slot === 'trail' ? 'trails' : 'accessories') === category);
-        savedStoreOrders[category] = categoryItems.map(item => item.id);
-        rows.append(...categoryItems.map(item => storeRow(item, rows)));
+    };
 
-        group.append(legend, rows);
-        storeItems.append(group);
+    return async () => {
+      const request = ++visit;
+      if (writing || (!stale && owner === me() && form.classList.contains('has-edits'))) return;
+      // A failed refresh must not leave editable controls backed by an old snapshot.
+      form.inert = true;
+      save.disabled = true;
+      try {
+        const catalog = await adminRequest('/api/customization', { cache: 'no-store' });
+        if (request !== visit || !visible()) return;
+        render(catalog);
+        owner = me();
+        stale = false;
+        form.inert = false;
+        update();
+      } catch (error) {
+        if (request === visit && visible()) status(error.message);
       }
-    } catch (error) { if (active()) status(error.message); }
-  };
+    };
+  }
+
+  const loadItems = bindCatalogForm($('store-form'), renderStoreItems, 'Item changes saved.');
+  const loadCoins = bindCatalogForm($('coins-form'), ({ rewards }) =>
+    renderRewards($('coins-fields'), rewards.filter(f => !f.key.endsWith('Xp'))), 'Coin settings saved.');
+  const loadXp = bindCatalogForm($('xp-form'), ({ rewards }) =>
+    renderRewards($('xp-fields'), rewards.filter(f => f.key.endsWith('Xp'))), 'XP rewards saved.');
+  const loadPacks = bindCatalogForm($('packs-form'), ({ packFields }) =>
+    renderRewards($('packs-fields'), packFields), 'Coin packs saved.');
+
+  let storeSection = 'items';
+  const storeSections = { items: loadItems, coins: loadCoins, packs: loadPacks };
+  function openStore(section = storeSection) {
+    storeSection = section;
+    openPanel('store');
+    for (const key of Object.keys(storeSections)) {
+      const tab = $('btn-store-' + key);
+      tab.setAttribute('aria-pressed', String(key === section));
+      $(tab.getAttribute('aria-controls')).hidden = key !== section;
+    }
+    if (section === 'items' && previewItem) showStorePreview(previewItem);
+    storeSections[section]();
+  }
+  for (const key of Object.keys(storeSections)) $('btn-store-' + key).onclick = () => openStore(key);
+  $('btn-admin-store').onclick = () => openStore();
+  $('btn-admin-xp').onclick = () => { openPanel('xp'); loadXp(); };
 
   function bindSettings(panel) {
     const npcs = panel === 'npcs';
@@ -558,6 +622,7 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
     $('admin-user-newname').defaultValue = $('admin-user-newname').value = user.name;
     $('admin-edit-summary').textContent = `Level ${user.level} · ${user.xp.toLocaleString()} XP${user.banned ? ' · Banned' : ''}`;
     xpInput.defaultValue = xpInput.value = String(user.xp);
+    coinsInput.defaultValue = coinsInput.value = String(user.wallet.coins);
     grantAdmin.defaultChecked = grantAdmin.checked = user.admin;
     grantAdmin.disabled = user.admin && me?.().toLowerCase() === user.name.toLowerCase();
     $('admin-grant-label').textContent = 'Admin access';
@@ -656,6 +721,10 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
       edit.xp = xp;
     }
     if (eloInput.value !== eloInput.defaultValue) edit.rating = eloInput.valueAsNumber;
+    if (coinsInput.value !== coinsInput.defaultValue) {
+      edit.coins = coinsInput.valueAsNumber;
+      edit.expectedCoins = Number(coinsInput.defaultValue);
+    }
     for (const [key, input] of Object.entries(scoreInputs)) {
       if (input.value === input.defaultValue) continue;
       (edit.scores ??= {})[key] = input.value === '' ? null : input.valueAsNumber;
@@ -850,11 +919,13 @@ export function initAdmin({ showAdmin, back, accountEdited, spectate, me, openCh
 
   return (panel = 'gameplay', message = '') => {
     showAdmin();
-    openPanel(panel);
+    if (panel === 'store') openStore();
+    else openPanel(panel);
     if (panel === 'games') loadGames();
     else if (panel === 'online-users') showOnlineUsers();
     else if (panel === 'npcs') loadNpcSettings();
     else if (panel === 'gameplay') loadGameSettings();
+    else if (panel === 'xp') loadXp();
     if (message) status(message);
   };
 }

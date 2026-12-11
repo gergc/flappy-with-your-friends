@@ -64,7 +64,7 @@ internal sealed class AdminAudit(GameDatabase? database)
                 if (key == "name" && pair.Value.ValueKind == JsonValueKind.String)
                     target = string.Concat((pair.Value.GetString() ?? "").Where(c => !char.IsControl(c)).Take(Accounts.MaxNameLength));
                 else if (key == "id" && pair.Value.ValueKind == JsonValueKind.Number && pair.Value.TryGetInt64(out var id)) target = id.ToString();
-                else if (key is "grantadmin" or "revokeadmin" or "banned" or "xp" or "rating" or "easy" or "hard" or "race" or "accessories")
+                else if (key is "grantadmin" or "revokeadmin" or "banned" or "xp" or "coins" or "expectedcoins" or "rating" or "easy" or "hard" or "race" or "accessories")
                     fields.Add(pair.Value.ValueKind is JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False
                         ? pair.Name + "=" + pair.Value.ToString()[..Math.Min(pair.Value.ToString().Length, 24)] : pair.Name);
                 else if (key == "newname" && pair.Value.ValueKind == JsonValueKind.String)

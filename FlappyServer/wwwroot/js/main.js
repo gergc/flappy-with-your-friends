@@ -43,6 +43,10 @@ let accountName = '';         // signed-in account name (empty for guests)
 let myAdmin = false;          // signed-in account carries the admin flag (server-verified)
 let chatMessages = [];
 let roundStarted = false;
+let autoStartAt = null;
+let displayedSeconds = null;
+let runCoins = 0;
+let coinGainTimer;
 let myReady = false;
 // True while I'm in the spectator slot: watching the round live, no ready-up,
 // "Join next game" is my play path. Travels with the lobby snapshot.
@@ -164,6 +168,7 @@ function renderTitleBird() {
 function renderLevelPlate() {
   if (!account) return;
   renderTitleBird();
+  $('title-coins').textContent = (account.wallet?.coins ?? 0).toLocaleString() + ' coins';
   $('title-elo').textContent = account.rating == null ? '' : leaderboardNumber.format(account.rating) + ' Elo';
   $('level-badge').textContent = 'LV ' + account.level;
   const need = account.xpForNextLevel;
@@ -376,6 +381,7 @@ function show(name) {
   for (const panel of menuPanels) panel.hidden = panel.id !== panelId;
   if (changed && inTitleMenu) menuContent.scrollTop = 0;
   if (name === 'multiplayer') syncMultiplayerName();
+  if (name === 'menu' && account) renderLevelPlate();
   $('game').hidden = name !== 'game';
   $('btn-changelog').hidden = name !== 'menu';
   $('admin').hidden = name !== 'admin';
@@ -595,6 +601,8 @@ function renderProfile(d) {
   $('profile-card').hidden = $('profile-stats-head').hidden = false;
   $('profile-status').hidden = true;
   setPlayerName($('profile-name'), d.name, d.admin);
+  $('profile-coins').hidden = d.coins == null;
+  $('profile-coins').textContent = d.coins == null ? '' : d.coins.toLocaleString() + ' coins';
   // The bird wearing the player's equipped skin — the same sprite the game
   // draws, on the same backing-store math as the skin cards.
   const cvs = $('profile-bird');
@@ -845,9 +853,12 @@ function startSP(difficulty = 'easy') {
       run.prediction = new RoundPrediction(message, 0, null, difficulty);
       run.status = 'ready';
       sim = run.prediction.sim;
+      resetCoinHud(true);
       const level = gameplayMusicLevel();
       audio.startRun(sim.hardSolo ? level : 0);
       audio.setGameplay(level);
+    } else if (message.type === 'coinProgress' && message.roundId === run.prediction?.id) {
+      showCoinProgress(message);
     } else if (message.type === 'error') {
       soloConnectionLost(message.reason);
     } else if (run.status === 'playing' && (message.type === 'soloState' || message.type === 'soloResult')) {
@@ -867,6 +878,7 @@ function startSP(difficulty = 'easy') {
 
 function soloConnectionLost(reason = null) {
   if (!solo || solo.status === 'finished' || solo.status === 'failed') return;
+  resetCoinHud(false);
   if (solo.spectating) {
     // Admin watching: there is no run to retry — head back to the list with
     // whatever the server said (a closed run, a lost connection).
@@ -1056,6 +1068,8 @@ function handleMessage(m, requestedId) {
         if (!lastLobbyPlayers.some(p => p.playerId === opponent?.playerId)) audio.matchFound();
       }
       lastLobbyPlayers = m.players;
+      clock.observe(m.serverTimeMs, now);
+      autoStartAt = m.autoStartAtMs ?? null;
       lobbyMode = m.mode;
       lobbyHost = m.hostId;
       lobbyMinPlayers = m.minPlayers ?? 2;
@@ -1084,6 +1098,8 @@ function handleMessage(m, requestedId) {
       roundStarted = true;
       myReady = false;
       mySpectating = m.spectating;
+      autoStartAt = null;
+      resetCoinHud(!mySpectating);
       ghosts.clear();
       camPan = 0;
       $('results').hidden = true;
@@ -1116,6 +1132,7 @@ function handleMessage(m, requestedId) {
     case 'roundCanceled':
       if (m.roundId !== round?.id) break;
       round = null;
+      resetCoinHud(false);
       roundStarted = false;
       ghosts.clear();
       sim = new Sim(0);
@@ -1123,6 +1140,9 @@ function handleMessage(m, requestedId) {
       refreshReadyup();
       refreshModeLabel();
       refreshCrew();
+      break;
+    case 'coinProgress':
+      if (round?.id === m.roundId && !round.spectating && !round.finished) showCoinProgress(m);
       break;
     case 'flapSound':
       if (round?.id === m.roundId && !round.finished) audio.quack(true);
@@ -1144,11 +1164,12 @@ function handleMessage(m, requestedId) {
       $('readyup').hidden = true;
       if (rankedTrack) compRoundOver = true;   // the lobby is over: server kicks everyone out
       renderResults(m.standings, m.forfeitedPlayerId, m.rankedRecord);
+      resetCoinHud(false);
       if (m.saveWarning) showToast(m.saveWarning, 8000);
       renderCoinAward('round-coins', adminObserverId ? 0 : m.coinsGained);
       refreshModeControls();
       refreshCrew();
-      if (!adminObserverId) creditRoundXp();
+      if (!adminObserverId) creditRoundXp(m.progress);
       break;
     case 'error':
       returnToMultiplayer(m.reason || 'Server error.',
@@ -1327,7 +1348,7 @@ function refreshReadyup() {
     : matched ? '' : rankedTrack ? 'Waiting for your opponent…'
     : (lobbyMode === ENDURANCE
       ? 'Two or more players. Share one bird and pass control during the run.'
-      : 'At least two players must join and everyone must ready up.');
+      : 'Ready up to race. A majority starts a 10-second countdown.');
   refreshModeControls();
 }
 
@@ -1572,34 +1593,82 @@ function mergeLiveScores(players) {
   });
 }
 
-// Multiplayer runs earn XP too — the server credits it when the round ends,
-// so compare the account before/after the refresh and celebrate the gain
-// (mirrors the single-player result toast; MP used to credit XP
-// silently, which read as "MP doesn't earn XP").
-async function creditRoundXp() {
-  const beforeXp = account ? account.xp : null;
-  const beforeLevel = account ? account.level : 0;
+// Announce the player's own committed round award, even if another tab changed the wallet.
+async function creditRoundXp(progress) {
+  if (progress?.xpGained) announceXp(progress);
   const beforeRank = account ? account.rank : null;
   await refreshAccount();
   // Competitive track: a rank change (up OR down) is worth announcing —
   // the standings show the number movement, this names the new bird.
   if (rankedTrack && account && beforeRank && account.rank && account.rank !== beforeRank)
     showToast('🪶 Your competitive rank is now ' + account.rank + '.');
-  if (beforeXp === null || !account || account.xp <= beforeXp) return;
-  announceXp(beforeLevel, account, account.xp - beforeXp);
 }
 
-async function announceXp(beforeLevel, progress, gained) {
-  if (progress.level > beforeLevel) {
-    const skins = await loadSkinCatalog().catch(() => []);
-    const unlocked = skins.filter(s => s.unlockLevel > beforeLevel && s.unlockLevel <= progress.level);
-    const message = unlocked.length ? ` Unlocked ${unlocked.map(s => s.name).join(', ')}. Check Customization.` : '';
-    showToast(`⭐ Level ${progress.level}!` + message);
+const levelUpDialog = $('level-up');
+const pendingLevelUps = [];
+function showLevelUp() {
+  if (levelUpDialog.open || !pendingLevelUps.length) return;
+  const p = pendingLevelUps.shift();
+  $('level-up-heading').textContent = `Level up! Level ${p.level}`;
+  const lines = [`Level ${p.levelBefore} → ${p.level} · +${p.xpGained.toLocaleString()} XP`];
+  if (p.levelBonus) lines.push(`+${p.levelBonus.toLocaleString()} level-up coins`);
+  for (const skin of p.unlockedSkins) lines.push(`New skin: ${skin}`);
+  $('level-up-rewards').replaceChildren(...lines.map(text => {
+    const li = document.createElement('li');
+    li.textContent = text;
+    return li;
+  }));
+  levelUpDialog.showModal();
+}
+levelUpDialog.addEventListener('cancel', e => e.preventDefault());
+levelUpDialog.addEventListener('close', showLevelUp);
+
+function announceXp(progress) {
+  if (progress.level > progress.levelBefore) {
+    pendingLevelUps.push(progress);
+    showLevelUp();
     return;
   }
+  const gained = progress.xpGained;
   showToast(progress.xpForNextLevel > 0
     ? `+${gained} XP (${progress.xpIntoLevel}/${progress.xpForNextLevel} to level ${progress.level + 1})`
     : `+${gained} XP · Max level`);
+}
+
+function resetCoinHud(show) {
+  runCoins = 0;
+  clearTimeout(coinGainTimer);
+  $('game-coin-gain').hidden = true;
+  $('game-coins').hidden = !show || !account?.wallet;
+  $('game-coin-total').textContent = (account?.wallet?.coins ?? 0).toLocaleString();
+}
+
+function showCoinProgress({ balance, earned }) {
+  if ($('game-coins').hidden) return;
+  $('game-coin-total').textContent = balance.toLocaleString();
+  const delta = earned - runCoins;
+  runCoins = earned;
+  if (delta <= 0) return;
+  const gain = $('game-coin-gain');
+  gain.textContent = '+' + delta.toLocaleString();
+  gain.hidden = false;
+  for (const animation of gain.getAnimations()) animation.cancel();
+  if (!motionPreference?.matches)
+    gain.animate([{ transform: 'translateY(3px)', opacity: 0.6 }, { opacity: 1, offset: .25 },
+      { transform: 'translateY(-8px)', opacity: 0 }], { duration: 850, easing: 'ease-out' });
+  clearTimeout(coinGainTimer);
+  coinGainTimer = setTimeout(() => { gain.hidden = true; }, 850);
+}
+
+const countdownLabels = document.querySelectorAll('.auto-countdown');
+function updateAutoCountdown(now) {
+  const seconds = autoStartAt == null ? null : Math.max(0, Math.ceil((autoStartAt - now - clock.offset) / 1000));
+  if (seconds === displayedSeconds) return;
+  displayedSeconds = seconds;
+  for (const label of countdownLabels) {
+    label.hidden = seconds == null;
+    label.textContent = seconds == null ? '' : seconds ? `Round starts in ${seconds}s` : 'Starting round…';
+  }
 }
 
 function renderCoinAward(id, coins) {
@@ -1609,6 +1678,7 @@ function renderCoinAward(id, coins) {
 }
 
 function showSoloResult(result, spectating = false) {
+  resetCoinHud(false);
   $('solo-results-title').textContent = 'Game Over';
   $('solo-final-score').textContent = result.score;
   $('solo-final-score').parentElement.hidden = false;
@@ -1627,13 +1697,16 @@ function showSoloResult(result, spectating = false) {
   renderCoinAward('solo-coins', spectating ? 0 : result.progress?.coinsGained);
   $('btn-solo-retry').hidden = spectating;
   $('btn-solo-menu').textContent = spectating ? 'Back to Active Games' : 'Back to Menu';
-  if (!spectating && result.progress?.xpGained) {
+  if (!spectating && result.progress) {
     refreshAccount();
-    announceXp(result.progress.levelBefore, result.progress, result.progress.xpGained);
+    if (result.progress.xpGained) announceXp(result.progress);
   }
 }
 
 function closeGame() {
+  resetCoinHud(false);
+  autoStartAt = null;
+  updateAutoCountdown(performance.now());
   if (ws) { ws.onclose = null; ws.close(); ws = null; }
   searchingMatch = false;
   adminObserverId = null;
@@ -1718,7 +1791,8 @@ window.addEventListener('keydown', e => {
   // Don't hijack Space/Escape while the user is typing in a field —
   // preventDefault on Space made it impossible to type spaces in chat.
   const t = e.target;
-  if (gameSettings.open || $('changelog-dialog').open) return;
+  if (levelUpDialog.open || gameSettings.open || $('changelog-dialog').open || $('coin-store').open) return;
+  if (e.code === 'Escape' && $('coin-guide').matches(':popover-open')) return;
   if (e.code === 'Escape' && $('mp-rank-guide').matches(':popover-open')) return;
   if (authDialog.open) return;
   const editing = t instanceof HTMLElement && (t.matches('input, textarea, select') || t.isContentEditable);
@@ -1822,6 +1896,7 @@ function loop(now) {
   const dtMs = Math.max(0, now - lastFrameAt);
   lastFrameAt = now;
   if (!sim || screen !== 'game') return;
+  updateAutoCountdown(now);
   sim.visibleWidth = viewW;
 
   if (round) {
@@ -1915,9 +1990,7 @@ function loop(now) {
     if (!searchingMatch && !wantReadyup && !lastLobbyPlayers.length) overlay = 'Connecting to lobby…';
   }
   else if (mp && watching && $('results').hidden) {
-    const hint = mySpectating && !adminObserverId ? ' · Select “Join next game” to fly the next round' : '';
-    overlay = leader?.admin ? ['Spectating ', leader.name, '…' + hint]
-      : (leader ? `Spectating ${raceDisplayName(leader)}…` : 'Spectating') + hint;
+    overlay = 'Spectating...';
   }
   else if (solo?.status === 'connecting') overlay = 'Connecting to solo run…';
   else if (round?.endurance && showConfirmedDeath) overlay = 'Team run ended';

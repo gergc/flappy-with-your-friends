@@ -45,6 +45,7 @@ public static class Protocol
                 "ready" => JsonSerializer.Deserialize<ReadyMsg>(line, Json),
                 "roundState" => JsonSerializer.Deserialize<RoundStateMsg>(line, Json),
                 "flapSound" => JsonSerializer.Deserialize<FlapSoundMsg>(line, Json),
+                "coinProgress" => JsonSerializer.Deserialize<CoinProgressMsg>(line, Json),
                 "ping" => JsonSerializer.Deserialize<PingMsg>(line, Json),
                 "pong" => JsonSerializer.Deserialize<PongMsg>(line, Json),
                 "joined" => JsonSerializer.Deserialize<JoinedMsg>(line, Json),
@@ -169,6 +170,14 @@ public static class Protocol
         public int RoundId { get; set; }
     }
 
+    public class CoinProgressMsg : Message
+    {
+        public override string Type => "coinProgress";
+        public int RoundId { get; set; }
+        public long Balance { get; set; }
+        public long Earned { get; set; }
+    }
+
     // ---- server -> client ----
     public class JoinedMsg : Message
     {
@@ -208,6 +217,8 @@ public static class Protocol
         public override string Type => "lobby";
         public string Mode { get; set; } = Race;
         public int? HostId { get; set; }
+        public long? AutoStartAtMs { get; set; }
+        public long ServerTimeMs { get; set; }
         public int MinPlayers { get; set; } = Protocol.MinPlayers;
         public List<PlayerInfo> Players { get; set; } = new();
     }
@@ -217,6 +228,8 @@ public static class Protocol
         public int RoundId { get; set; }
     }
     public sealed record HeadToHead(long Wins, long Losses);
+    public sealed record RunProgress(long XpGained, int LevelBefore, int Level, long XpIntoLevel, long XpForNextLevel,
+        long CoinsGained, long LevelBonus, string[] UnlockedSkins);
 
     public class RoundResultMsg : Message
     {
@@ -229,6 +242,7 @@ public static class Protocol
         public int? ForfeitedPlayerId { get; set; }
         public HeadToHead? RankedRecord { get; set; }
         public long? CoinsGained { get; set; }
+        public RunProgress? Progress { get; set; }
     }
     public class ErrorMsg : Message
     {

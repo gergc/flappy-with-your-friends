@@ -43,6 +43,7 @@
           <div class="title-identity">
             <button type="button" id="account-name" aria-controls="profile"></button>
             <div class="title-rating"><span id="account-rank"></span><span id="title-elo"></span></div>
+            <span id="title-coins" class="coin-amount"></span>
           </div>
           <div class="title-progress">
             <span id="level-badge">LV 0</span><span id="xp-text">0 / 100 XP</span>
@@ -103,14 +104,15 @@
             <canvas class="mode-card-art" width="360" height="200" aria-hidden="true"></canvas>
             <span class="mode-card-title" id="mp-quick-title">Quick Play</span>
             <span id="mp-quick-description" class="mode-card-copy">Unranked races with up to eight players.</span>
-            <span id="mp-quick-count" class="mode-card-detail">Loading player count…</span>
+            <span id="mp-quick-count" class="mode-card-detail">Loading queue…</span>
           </button>
           <div class="mp-ranked-card">
-            <button id="btn-ranked" class="glossy ranked mode-card" type="button" aria-labelledby="mp-ranked-title" aria-describedby="mp-ranked-rating">
+            <button id="btn-ranked" class="glossy ranked mode-card" type="button" aria-labelledby="mp-ranked-title" aria-describedby="mp-ranked-rating mp-ranked-count">
               <canvas class="mode-card-art" width="360" height="200" aria-hidden="true"></canvas>
               <span class="mode-card-title" id="mp-ranked-title">Ranked 1v1</span>
               <span class="mode-card-copy">Race one opponent and climb the ranks.</span>
               <span id="mp-ranked-rating" class="mode-card-detail">Sign in to play</span>
+              <span id="mp-ranked-count" class="mode-card-detail">Loading queue…</span>
             </button>
             <button id="mp-rank-help" type="button" aria-label="Show ranks by Elo" popovertarget="mp-rank-guide">?</button>
             <aside id="mp-rank-guide" class="menu-card" popover aria-labelledby="mp-rank-guide-title">
@@ -138,7 +140,12 @@
       <section id="customization" aria-labelledby="customization-title" hidden>
         <header class="menu-heading">
           <h2 id="customization-title">Customization</h2>
-          <output id="coin-balance" class="coin-amount" aria-label="Coin balance" hidden></output>
+          <div class="customization-wallet">
+            <output id="coin-balance" class="coin-amount" aria-label="Coin balance" hidden></output>
+            <button id="coin-help" type="button" aria-label="How to earn coins" popovertarget="coin-guide">?</button>
+            <button id="btn-coin-store" class="glossy menu-button" type="button" aria-haspopup="dialog">Coin Store</button>
+          </div>
+          <aside id="coin-guide" class="menu-card" popover="auto"><h3>How to earn coins</h3><p></p><ul></ul></aside>
           <button id="btn-customization-login" class="glossy menu-button" type="button" hidden>Log in</button>
           <button id="btn-customization-back" class="glossy alt menu-button">Back</button>
         </header>
@@ -154,7 +161,9 @@
           <div class="customization-catalog">
             <div id="customization-tabs" role="group" aria-label="Customization categories">
               <button class="glossy menu-button" type="button" data-category="skins" aria-pressed="true">Skins</button>
-              <button class="glossy alt menu-button" type="button" data-category="accessories" aria-pressed="false">Accessories</button>
+              <button class="glossy alt menu-button" type="button" data-category="hats" aria-pressed="false">Hats</button>
+              <button class="glossy alt menu-button" type="button" data-category="glasses" aria-pressed="false">Glasses</button>
+              <button class="glossy alt menu-button" type="button" data-category="handhelds" aria-pressed="false">Hand-held items</button>
               <button class="glossy alt menu-button" type="button" data-category="trails" aria-pressed="false">Trails</button>
               <button class="glossy alt menu-button" type="button" data-category="themes" aria-pressed="false">Themes</button>
             </div>
@@ -174,6 +183,7 @@
           <div id="profile-id">
             <div id="profile-name">…</div>
             <div id="profile-rating" class="title-rating" hidden></div>
+            <span id="profile-coins" class="coin-amount" hidden></span>
             <div id="profile-level" hidden>
               <span id="profile-badge">LV 0</span>
               <div id="profile-xp-bar"><div id="profile-xp-fill"></div></div>
@@ -274,6 +284,7 @@
       <canvas id="cv" aria-label="Game field"></canvas>
       <div class="game-corner">
         <span id="game-mode" aria-live="polite"></span>
+        <div id="game-coins" class="coin-amount" aria-label="Coin inventory" hidden><span id="game-coin-total"></span><span id="game-coin-gain" hidden></span></div>
         <button id="btn-menu" class="glossy alt menu-button" title="Back to menu">Menu</button>
       </div>
       <div id="coop-controls" hidden>
@@ -304,6 +315,7 @@
             <div id="results-lobby-players" class="round-players"></div>
           </section>
           <p class="round-hint" id="results-hint" aria-live="polite"></p>
+          <p class="round-hint auto-countdown" hidden></p>
           <label class="round-mode">Mode <select data-round-mode>
             <option value="race">Race</option>
             <option value="endurance">Endurance Co-op</option>
@@ -332,6 +344,7 @@
           <div id="readyup-players" class="round-players" aria-label="Lobby players"></div>
           <p id="ranked-forfeit-warning" hidden>If you leave this page without readying up the game is forfeited and you will lose ELO.</p>
           <p class="round-hint" id="readyup-hint" aria-live="polite"></p>
+          <p class="round-hint auto-countdown" hidden></p>
           <label class="round-mode">Mode <select data-round-mode>
             <option value="race">Race</option>
             <option value="endurance">Endurance Co-op</option>
@@ -390,6 +403,14 @@
     </div>
   </div>
 
+  <dialog id="coin-store" class="menu-dialog menu-card" aria-labelledby="coin-store-title">
+    <h2 id="coin-store-title">Coin Store</h2>
+    <p id="coin-store-shortfall" hidden></p>
+    <p>Coin packs are coming soon. Prices are in USD.</p>
+    <ul id="coin-store-packs" aria-label="Upcoming coin packs"></ul>
+    <p id="coin-store-status" role="status"></p>
+    <form method="dialog"><button class="glossy alt menu-button" autofocus>Back to Customize</button></form>
+  </dialog>
   <dialog id="create-lobby" class="menu-dialog menu-card" aria-labelledby="create-lobby-title">
     <form id="create-lobby-form">
       <h2 id="create-lobby-title">Create Lobby</h2>
@@ -433,6 +454,7 @@
         <button id="btn-admin-gameplay" class="admin-button" aria-pressed="true">Game Settings</button>
         <button id="btn-admin-npcs" class="admin-button" aria-pressed="false">NPC Settings</button>
         <button id="btn-admin-store" class="admin-button" aria-pressed="false">Store</button>
+        <button id="btn-admin-xp" class="admin-button" aria-pressed="false">XP Rewards</button>
         <button id="btn-admin-users" class="admin-button" aria-pressed="false">Users</button>
         <button id="btn-admin-online-users" class="admin-button" aria-pressed="false">Online Users</button>
         <button id="btn-admin-games" class="admin-button" aria-pressed="false">Active Games</button>
@@ -442,11 +464,38 @@
       </nav>
       <p id="admin-err" class="admin-status" role="status"></p>
       <section id="admin-store" class="admin-card" aria-labelledby="store-heading" hidden>
-        <h2 id="store-heading">Store</h2>
-        <figure id="store-preview"><canvas width="720" height="320"></canvas><figcaption></figcaption></figure>
-        <form id="store-form">
-          <div id="store-items"></div>
+        <header class="store-heading">
+          <h2 id="store-heading">Store</h2>
+          <div class="store-switch" role="group" aria-label="Store sections">
+            <button id="btn-store-items" type="button" class="admin-button" aria-controls="store-form" aria-pressed="true">Items</button>
+            <button id="btn-store-coins" type="button" class="admin-button" aria-controls="coins-form" aria-pressed="false">Coins</button>
+            <button id="btn-store-packs" type="button" class="admin-button" aria-controls="packs-form" aria-pressed="false">Coin Packs</button>
+          </div>
+        </header>
+        <form id="store-form" aria-labelledby="btn-store-items">
+          <div class="store-catalog">
+            <figure id="store-preview"><canvas width="720" height="320"></canvas><figcaption></figcaption></figure>
+            <div id="store-items"></div>
+          </div>
           <span class="admin-save-group"><button type="submit" id="store-save" class="admin-button admin-primary" disabled>Save changes</button><span class="unsaved-label" role="status">Unsaved Changes</span></span>
+        </form>
+        <form id="coins-form" aria-labelledby="btn-store-coins" hidden>
+          <p class="reward-note">Coin multipliers apply to pipe earnings and level-up bonuses. Edit XP multipliers separately in XP Rewards.</p>
+          <div id="coins-fields" class="admin-settings-fields"></div>
+          <span class="admin-save-group"><button type="submit" class="admin-button admin-primary" disabled>Save changes</button><span class="unsaved-label" role="status">Unsaved Changes</span></span>
+        </form>
+        <form id="packs-form" aria-labelledby="btn-store-packs" hidden>
+          <p class="reward-note">Players can preview these packs in the Coin Store. Purchases are coming soon.</p>
+          <div id="packs-fields" class="admin-settings-fields"></div>
+          <span class="admin-save-group"><button type="submit" class="admin-button admin-primary" disabled>Save changes</button><span class="unsaved-label" role="status">Unsaved Changes</span></span>
+        </form>
+      </section>
+      <section id="admin-xp" class="admin-card" aria-labelledby="xp-heading" hidden>
+        <h2 id="xp-heading">XP Rewards</h2>
+        <form id="xp-form">
+          <p class="reward-note">XP multipliers affect experience only. Edit coin multipliers separately in Store → Coins.</p>
+          <div id="xp-fields" class="admin-settings-fields"></div>
+          <span class="admin-save-group"><button type="submit" class="admin-button admin-primary" disabled>Save changes</button><span class="unsaved-label" role="status">Unsaved Changes</span></span>
         </form>
       </section>
       <section id="admin-audit" class="admin-card" aria-label="Admin audit log" hidden>
@@ -558,6 +607,9 @@
             <label class="admin-control">Total XP
               <input id="admin-user-xp" type="number" min="0" step="1" required>
             </label>
+            <label class="admin-control">Coin balance
+              <input id="admin-user-coins" type="number" min="0" max="9007199254740991" step="1" required>
+            </label>
             <label class="admin-grant"><input id="admin-grant" type="checkbox"> <span id="admin-grant-label">Grant admin access</span></label>
             <fieldset class="admin-accessories" id="admin-loadout">
               <legend>Equipped customization</legend>
@@ -616,6 +668,10 @@
   <button id="btn-changelog" class="glossy alt menu-button" aria-haspopup="dialog">
     Changelog <span id="changelog-new" hidden>New</span>
   </button>
+  <dialog id="level-up" class="menu-dialog menu-card" aria-labelledby="level-up-heading" aria-describedby="level-up-rewards">
+    <form method="dialog"><h2 id="level-up-heading"></h2><ul id="level-up-rewards"></ul>
+      <button type="submit" class="glossy menu-button" autofocus>OK</button></form>
+  </dialog>
   <dialog id="changelog-dialog" class="round-panel" aria-labelledby="changelog-heading">
     <header class="changelog-header">
       <h2 id="changelog-heading">Changelog</h2>

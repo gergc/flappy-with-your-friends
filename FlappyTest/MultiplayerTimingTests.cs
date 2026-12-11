@@ -7,6 +7,66 @@ using FlappyServer;
 
 internal static class MultiplayerTimingTests
 {
+    public static async Task CheckMajorityStart(Action<bool, string> check)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var first = new TestSocket();
+        using var second = new TestSocket();
+        using var idle = new TestSocket();
+        var peers = new[] { first, second, idle };
+        var accounts = new Accounts();
+        accounts.Signup("CoinPilot", "test-pilot-password");
+        foreach (bool multiplayer in new[] { false, true })
+        {
+            var before = accounts.GetWallet("CoinPilot")!.Coins;
+            check(accounts.CoinProgress("CoinPilot", 1, 10, multiplayer)!.Earned == 0,
+                "the live coin counter stays at the saved balance before pipe 11");
+            var firstPipe = accounts.CoinProgress("CoinPilot", 1, 11, multiplayer)!;
+            var bonus = accounts.CoinProgress("CoinPilot", 1, 35, multiplayer)!;
+            var award = accounts.AwardXp("CoinPilot", 35, Guid.NewGuid(), multiplayer)!;
+            check(firstPipe.Earned == (multiplayer ? 2 : 3) && bonus.Earned + award.LevelBonus == award.CoinsGained &&
+                bonus.Balance == before + bonus.Earned && accounts.GetWallet("CoinPilot")!.Coins == bonus.Balance + award.LevelBonus,
+                "live earnings include bonuses and settle exactly once");
+        }
+
+        var hub = new GameHub(_ => { }, new Leaderboard(), accounts) { MajorityWait = TimeSpan.FromMilliseconds(400) };
+        var sessions = peers.Select(p => hub.HandleAsync(p)).ToArray();
+        try
+        {
+            for (int i = 0; i < peers.Length; i++)
+            {
+                peers[i].Input(new Protocol.JoinMsg { Name = $"Pilot{i}", Version = Protocol.MultiplayerVersion });
+                await peers[i].Receive("joined", timeout.Token);
+            }
+            first.Input(new Protocol.ReadyMsg { Ready = true });
+            second.Input(new Protocol.ReadyMsg { Ready = true });
+            await first.Receive("lobby", timeout.Token, m => m.TryGetProperty("autoStartAtMs", out _));
+            first.Input(new Protocol.ReadyMsg());
+            await first.Receive("lobby", timeout.Token, m => !m.TryGetProperty("autoStartAtMs", out _));
+            await Task.Delay(hub.MajorityWait + TimeSpan.FromMilliseconds(50), timeout.Token);
+            check(!hub.GetLobbyStatus().InProgress, "losing the majority cancels its scheduled start");
+            for (int n = 1; n <= 3; n++)
+            {
+                first.Input(new Protocol.ReadyMsg { Ready = true });
+                second.Input(new Protocol.ReadyMsg { Ready = true });
+                await first.Receive("roundStart", timeout.Token);
+                await first.Receive("roundResult", timeout.Token);
+                var lobby = await first.Receive("lobby", timeout.Token);
+                check(lobby.GetProperty("players").EnumerateArray().Single(p => p.GetProperty("name").GetString() == "Pilot2")
+                    .GetProperty("spectator").GetBoolean() == (n == 3), $"idle slot after {n} majority-started rounds");
+            }
+            idle.Input(new Protocol.ReadyMsg { Ready = true });
+            await idle.Receive("lobby", timeout.Token, m => m.GetProperty("players").EnumerateArray().Any(p =>
+                p.GetProperty("name").GetString() == "Pilot2" && p.GetProperty("ready").GetBoolean() && !p.GetProperty("spectator").GetBoolean()));
+            check(true, "an automatically spectating player can rejoin");
+        }
+        finally
+        {
+            foreach (var peer in peers) peer.Dispose();
+            await Task.WhenAll(sessions);
+        }
+    }
+
     public static async Task CheckSlowPeer(Action<bool, string> check)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));

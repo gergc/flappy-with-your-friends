@@ -1,3 +1,4 @@
+import { bindHelpPopover } from './help-popover.js';
 import { apiFetch } from './client-build.js';
 import { playerName } from './player-name.js';
 import { drawModeCardBird } from './birds.js';
@@ -24,20 +25,6 @@ function initRankHelp() {
   const list = $('mp-rank-list');
   const status = $('mp-rank-status');
   let pending = false;
-  let closeTimer;
-
-  function position() {
-    if (!guide.matches(':popover-open')) return;
-    const anchor = help.getBoundingClientRect();
-    const gap = 6, margin = 8;
-    const above = Math.max(0, anchor.top - gap - margin);
-    const below = Math.max(0, innerHeight - anchor.bottom - gap - margin);
-    guide.style.maxHeight = Math.max(above, below) + 'px';
-    const left = Math.min(anchor.right - guide.offsetWidth, innerWidth - guide.offsetWidth - margin);
-    guide.style.left = Math.max(margin, left) + 'px';
-    guide.style.top = (below >= guide.offsetHeight || below >= above
-      ? anchor.bottom + gap : anchor.top - guide.offsetHeight - gap) + 'px';
-  }
   async function load() {
     if (list.childElementCount || pending) return;
     pending = true;
@@ -51,29 +38,9 @@ function initRankHelp() {
       status.textContent = 'Could not load ranks. Reopen to retry.';
     } finally {
       pending = false;
-      position();
     }
   }
-  guide.addEventListener('toggle', () => {
-    if (guide.matches(':popover-open')) {
-      position();
-      load();
-      window.addEventListener('resize', position);
-      document.addEventListener('scroll', position, true);
-    } else {
-      window.removeEventListener('resize', position);
-      document.removeEventListener('scroll', position, true);
-    }
-  });
-  for (const element of [help, guide]) {
-    element.addEventListener('pointerenter', event => {
-      clearTimeout(closeTimer);
-      if (event.pointerType === 'mouse') guide.showPopover();
-    });
-    element.addEventListener('pointerleave', event => {
-      if (event.pointerType === 'mouse') closeTimer = setTimeout(() => guide.hidePopover(), 180);
-    });
-  }
+  bindHelpPopover(help, guide, load);
 }
 
 export function initMultiplayer({ enter, back, play }) {
@@ -160,9 +127,10 @@ export function initMultiplayer({ enter, back, play }) {
     try {
       const response = await apiFetch('/api/lobbies', { cache: 'no-store' });
       if (!response.ok) throw new Error();
-      const { lobbies, fields, quickPlayPlayers } = await response.json();
+      const { lobbies, fields, quickPlayPlayers, rankedQueued } = await response.json();
       if (panel.hidden) return;
-      quickCount.textContent = `${quickPlayPlayers} ${quickPlayPlayers === 1 ? 'player' : 'players'} in Quick Play`;
+      quickCount.textContent = `${quickPlayPlayers} ${quickPlayPlayers === 1 ? 'player' : 'players'} in queue`;
+      $('mp-ranked-count').textContent = `${rankedQueued} ${rankedQueued === 1 ? 'player' : 'players'} in queue`;
       $('mp-list-status').textContent = lobbies.length
         ? `${lobbies.length} active ${lobbies.length === 1 ? 'lobby' : 'lobbies'}`
         : 'No private lobbies yet.';
@@ -180,7 +148,8 @@ export function initMultiplayer({ enter, back, play }) {
         (tag === 'details' ? next?.querySelector('summary') : next)?.focus({ preventScroll: true });
       }
     } catch {
-      quickCount.textContent = 'Player count unavailable';
+      quickCount.textContent = 'Queue count unavailable';
+      $('mp-ranked-count').textContent = 'Queue count unavailable';
       $('mp-list-status').textContent = 'Could not refresh the lobby list. Retrying…';
     } finally {
       requestPending = false;

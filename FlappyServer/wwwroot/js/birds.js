@@ -24,9 +24,11 @@ const WING_POSES_PER_RADIAN = 8;
 const DETROIT_CAP = 1, MAGIC_WAND = 2, BACON = 8, COFFEE = 16;
 const CLOUD_CAP = 32, BERRY_BEANIE = 64, FLIGHT_GOGGLES = 128;
 const DAWNBLADE = 512, LANTERN = 1024, LOLLIPOP = 2048, PENNANT = 4096, SUNFLOWER = 8192;
-const SHOP_HANDHELD = DAWNBLADE | LANTERN | LOLLIPOP | PENNANT | SUNFLOWER;
+const STAR_SHADES = 1 << 19, SHARK_FIN = 1 << 20, ANTENNA_HEADBAND = 1 << 21, PINWHEEL = 1 << 22;
+const SHOP_HANDHELD = DAWNBLADE | LANTERN | LOLLIPOP | PENNANT | SUNFLOWER | PINWHEEL;
 const HELD_ACCESSORIES = MAGIC_WAND | BACON | COFFEE | SHOP_HANDHELD;
-const MESH_ACCESSORIES = DETROIT_CAP | HELD_ACCESSORIES | CLOUD_CAP | BERRY_BEANIE | FLIGHT_GOGGLES;
+const HATS = DETROIT_CAP | CLOUD_CAP | BERRY_BEANIE | SHARK_FIN | ANTENNA_HEADBAND;
+const MESH_ACCESSORIES = HATS | HELD_ACCESSORIES | FLIGHT_GOGGLES | STAR_SHADES;
 export const LIOPLEURODON = 4;
 // The Liopleurodon accessory no longer replaces the bird on its own: it
 // unlocks the matching "Special" skin (see Skins.cs), which the player can
@@ -149,6 +151,48 @@ function bill(m, x, y, length, width, color, hook = 0) {
   m.wedge([x, y - 3, -width], [x, y - 3, width], [x - 1, y + 2, 0], [x + length, y + hook, 0], color);
 }
 
+// Each wing pose carries its spindle position. All birds share one rotating wheel.
+const pinwheelHubs = new WeakMap();
+export function pinwheelHub(mesh) { return pinwheelHubs.get(mesh); }
+export const pinwheelRotor = makeMesh(m => {
+  for (const [i, color] of ['#f95175', '#ffca39', '#4bd7b0', '#578df4'].entries()) {
+    const angle = i * Math.PI / 2;
+    const point = (x, y, z) => [x * Math.cos(angle) - y * Math.sin(angle), x * Math.sin(angle) + y * Math.cos(angle), z];
+    m.triangle([0, 0, 0], point(7, -3, 1), point(5, 3, 1.5), color);
+    m.triangle([0, 0, 0], point(5, 3, 1.5), point(2, 4, -.7), color);
+  }
+  m.oval(0, 0, 1.8, 1.4, 1.4, 1, '#fff3ba', 0, 4, 8);
+});
+
+function starShades(m, x, y, z) {
+  const size = Math.max(.65, Math.min(1, (z + 1) / 8));
+  const point = (u, v, w) => [x + u * size, y + v * size, z + w * size];
+  // In profile only the near star and its folding arm are visible.
+  const temple = [[-10.6, -.8, -3], [-8.5, -1.6, -.1], [-5.6, -.8, 1.5], [-3.2, -.45, 2.2]];
+  for (let i = 1; i < temple.length; i++) {
+    const [ax, ay, az] = temple[i - 1], [bx, by, bz] = temple[i];
+    const a = point(ax, ay - .65, az), b = point(bx, by - .65, bz);
+    const c = point(bx, by + .8, bz), d = point(ax, ay + .8, az);
+    m.triangle(a, b, c, '#76318c');
+    m.triangle(a, c, d, '#76318c');
+  }
+  m.oval(...point(-5.3, -.85, 1.95), .85 * size, .85 * size, .35 * size, '#f5bf63', 0, 4, 8);
+
+  // Keep the broad face of the lens in the sprite plane, centered on the eye.
+  const outline = [[0,-5.9], [1.65,-2.05], [5.65,-1.75], [2.7,.95], [3.55,5.05],
+    [0,2.75], [-3.6,5.0], [-2.75,.95], [-5.8,-1.65], [-1.65,-2.05]];
+  const rim = outline.map(([u,v]) => point(u, v, 2.05));
+  const glass = outline.map(([u,v]) => point(u * .77, v * .77, 2.45));
+  const center = point(0, 0, 2.6);
+  for (let i = 0; i < rim.length; i++) {
+    const j = (i + 1) % rim.length;
+    m.triangle(rim[i], rim[j], glass[j], '#542357');
+    m.triangle(rim[i], glass[j], glass[i], '#8d418c');
+    m.triangle(glass[i], glass[j], center, outline[i][1] + outline[j][1] < 0 ? '#ffdf72' : '#d98a32');
+  }
+  m.oval(...point(-.85, -.85, 2.7), 1.65 * size, .45 * size, .18 * size, '#fff7cc', -.65, 4, 10);
+}
+
 function feather(m, x, y, z, length, height, color) {
   m.wedge([x, y - height, z], [x, y + height, z - 3], [x, y, z + 3],
     [x - length, y + height * 0.6, z], color);
@@ -158,6 +202,37 @@ function eye(m, x, y, z, pale = false) {
   m.oval(x, y, z, 2.5, 2.8, 1.45, pale ? '#f7f0cd' : '#ffc958', 0, 4, 8);
   m.oval(x + 0.8, y, z + 1.15, 1.45, 1.65, 0.8, '#182236', 0, 4, 8);
   m.oval(x + 1.05, y - 0.55, z + 1.85, 0.5, 0.55, 0.3, '#ffffff', 0, 3, 6);
+}
+
+function flightGoggles(m, x, y, z) {
+  // Fit the visor to the visible cheek. Narrow-headed birds have a shallower eye anchor.
+  const size = Math.max(.64, Math.min(1, (z + 1) / 8));
+  const point = (dx, dy, dz) => [x + dx * size, y + dy * size, z + dz * size];
+  const strap = [[-10.5, -1.1, -4], [-8.3, -.8, -.05], [-6, -.6, 1], [-3.8, -.4, 1.25]];
+  for (let i = 1; i < strap.length; i++) {
+    const [ax, ay, az] = strap[i - 1], [bx, by, bz] = strap[i];
+    const a = point(ax, ay - 1.1, az), b = point(bx, by - 1.1, bz);
+    const c = point(bx, by + 1.1, bz), d = point(ax, ay + 1.1, az);
+    m.triangle(a, b, c, '#263746');
+    m.triangle(a, c, d, '#263746');
+  }
+  m.box(...point(-7.1, -1.85, .65), 1.35 * size, 2.55 * size, .6 * size, '#f7ae52');
+
+  // Rounded brow, tapered temple and a raised nose cutout follow the bill in profile.
+  const outline = [[-5.8,-1.6], [-4.9,-2.9], [-2.3,-3.7], [2.4,-3.7], [4.7,-3.1],
+    [5.6,-2.1], [5.6,-.6], [4.1,-.3], [3.3,1.8], [2.2,2.7], [-1.3,3.1], [-3.2,2.6], [-5.3,.8]];
+  const rim = outline.map(([u,v]) => point(u, v, 1.35 - u*u*.032));
+  const glass = outline.map(([u,v]) => point(u*.83, v*.72, 2.05 - u*u*.030));
+  const dome = point(0, -.2, 2.45);
+  for (let i = 0; i < rim.length; i++) {
+    const j = (i + 1) % rim.length;
+    m.triangle(rim[i], rim[j], glass[j], '#263746');
+    m.triangle(rim[i], glass[j], glass[i], i >= 1 && i <= 4 ? '#7197a2' : '#263746');
+    m.triangle(glass[i], glass[j], dome, '#40bace');
+  }
+  // The eye reads through the tinted shield, even at the in-game sprite size.
+  m.oval(...point(1, .1, 2.5), 1.25 * size, 1.45 * size, .25 * size, '#13516b', -.08, 4, 10);
+  m.oval(...point(-2, -1.35, 2.55), 1.65 * size, .42 * size, .22 * size, '#dbffff', -.32, 4, 10);
 }
 
 export function wingBeat(frame, flapFrame) {
@@ -176,14 +251,13 @@ function buildBird(id, admin, accessories) {
   const [body, wing, head, beak] = liopleurodon
     ? ['#286a6b', '#327d7c', '#327778', '#e9ce94'] : palettes[id];
   const hinges = [];
+  const antennae = [];
+  let hubIndex;
   const mesh = makeMesh(m => {
     const drawEye = (x, y, z, pale) => {
-      eye(m, x, y, z, pale);
-      if (accessories & FLIGHT_GOGGLES) {
-        m.oval(x, y, z + 0.4, 3.8, 2.8, 1.4, '#432f33');
-        m.oval(x, y, z + 1.5, 2.7, 1.9, 0.6, '#55d9e1');
-        m.oval(x - 0.7, y - 0.6, z + 2, 1.1, 0.38, 0.3, '#e1fbff', -0.3);
-      }
+      if (accessories & STAR_SHADES) starShades(m, x, y, z);
+      else if (accessories & FLIGHT_GOGGLES) flightGoggles(m, x, y, z);
+      else eye(m, x, y, z, pale);
     };
     const hingedWing = (x, y, z, draw, mirror = true, holdAccessory = true) => {
       const start = m.vertices.length;
@@ -200,6 +274,12 @@ function buildBird(id, admin, accessories) {
         const start = m.vertices.length;
         const gripX = x + 1, gripY = y + 4, gripZ = z + 8;
         shopHandheld(m, accessories, gripX, gripY, gripZ);
+        if (accessories & PINWHEEL) {
+          m.box(gripX - .8, gripY - 15, gripZ, 1.6, 18, 1.6, '#d69d69');
+          const hub = [gripX, gripY - 15, gripZ + 2];
+          hubIndex = m.vertices.length;
+          m.triangle(hub, [gripX - 1, gripY - 13, gripZ + 1], [gripX + 1, gripY - 13, gripZ + 1], '#e6bd79');
+        }
         if (accessories & MAGIC_WAND) magicWand(m, gripX, gripY, gripZ, wing);
         if (accessories & BACON) baconSlice(m, gripX, gripY + 3, gripZ + 2);
         if (accessories & COFFEE) coffeeCup(m, gripX, gripY + 1, gripZ);
@@ -210,7 +290,7 @@ function buildBird(id, admin, accessories) {
     };
 
     const [headX, headY] = liopleurodon ? [11, -6] : crownSeats[id] ?? [7, -14];
-    const hat = accessories & (CLOUD_CAP | BERRY_BEANIE | DETROIT_CAP);
+    const hat = accessories & HATS;
     if (admin) crown(m, headX, headY - (accessories & BERRY_BEANIE ? 9 : hat ? 6 : 0));
     if (accessories & CLOUD_CAP) {
       m.oval(headX, headY - 1.5, 0, 7.4, 4.5, 6.1, '#82c5f5');
@@ -219,7 +299,20 @@ function buildBird(id, admin, accessories) {
       m.oval(headX, headY - 1.5, 0, 6.8, 5.3, 6, '#b13869');
       m.oval(headX, headY + 0.8, 0, 7.1, 2.1, 6.3, '#e97292');
       m.oval(headX, headY - 6.5, 0, 2.9, 2.7, 2.8, '#ffc5d1');
-    } else if (hat) baseballCap(m, headX, headY);
+    } else if (accessories & SHARK_FIN) {
+      m.oval(headX, headY, 0, 7, 1.6, 4, '#475d76');
+      m.wedge([headX - 6, headY, 0], [headX + 6, headY, 0], [headX + 1, headY, 3],
+        [headX - 5, headY - 13, 0], '#7891ab');
+    } else if (accessories & ANTENNA_HEADBAND) {
+      m.oval(headX, headY, 0, 6.5, 1.6, 5.5, '#766ca2');
+      for (const side of [-1, 1]) {
+        const start = m.vertices.length;
+        const baseX = headX + side * 3, z = side * 2.8;
+        m.oval(baseX + side * 1.5, headY - 5, z, .8, 5.8, .8, '#7f7697', side * .28, 4, 8);
+        m.oval(baseX + side * 3, headY - 10, z, 2.3, 2.5, 2.2, '#baff45', 0, 5, 10);
+        antennae.push({ start, end: m.vertices.length, baseY: headY, side });
+      }
+    } else if (accessories & DETROIT_CAP) baseballCap(m, headX, headY);
     if (liopleurodon) {
       m.wedge([-10, -2, -3], [-10, -3, 3], [-9, 4, 0], [-21, 0, 0], body);
       m.oval(-4, 0, 0, 13, 6.5, 6, body, -0.12, 6, 10);
@@ -327,7 +420,8 @@ function buildBird(id, admin, accessories) {
     bill(m, hx + 5, hy + 3, seabird ? 12 : id === 'raven' ? 10 : raptor ? 7 : 8, classic ? 5 : 4, beak, raptor ? 4 : 0);
     drawEye(hx + 2, hy - 1, classic ? 7.5 : 6.2, classic || seabird);
   });
-  return { mesh, hinges, poses: new Map([[0, mesh]]) };
+  if (hubIndex != null) pinwheelHubs.set(mesh, mesh.subarray(hubIndex, hubIndex + 3));
+  return { mesh, hinges, antennae, hubIndex, poses: new Map([[0, mesh]]) };
 }
 
 export function birdModel(skin, admin = false, wingAngle = 0, accessories = 0) {
@@ -337,7 +431,7 @@ export function birdModel(skin, admin = false, wingAngle = 0, accessories = 0) {
   accessories &= MESH_ACCESSORIES;
   const key = `${id}:${Number(admin)}:${accessories}`;
   if (!models.has(key)) models.set(key, buildBird(id, admin, accessories));
-  const { mesh, hinges, poses } = models.get(key);
+  const { mesh, hinges, antennae, hubIndex, poses } = models.get(key);
   // Reuse a small set of poses so WebGL buffers and Canvas sprites can be reused.
   const step = Math.round(Math.max(-1.125, Math.min(0.675, wingAngle)) * WING_POSES_PER_RADIAN);
   if (!poses.has(step)) {
@@ -361,6 +455,14 @@ export function birdModel(skin, admin = false, wingAngle = 0, accessories = 0) {
         posed[i + 2] = z + localY * tilt + localZ * (tiltCos + spread);
       }
     }
+    for (const { start, end, baseY, side } of antennae) {
+      for (let i = start; i < end; i += 6) {
+        const flex = Math.max(0, (baseY - mesh[i + 1]) / 11) ** 2;
+        posed[i] += angle * flex * (3.5 + side);
+        posed[i + 1] -= angle * flex * 2;
+      }
+    }
+    if (hubIndex != null) pinwheelHubs.set(posed, posed.subarray(hubIndex, hubIndex + 3));
     poses.set(step, posed);
   }
   return poses.get(step);
@@ -377,12 +479,23 @@ export function drawModeCardBird(canvas, skin, x, y, scale, facing = 1) {
 
 export function drawBirdSprite(ctx, skin, admin = false, accessories = 0) {
   const mesh = birdModel(skin, admin, 0, accessories);
-  if (!portrait.has(mesh)) portrait.set(mesh, bakeMeshSprite(ctx.canvas.ownerDocument, mesh));
+  if (!portrait.has(mesh)) {
+    let spriteMesh = mesh;
+    const hub = pinwheelHub(mesh);
+    if (hub) {
+      spriteMesh = new Float32Array(mesh.length + pinwheelRotor.length);
+      spriteMesh.set(mesh);
+      spriteMesh.set(pinwheelRotor, mesh.length);
+      for (let i = mesh.length; i < spriteMesh.length; i += 6)
+        for (let axis = 0; axis < 3; axis++) spriteMesh[i + axis] += hub[axis];
+    }
+    portrait.set(mesh, bakeMeshSprite(ctx.canvas.ownerDocument, spriteMesh));
+  }
   const { sprite, left, top, width, height } = portrait.get(mesh);
   // Tall-crown birds shrink so the crown fits; the liopleurodon model has no
   // crown seat, so its lookup simply comes up empty.
   const tallCrown = (crownSeats[skin]?.[1] ?? 0) <= -17;
-  const scale = admin && (tallCrown || (accessories & (DETROIT_CAP | CLOUD_CAP | BERRY_BEANIE)))
+  const scale = admin && (tallCrown || (accessories & HATS))
     ? 0.6 : accessories & MESH_ACCESSORIES ? 0.72 : 0.84;
   ctx.save();
   ctx.rotate(-0.06);

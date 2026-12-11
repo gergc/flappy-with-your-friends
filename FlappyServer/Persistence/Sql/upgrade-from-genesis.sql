@@ -151,3 +151,15 @@ INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
 VALUES ('20261211015411_NpcFinishRange', '10.0.16');
 
 COMMIT;
+
+START TRANSACTION;
+CREATE TABLE flappy_reward_settings (
+    "Key" text NOT NULL,
+    "Value" numeric NOT NULL,
+    CONSTRAINT "PK_flappy_reward_settings" PRIMARY KEY ("Key")
+);
+
+INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+VALUES ('20261211155320_StoreRewards', '10.0.16');
+
+COMMIT;

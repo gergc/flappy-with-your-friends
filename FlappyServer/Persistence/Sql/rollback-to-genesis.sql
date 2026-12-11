@@ -1,4 +1,12 @@
 ﻿START TRANSACTION;
+DROP TABLE flappy_reward_settings;
+
+DELETE FROM "__EFMigrationsHistory"
+WHERE "MigrationId" = '20261211155320_StoreRewards';
+
+COMMIT;
+
+START TRANSACTION;
 ALTER TABLE flappy_npc_settings DROP COLUMN "MaxExtraPipes";
 
 ALTER TABLE flappy_npc_settings DROP COLUMN "MinExtraPipes";
