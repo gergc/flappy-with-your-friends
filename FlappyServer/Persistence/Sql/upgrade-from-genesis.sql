@@ -141,3 +141,13 @@ INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
 VALUES ('20261210233419_NpcNamePool', '10.0.16');
 
 COMMIT;
+
+START TRANSACTION;
+ALTER TABLE flappy_npc_settings ADD "MaxExtraPipes" integer NOT NULL DEFAULT 5;
+
+ALTER TABLE flappy_npc_settings ADD "MinExtraPipes" integer NOT NULL DEFAULT 3;
+
+INSERT INTO "__EFMigrationsHistory" ("MigrationId", "ProductVersion")
+VALUES ('20261211015411_NpcFinishRange', '10.0.16');
+
+COMMIT;

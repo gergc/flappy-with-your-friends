@@ -17,6 +17,12 @@ void Check(bool ok, string name)
     if (!ok) failures++;
 }
 
+if (args is ["--quick-play-npcs"])
+{
+    await QuickPlayNpcTests.Check(Check);
+    return failures == 0 ? 0 : 1;
+}
+
 if (Environment.GetEnvironmentVariable("FLAPPY_TEST_POSTGRES_MIGRATION") is { Length: > 0 } postgres)
     PostgresMigrationTests.Run(postgres, Check);
 

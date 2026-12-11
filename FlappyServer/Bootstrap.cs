@@ -1165,11 +1165,14 @@ public static class Bootstrap
         tuning = null;
         if (json.ValueKind != JsonValueKind.Object) return "Expected NPC settings.";
         bool includesNames = json.TryGetProperty("names", out var namesValue);
-        if (json.EnumerateObject().Count() != GameplaySettings.NpcFields.Count - (includesNames ? 0 : 1))
+        bool hasMin = json.TryGetProperty("minExtraPipes", out _), hasMax = json.TryGetProperty("maxExtraPipes", out _);
+        if (hasMin != hasMax) return "Include both extra pipe limits.";
+        if (json.EnumerateObject().Count() != GameplaySettings.NpcFields.Count - (includesNames ? 0 : 1) - (hasMin ? 0 : 2))
             return "Include each NPC setting exactly once.";
         foreach (var field in GameplaySettings.NpcFields)
         {
             if (field.Key == "names") continue;
+            if (!hasMin && field.Key is ("minExtraPipes" or "maxExtraPipes")) continue;
             if (!json.TryGetProperty(field.Key, out var value))
                 return $"Missing NPC setting: {field.Label}.";
             if (field.Toggle ? value.ValueKind is not (JsonValueKind.True or JsonValueKind.False) :
@@ -1188,6 +1191,8 @@ public static class Bootstrap
             names = string.Join('\n', lines);
         }
         tuning = json.Deserialize<NpcTuning>(WebJson)! with { Names = names };
+        if (!hasMin) tuning = tuning with { MinExtraPipes = current.MinExtraPipes, MaxExtraPipes = current.MaxExtraPipes };
+        if (tuning.MinExtraPipes > tuning.MaxExtraPipes) return "Minimum extra pipes must not exceed maximum extra pipes.";
         if (tuning.MinScore > tuning.MaxScore) return "Minimum elimination score must not exceed maximum.";
         if (tuning.FastReaction > tuning.SlowReaction) return "Fastest reaction must not take more ticks than slowest.";
         return null;

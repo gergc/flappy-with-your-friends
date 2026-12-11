@@ -1,4 +1,14 @@
 ﻿START TRANSACTION;
+ALTER TABLE flappy_npc_settings DROP COLUMN "MaxExtraPipes";
+
+ALTER TABLE flappy_npc_settings DROP COLUMN "MinExtraPipes";
+
+DELETE FROM "__EFMigrationsHistory"
+WHERE "MigrationId" = '20261211015411_NpcFinishRange';
+
+COMMIT;
+
+START TRANSACTION;
 ALTER TABLE flappy_npc_settings DROP COLUMN "Names";
 
 DELETE FROM "__EFMigrationsHistory"
