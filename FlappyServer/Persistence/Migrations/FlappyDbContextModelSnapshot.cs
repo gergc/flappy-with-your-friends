@@ -40,8 +40,16 @@ namespace FlappyServer.Persistence.Migrations
                     b.Property<int>("FastReaction")
                         .HasColumnType("integer");
 
+                    b.Property<int>("MaxExtraPipes")
+                        .HasColumnType("integer")
+                        .HasDefaultValue(5);
+
                     b.Property<int>("MaxScore")
                         .HasColumnType("integer");
+
+                    b.Property<int>("MinExtraPipes")
+                        .HasColumnType("integer")
+                        .HasDefaultValue(3);
 
                     b.Property<int>("MinScore")
                         .HasColumnType("integer");

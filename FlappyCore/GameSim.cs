@@ -113,14 +113,26 @@ public class GameSim
     // Only assigned by the server when it creates a Quick Play NPC racer.
     public int? NpcTargetScore { get; init; }
     public NpcTuning NpcSettings { get; init; } = NpcTuning.Default;
+    public bool NpcMissHigh { get; init; }
+    private int? _npcFinishScore;
+    private bool OnFinalApproach => (_npcFinishScore ?? NpcTargetScore) is int finish && Score >= finish;
+
+    public void FinishNpcAfter(int pipes)
+    {
+        if (NpcTargetScore.HasValue && State != Phase.Dead)
+            _npcFinishScore ??= Math.Min(NpcSettings.MaxScore, Score + pipes);
+    }
 
     public bool WantsNpcFlap()
     {
-        if (NpcTargetScore is not int target || Score >= target || State != Phase.Playing || BirdV < 0)
+        if (NpcTargetScore is not int target || State != Phase.Playing || BirdV < 0)
             return false;
         if (Frame % NpcSettings.ReactionTicks(target) != 0) return false;
         var pipe = _pipes.Find(p => p.X + Tuning.PipeWidth >= Tuning.BirdX - BirdHitbox.RearClearance);
         double center = pipe is null ? BaseY : pipe.GapY + pipe.Gap / 2;
+        // An early flap carries the bird high; a late one leaves it low.
+        if (OnFinalApproach && pipe is not null && pipe.X - Tuning.BirdX < Speed * 0.8)
+            center += (NpcMissHigh ? -0.48 : 0.48) * pipe.Gap;
         // Aim below center on the downstroke so the apex is inside the opening.
         double apex = Tuning.FlapStrength * Tuning.FlapStrength / (2 * Tuning.Gravity);
         return BirdY >= center + Math.Min(apex * NpcSettings.AimFlapPercent / 100,
@@ -171,6 +183,7 @@ public class GameSim
         _spawned = 0;
         _distance = 0;
         DeathWorldX = null;
+        _npcFinishScore = null;
         Impact = null;
         State = Phase.Ready;
         _pipes.Clear();
@@ -261,18 +274,12 @@ public class GameSim
 
         if (State != Phase.Playing) return; // spectating: world keeps scrolling, no collisions
 
-        if (NpcTargetScore is int target)
+        if (NpcTargetScore.HasValue)
         {
-            // Score is the number of pipes this racer cleared, as shown in the HUD and standings.
-            if (Score >= NpcSettings.MaxScore)
-            {
-                Crash("exhausted", BirdY);
-                return;
-            }
             // Extreme admin tuning can make a gap unreachable by flapping.
             // Assist this bird inside the opening until its rolled difficulty
             // expires. From there gravity and the normal collision path take over.
-            if (Score < target)
+            if (!OnFinalApproach)
             {
                 double low = BirdRadius, high = WorldHeight - GroundHeight - BirdRadius - 1;
                 foreach (var pipe in _pipes)
@@ -283,6 +290,21 @@ public class GameSim
                 }
                 BirdY = Math.Clamp(BirdY, low, Math.Max(low, high));
                 return;
+            }
+
+            // Wide gaps and extreme flight tuning can forgive even a mistimed flap.
+            // Drift toward the missed lip over the approach, reaching it by mid-pipe.
+            // A bird already outside the opening keeps its natural trajectory.
+            var obstacle = _pipes.Find(p => !p.Passed);
+            if (obstacle is not null)
+            {
+                double seconds = (obstacle.X + pipeWidth * 0.5 - birdX) / Speed;
+                if (seconds < 0.45)
+                {
+                    double lip = NpcMissHigh ? obstacle.GapY : obstacle.GapY + obstacle.Gap;
+                    double error = NpcMissHigh ? Math.Min(0, lip - BirdY) : Math.Max(0, lip - BirdY);
+                    BirdY += error * Dt / Math.Max(Dt, seconds);
+                }
             }
         }
 

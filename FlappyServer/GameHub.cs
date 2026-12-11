@@ -101,6 +101,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
         public string Mode { get; } = mode;
         public GameplayTuning Tuning { get; } = tuning;
         public NpcTuning Npcs { get; } = npcs;
+        public bool NpcsFinishing;
         public Racer? Shared;
         public List<Client> Team { get; } = new();
         public int PilotId;
@@ -593,6 +594,7 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
             Spectate = true,
             FixedDifficulty = fixedDifficulty,
             NpcTargetScore = client.IsNpc ? NpcDifficultyRandom.Next(round.Npcs.MinScore, round.Npcs.MaxScore + 1) : null,
+            NpcMissHigh = client.IsNpc && Random.Shared.Next(2) == 0,
             NpcSettings = round.Npcs,
         };
         sim.BeginMultiplayerRound(round.Seed);
@@ -962,7 +964,17 @@ public sealed class GameHub(Action<string> log, Leaderboard leaderboard, Account
 
     private void ScheduleResultsIfAllDead(Round round)
     {
-        if (round.ResultsFrame is not null || round.Racers.Values.Any(r => r.DeathFrame is null)) return;
+        if (round.ResultsFrame is not null || round.Racers.Values.Any(r => !r.Client.IsNpc && r.DeathFrame is null)) return;
+        if (round.Racers.Values.Any(r => r.DeathFrame is null))
+        {
+            if (!round.NpcsFinishing)
+            {
+                round.NpcsFinishing = true;
+                foreach (var racer in round.Racers.Values.Where(r => r.Client.IsNpc && r.DeathFrame is null))
+                    racer.Sim.FinishNpcAfter(Random.Shared.Next(round.Npcs.MinExtraPipes, round.Npcs.MaxExtraPipes + 1));
+            }
+            return;
+        }
         round.ResultsFrame = round.Frame + ResultsDelayFrames;
         round.LastSnapshotMs = Environment.TickCount64;
         Publish(round);

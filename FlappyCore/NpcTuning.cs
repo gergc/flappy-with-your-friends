@@ -23,6 +23,10 @@ public sealed record NpcTuning
     public int MinScore { get; init; } = 5;
     [Display(Name = "Maximum elimination score (pipes)", GroupName = "Race difficulty"), Range(1, 1000)]
     public int MaxScore { get; init; } = 30;
+    [Display(Name = "Minimum extra pipes after the last human crashes", GroupName = "Race finish"), Range(0, 1000)]
+    public int MinExtraPipes { get; init; } = 3;
+    [Display(Name = "Maximum extra pipes after the last human crashes", GroupName = "Race finish"), Range(0, 1000)]
+    public int MaxExtraPipes { get; init; } = 5;
     [Display(Name = "Fastest reaction (simulation ticks)", GroupName = "Flight"), Range(1, GameSim.TickRate)]
     public int FastReaction { get; init; } = 1;
     [Display(Name = "Slowest reaction (simulation ticks)", GroupName = "Flight"), Range(1, GameSim.TickRate)]

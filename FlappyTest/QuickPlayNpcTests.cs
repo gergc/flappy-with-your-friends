@@ -22,20 +22,33 @@ internal static class QuickPlayNpcTests
         {
             for (int target = 5; target <= 30; target++)
             {
-                var sim = new GameSim(target, tuning) { NpcTargetScore = target, Spectate = true };
+                var sim = new GameSim(target, tuning) { NpcTargetScore = target, NpcMissHigh = target % 2 == 0, Spectate = true };
                 sim.BeginMultiplayerRound(target);
                 while (sim.State != GameSim.Phase.Dead && sim.Frame < 100_000)
                 {
                     if (sim.WantsNpcFlap()) sim.Flap();
                     sim.Step();
-                    if (sim.Score >= 30 && sim.State != GameSim.Phase.Dead)
-                        throw new InvalidOperationException($"NPC still alive at displayed score {sim.Score}");
                 }
-                if (sim.State != GameSim.Phase.Dead || sim.Score < target || sim.Score > 30 || sim.Flaps == 0)
+                if (sim.State != GameSim.Phase.Dead || sim.Score != target || sim.Flaps == 0 ||
+                    sim.Impact?.Surface is not ("upperPipe" or "lowerPipe" or "ground" or "ceiling"))
                     throw new InvalidOperationException($"NPC target {target}: score {sim.Score}, difficulty level {sim.Level}, phase {sim.State}");
             }
         }
         check(true, "all 26 NPC rolls reach their target pipe score and die by score 30 at 1, 4 and 50 pipes per difficulty level");
+
+        foreach (int extra in new[] { 0, 3, 5, 40 })
+        {
+            var sim = new GameSim(13, fast) { NpcTargetScore = 3, NpcMissHigh = extra % 2 == 0 };
+            sim.BeginMultiplayerRound(13);
+            while (sim.State != GameSim.Phase.Dead && sim.Frame < 100_000)
+            {
+                if (sim.Score == 2) sim.FinishNpcAfter(extra);
+                if (sim.WantsNpcFlap()) sim.Flap();
+                sim.Step();
+            }
+            check(sim.State == GameSim.Phase.Dead && sim.Score == Math.Min(30, 2 + extra),
+                $"NPC clears the selected {extra} extra pipes within the absolute score cap");
+        }
 
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(35));
         var token = timeout.Token;
@@ -93,7 +106,8 @@ internal static class QuickPlayNpcTests
                 "a replacement NPC waits for the next round");
             var result = await pilot.Receive("roundResult", token);
             var bots = result.GetProperty("standings").EnumerateArray().Where(p => p.GetProperty("isNpc").GetBoolean()).ToArray();
-            check(bots.Length == 2 && bots.All(b => b.GetProperty("score").GetInt32() is >= 5 and <= 30 && b.GetProperty("finished").GetBoolean())
+            int lastHumanScore = result.GetProperty("standings").EnumerateArray().Single(p => !p.GetProperty("isNpc").GetBoolean()).GetProperty("score").GetInt32();
+            check(bots.Length == 2 && bots.All(b => b.GetProperty("score").GetInt32() - lastHumanScore is >= 3 and <= 5 && b.GetProperty("finished").GetBoolean())
                 && result.GetProperty("state").GetProperty("players").EnumerateArray().Count(p => p.GetProperty("isNpc").GetBoolean()) == 2,
                 "only participating NPCs appear in final snapshots and standings with their simulated scores");
             check(board.Top(20).Count == 0 && stats.Flaps == 0 && bots.All(b => stats.GetUser(b.GetProperty("name").GetString()) is null)
