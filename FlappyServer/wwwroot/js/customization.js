@@ -1,4 +1,5 @@
 import { apiFetch } from './client-build.js';
+import { bindHelpPopover } from './help-popover.js';
 import { drawBirdSprite } from './birds.js';
 import { WorldRenderer } from './world3d.js';
 
@@ -14,11 +15,70 @@ export function createCustomization({ getAccount, isOpen, loadSkins, onEquip }) 
   let renderer, previewOwner, busy = false;
   let category = 'skins';
 
-  async function loadItems() {
+  async function loadCatalog() {
     const response = await apiFetch('/api/customization', { cache: 'no-store' });
     if (!response.ok) throw new Error();
-    return (await response.json()).items;
+    return response.json();
   }
+
+  const store = $('coin-store');
+  const usd = new Intl.NumberFormat(undefined, { style: 'currency', currency: 'USD' });
+  let storeVisit = 0;
+  async function openCoinStore(item, balance) {
+    const visit = ++storeVisit;
+    const shortfall = $('coin-store-shortfall');
+    shortfall.hidden = !item;
+    shortfall.textContent = item ? `You need ${Math.max(0, item.price - balance).toLocaleString()} more coins for ${item.name}.` : '';
+    const packs = $('coin-store-packs'), message = $('coin-store-status');
+    packs.replaceChildren();
+    message.textContent = 'Loading coin packs…';
+    store.showModal();
+    try {
+      const catalog = await loadCatalog();
+      if (!store.open || visit !== storeVisit) return;
+      for (const pack of catalog.coinPacks) {
+        const row = document.createElement('li');
+        const name = document.createElement('span'), amount = document.createElement('strong'), price = document.createElement('b');
+        name.textContent = pack.name;
+        amount.className = 'coin-amount';
+        amount.textContent = `${pack.coins.toLocaleString()} coins`;
+        price.textContent = usd.format(pack.priceUsd);
+        if (pack.salePriceUsd != null) {
+          const original = document.createElement('s');
+          original.textContent = usd.format(pack.priceUsd);
+          const sale = document.createElement('span');
+          sale.textContent = 'Sale ' + usd.format(pack.salePriceUsd);
+          price.replaceChildren(original, sale);
+        }
+        row.append(name, amount, price);
+        packs.append(row);
+      }
+      message.textContent = '';
+    } catch {
+      if (store.open && visit === storeVisit) message.textContent = 'Could not load coin packs. Close and reopen the store to retry.';
+    }
+  }
+  $('btn-coin-store').addEventListener('click', () => openCoinStore());
+
+  const guide = $('coin-guide');
+  bindHelpPopover($('coin-help'), guide, async () => {
+    const description = guide.querySelector('p'), limits = guide.querySelector('ul');
+    try {
+      const catalog = await loadCatalog();
+      const bonus = catalog.rewards.find(f => f.key === 'levelCoins').value;
+      description.textContent = `Sign in and pass pipe ${catalog.pipesBeforeCoins + 1} to start earning. Before multipliers, the first paying pipe is worth 3 coins in solo or 4 in multiplayer. Each additional pipe earns 1, plus ${catalog.milestoneCoins} every ${catalog.milestonePipes} paying pipes across runs. Multiplayer pipe rewards require at least two racers. Coins are credited at the end of the run.`
+        + (bonus ? ` Each level gained adds ${bonus.toLocaleString()} base bonus coins. The mode multiplier applies to this bonus separately from the pipe cap.` : '');
+      limits.replaceChildren(...catalog.rewards.filter(f => f.key.endsWith('Cap')).map(f => {
+        const row = document.createElement('li');
+        const rate = catalog.rewards.find(field => field.key === f.key.slice(0, -3) + 'Coins').value;
+        row.textContent = `${f.group} · ${rate.toLocaleString()}× · up to ${f.value.toLocaleString()} pipe coins`;
+        return row;
+      }));
+    } catch {
+      description.textContent = 'Could not load coin rewards. Reopen to retry.';
+      limits.replaceChildren();
+    }
+  });
 
   function drawPreview(now) {
     const account = getAccount();
@@ -81,7 +141,7 @@ export function createCustomization({ getAccount, isOpen, loadSkins, onEquip }) 
     const section = category;
     let items;
     try {
-      items = await (section === 'skins' ? loadSkins() : loadItems());
+      items = section === 'skins' ? await loadSkins() : (await loadCatalog()).items;
     } catch {
       if (isOpen() && category === section) status.textContent = 'Could not load the catalog. Reopen this section to retry.';
       return;
@@ -90,10 +150,9 @@ export function createCustomization({ getAccount, isOpen, loadSkins, onEquip }) 
     list.replaceChildren();
     const allowed = items.filter(item => section === 'skins'
       ? !item.requiresAccessory || (account?.accessories & item.requiresAccessory)
-      : (item.slot === 'theme' ? 'themes' : item.slot === 'trail' ? 'trails' : 'accessories') === section);
+      : item.category === section);
     for (const item of allowed) {
-      const slotMask = (section === 'accessories' || section === 'trails')
-        ? allowed.filter(option => option.slot === item.slot).reduce((mask, option) => mask | option.accessory, 0) : 0;
+      const slotMask = item.accessory ? allowed.reduce((mask, option) => mask | option.accessory, 0) : 0;
       list.append(makeCard(item, section, account, slotMask));
     }
     updatePreviewLabel();
@@ -148,7 +207,7 @@ export function createCustomization({ getAccount, isOpen, loadSkins, onEquip }) 
     });
     actions.append(previewButton);
 
-    const removable = equipped && (section === 'accessories' || section === 'trails');
+    const removable = equipped && !!item.accessory;
     const action = removable ? 'remove' : isSkin || owned ? 'equip' : 'buy';
     const button = document.createElement('button');
     button.type = 'button';
@@ -159,9 +218,18 @@ export function createCustomization({ getAccount, isOpen, loadSkins, onEquip }) 
       button.title = 'Remove ' + item.name;
     }
     button.setAttribute('aria-label', removable ? `Remove equipped ${item.name}` : `${button.textContent} ${item.name}`);
-    button.disabled = busy || !account || (equipped && !removable) || (isSkin && !owned) ||
-      (!isSkin && !wallet) || (action === 'buy' && wallet?.coins < item.price);
-    button.addEventListener('click', () => change(item, section, action, card));
+    button.disabled = busy || !account || (equipped && !removable) || (isSkin && !owned) || (!isSkin && !wallet);
+    const getCoins = action === 'buy' && wallet?.coins < item.price;
+    if (getCoins) {
+      button.textContent = 'Get coins';
+      button.setAttribute('aria-label', 'Open Coin Store for ' + item.name);
+      button.setAttribute('aria-haspopup', 'dialog');
+    }
+    button.addEventListener('click', () => {
+      const balance = getAccount()?.wallet?.coins;
+      if (getCoins || (action === 'buy' && balance < item.price)) openCoinStore(balance < item.price ? item : null, balance);
+      else change(item, section, action, card);
+    });
     actions.append(button);
     card.append(name, state, actions);
     return card;
@@ -183,6 +251,13 @@ export function createCustomization({ getAccount, isOpen, loadSkins, onEquip }) 
         body: JSON.stringify(isSkin ? { skin: item.id } : { item: item.id, action, expectedPrice: item.price }),
       });
       const data = await response.json().catch(() => ({}));
+      if (data.code === 'insufficient_coins' && getAccount()?.name === name && Number.isFinite(data.balance)) {
+        getAccount().wallet.coins = data.balance;
+        if (isOpen() && category === section && data.balance < item.price) {
+          openCoinStore(item, data.balance);
+          return;
+        }
+      }
       if (!response.ok) throw new Error(data.error || 'Could not save that change.');
       const account = getAccount();
       if (account?.name !== name) return;

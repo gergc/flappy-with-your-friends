@@ -22,6 +22,16 @@ if (args is ["--quick-play-npcs"])
     await QuickPlayNpcTests.Check(Check);
     return failures == 0 ? 0 : 1;
 }
+if (args is ["--lobby-coins"])
+{
+    await MultiplayerTimingTests.CheckMajorityStart(Check);
+    return failures == 0 ? 0 : 1;
+}
+if (args is ["--store"])
+{
+    await CheckStore();
+    return failures == 0 ? 0 : 1;
+}
 
 if (Environment.GetEnvironmentVariable("FLAPPY_TEST_POSTGRES_MIGRATION") is { Length: > 0 } postgres)
     PostgresMigrationTests.Run(postgres, Check);
@@ -1603,6 +1613,7 @@ static bool CoursesIdentical(long seedA, long seedB, int ticks)
 }
 
 await MultiplayerTimingTests.CheckSlowPeer(Check);
+await MultiplayerTimingTests.CheckMajorityStart(Check);
 await MultiplayerTimingTests.CheckEndurance(Check);
 await MultiplayerTimingTests.CheckRanked(Check);
 await MatchmakingTests.Check(Check);
@@ -1945,6 +1956,8 @@ await QuickPlayNpcTests.Check(Check);
     File.Delete(path);
 }
 
+await CheckStore();
+async Task CheckStore()
 {
     // HTTP surface: catalog, me-with-level, score awards XP, skin equip is
     // validated server-side against the session's account.
@@ -1987,13 +2000,16 @@ await QuickPlayNpcTests.Check(Check);
         http.PostAsJsonAsync("/api/auth/customization", new { item, action });
 
     using var noFunds = await Customize("cloud-cap", "buy");
+    using var shortage = JsonDocument.Parse(await noFunds.Content.ReadAsStringAsync());
+    Check(shortage.RootElement.GetProperty("code").GetString() == "insufficient_coins"
+        && shortage.RootElement.GetProperty("balance").GetInt64() == 0, "a declined cosmetic purchase reports the wallet shortfall");
     using var noOwnership = await Customize("cloud-cap", "equip");
     Check(noFunds.StatusCode == HttpStatusCode.BadRequest && noOwnership.StatusCode == HttpStatusCode.BadRequest,
         "the customization endpoint requires funds to buy and ownership to equip");
     Check(accounts.AwardXp("Flyer", 10, Guid.NewGuid(), earnsXp: false) is { CoinsGained: 0 }
         && accounts.AwardXp("Flyer", 11, Guid.NewGuid(), earnsXp: false) is { CoinsGained: 3 },
         "solo coins start at pipe 11");
-    accounts.AwardXp("Flyer", 1700, Guid.NewGuid(), earnsXp: false);
+    accounts.UpdateUser("Flyer", false, BirdAccessory.None, coins: 360);
     var purchases = await Task.WhenAll(Customize("cloud-cap", "buy"), Customize("cloud-cap", "buy"));
     foreach (var purchase in purchases)
     {
@@ -2090,7 +2106,15 @@ await QuickPlayNpcTests.Check(Check);
         Check(accounts.Audit.Page(null).Any(e => e.Actor == "Storekeeper" && e.Target == "Berry Beanie" &&
             e.Result == "Succeeded" && e.Fields == "Price: 450 -> 6 coins"), "store audit records the admin, item and committed price change");
 
-        var accessories = accounts.Catalog.Where(i => Customization.StoreCategory(i) == "accessories").Select(i => i.Id).ToArray();
+        var hats = accounts.Catalog.Where(i => i.Category == "hats").Select(i => i.Id).ToArray();
+        var otherAccessories = accounts.Catalog.Where(i => i.Category is "glasses" or "handhelds").Select(i => i.Id).ToArray();
+        var legacyOrder = Customization.OrderStoreItems(Customization.Items, new Dictionary<string, string[]>
+        {
+            ["accessories"] = ["berry-beanie", "lantern", "cloud-cap", "dawnblade"]
+        });
+        Check(legacyOrder.Where(i => i.Category == "hats").Take(2).Select(i => i.Id).SequenceEqual(["berry-beanie", "cloud-cap"])
+            && legacyOrder.Where(i => i.Category == "handhelds").Take(2).Select(i => i.Id).SequenceEqual(["lantern", "dawnblade"]),
+            "existing accessory orders carry over to each new category");
         var themes = accounts.Catalog.Where(i => i.Slot == "theme").Select(i => i.Id).ToArray();
         var trails = accounts.Catalog.Where(i => i.Slot == "trail").Select(i => i.Id).ToArray();
         var reorderedThemes = themes.Reverse().ToArray();
@@ -2100,6 +2124,40 @@ await QuickPlayNpcTests.Check(Check);
             orders = new { themes = new { expected = themes, itemIds = reorderedThemes } }
         };
         const string store = "/api/admin/store";
+        var packEdit = new { packs = new Dictionary<string, object> {
+            ["coin-pocketCoins"] = new { expected = 500, value = 750 },
+            ["coin-pocketUsd"] = new { expected = .99m, value = 1.49m },
+            ["coin-pocketSaleUsd"] = new { expected = 0m, value = 1.19m }
+        } };
+        Check((await http.PatchAsJsonAsync(store, packEdit)).StatusCode == HttpStatusCode.Forbidden,
+            "pack prices and amounts require an admin");
+        foreach (var (key, value) in new[] { ("coin-pocketCoins", 1.5m), ("coin-pocketCoins", 0m), ("coin-pocketUsd", .001m), ("coin-pocketUsd", 0m) })
+        {
+            var invalid = new Dictionary<string, object>(packEdit.packs) { [key] = new { expected = key.EndsWith("Usd") ? .99m : 500m, value } };
+            Check((await operatorHttp.PatchAsJsonAsync(store, new { packs = invalid })).StatusCode == HttpStatusCode.BadRequest,
+                "invalid coin pack values reject the whole edit");
+        }
+        (await operatorHttp.PatchAsJsonAsync(store, packEdit)).EnsureSuccessStatusCode();
+        using var packCatalog = JsonDocument.Parse(await http.GetStringAsync("/api/customization"));
+        var pocket = packCatalog.RootElement.GetProperty("coinPacks").EnumerateArray().Single(p => p.GetProperty("id").GetString() == "coin-pocket");
+        Check(pocket.GetProperty("coins").GetInt32() == 750 && pocket.GetProperty("priceUsd").GetDecimal() == 1.49m
+            && pocket.GetProperty("salePriceUsd").GetDecimal() == 1.19m
+            && (await operatorHttp.PatchAsJsonAsync(store, packEdit)).StatusCode == HttpStatusCode.Conflict
+            && accounts.Audit.Page(null).Any(e => e.Actor == "Storekeeper" && e.Result == "Succeeded"
+                && e.Fields.Contains("Coin Pocket Price (USD)") && e.Fields.Contains("Coins per pack") && e.Fields.Contains("Sale price")),
+            "pack edits reach the public preview, reject stale saves and record both changes in the audit log");
+        Task<HttpResponseMessage> EditPrice(string key, decimal expected, decimal value) => operatorHttp.PatchAsJsonAsync(store,
+            new { packs = new Dictionary<string, object> { [key] = new { expected, value } } });
+        Check((await EditPrice("coin-pocketSaleUsd", 1.19m, 1.49m)).StatusCode == HttpStatusCode.BadRequest
+            && (await EditPrice("coin-pocketUsd", 1.49m, .99m)).StatusCode == HttpStatusCode.BadRequest,
+            "changes to either price must keep the sale below the regular price");
+        (await EditPrice("coin-pocketSaleUsd", 1.19m, 0m)).EnsureSuccessStatusCode();
+        using var clearedCatalog = JsonDocument.Parse(await http.GetStringAsync("/api/customization"));
+        var cleared = clearedCatalog.RootElement.GetProperty("coinPacks").EnumerateArray().Single(p => p.GetProperty("id").GetString() == "coin-pocket");
+        Check(cleared.GetProperty("priceUsd").GetDecimal() == 1.49m && cleared.GetProperty("salePriceUsd").ValueKind == JsonValueKind.Null,
+            "clearing a sale restores the regular-only display");
+        Check((await Customize("coin-pocket", "buy")).StatusCode == HttpStatusCode.BadRequest && accounts.GetWallet("Flyer")!.Coins == 4,
+            "a preview pack cannot be purchased or credited through the cosmetic shop");
         Check((await http.PatchAsJsonAsync(store, orderEdit)).StatusCode == HttpStatusCode.Forbidden,
             "only admins can change Store order");
         var duplicate = reorderedThemes.ToArray();
@@ -2112,7 +2170,7 @@ await QuickPlayNpcTests.Check(Check);
         (await operatorHttp.PatchAsJsonAsync(store, orderEdit)).EnsureSuccessStatusCode();
         using var orderedShop = JsonDocument.Parse(await http.GetStringAsync("/api/customization"));
         Check(orderedShop.RootElement.GetProperty("items").EnumerateArray().Select(i => i.GetProperty("id").GetString())
-            .SequenceEqual(accessories.Concat(trails).Concat(reorderedThemes)), "the public catalog follows the saved theme order, including Classic");
+            .SequenceEqual(hats.Concat(otherAccessories).Concat(trails).Concat(reorderedThemes)), "the public catalog follows the saved theme order, including Classic");
         Check((await operatorHttp.PatchAsJsonAsync(store, orderEdit with
         {
             prices = new Dictionary<string, object> { ["berry-beanie"] = new { expectedPrice = 12, price = 13 } }
@@ -2120,12 +2178,52 @@ await QuickPlayNpcTests.Check(Check);
             "a stale order rejects the price edit in the same save");
         (await operatorHttp.PatchAsJsonAsync(store, new
         {
-            orders = new { accessories = new { expected = accessories, itemIds = accessories.Reverse().ToArray() } }
+            orders = new { hats = new { expected = hats, itemIds = hats.Reverse().ToArray() } }
         })).EnsureSuccessStatusCode();
-        Check(accounts.Catalog.Select(i => i.Id).SequenceEqual(accessories.Reverse().Concat(trails).Concat(reorderedThemes))
+        Check(accounts.Catalog.Select(i => i.Id).SequenceEqual(hats.Reverse().Concat(otherAccessories).Concat(trails).Concat(reorderedThemes))
             && accounts.Audit.Page(null).Any(e => e.Action == "PATCH /api/admin/store" && e.Result == "Succeeded" &&
                 e.Fields.Contains("Themes order") && e.Fields.Contains("Berry Beanie: 6 -> 12 coins")),
             "an order-only save preserves the other category, and the audit records combined edits");
+        var walletEdit = new { name = "Flyer", accessories = 4, coins = 3000, expectedCoins = 4 };
+        Check((await http.PutAsJsonAsync("/api/admin/users", walletEdit)).StatusCode == HttpStatusCode.Forbidden,
+            "coin balance edits require an admin");
+        (await operatorHttp.PutAsJsonAsync("/api/admin/users", walletEdit)).EnsureSuccessStatusCode();
+        Check((await operatorHttp.PutAsJsonAsync("/api/admin/users", walletEdit)).StatusCode == HttpStatusCode.Conflict
+            && accounts.GetWallet("Flyer")!.Coins == 3000, "a stale admin cannot overwrite wallet activity");
+        foreach (var (id, price) in new[] { ("star-shades", 450), ("shark-fin", 400), ("antenna-headband", 500),
+            ("pinwheel", 500), ("paper-planes", 700) })
+        {
+            (await http.PostAsJsonAsync("/api/auth/customization", new { item = id, action = "buy", expectedPrice = price })).EnsureSuccessStatusCode();
+            (await Customize(id, "equip")).EnsureSuccessStatusCode();
+        }
+        Check(accounts.GetWallet("Flyer")!.Equipped == (BirdAccessory.StarShades | BirdAccessory.AntennaHeadband |
+            BirdAccessory.Pinwheel | BirdAccessory.PaperPlanes), "new cosmetics equip together and replacing a hat affects only the head slot");
+        var ruleEdit = new { rewards = new { hardCap = new { expected = 25, value = 7 }, levelCoins = new { expected = 25, value = 13 },
+            hardXp = new { expected = 1.5m, value = 1.75m }, hardCoins = new { expected = 1.5m, value = .8m } } };
+        var previous = accounts.RewardsFor("hard");
+        (await operatorHttp.PatchAsJsonAsync(store, ruleEdit)).EnsureSuccessStatusCode();
+        var rules = accounts.RewardsFor("hard");
+        Check(previous == new RunRewards(25, 1.5m, 25, 1.5m) && rules == new RunRewards(7, 1.75m, 13, .8m)
+            && accounts.RewardsFor("quick") is { XpMultiplier: 1.2m, CoinMultiplier: 1.2m }
+            && accounts.RewardsFor("ranked") is { XpMultiplier: 2m, CoinMultiplier: 2m }
+            && accounts.RewardsFor("private") is { XpMultiplier: .5m, CoinMultiplier: .5m }
+            && accounts.RewardsFor("easy") is { XpMultiplier: 1m, CoinMultiplier: 1m },
+            "reward changes apply to new runs and preserve other mode multipliers");
+        Check((await operatorHttp.PatchAsJsonAsync(store, ruleEdit)).StatusCode == HttpStatusCode.Conflict
+            && accounts.Audit.Page(null).Any(e => e.Result == "Succeeded" && e.Fields.Contains("Maximum pipe coins")
+                && e.Fields.Contains("XP multiplier")), "Store reward changes are audited and reject stale edits");
+        accounts.UpdateUser("Flyer", false, BirdAccessory.None, xp: Accounts.XpForLevel(10) - 1, coins: 0);
+        var receipt = Guid.NewGuid();
+        var live = accounts.CoinProgress("Flyer", 1, 250, false, rules)!;
+        Check(accounts.CoinProgress("Flyer", 1, 11, false, rules)!.Earned == 2
+            && accounts.CoinProgress("Flyer", 1, 11, true, accounts.RewardsFor("ranked"))!.Earned == 8,
+            "live coins use the mode rate and round down before hitting the cap");
+        var award = accounts.AwardXp("Flyer", 250, receipt, rules: rules)!;
+        var progress = award.Progress();
+        Check(live.Earned == 7 && progress.XpGained == (long)(Accounts.XpForRun(250) * 1.75m)
+            && progress.UnlockedSkins.Contains("Pigeon") && progress.LevelBonus == (long)((progress.Level - 9) * 13 * .8m)
+            && progress.CoinsGained == live.Earned + progress.LevelBonus && accounts.AwardXp("Flyer", 250, receipt, rules: rules) == null,
+            "multi-level rewards include actual skin unlocks, respect the mode cap, and credit once");
     }
 
     await app.StopAsync();
@@ -2532,7 +2630,7 @@ await QuickPlayNpcTests.Check(Check);
             && result.GetProperty("board").GetProperty("best").GetInt32() == score,
             "solo result reports progression and board data for the authenticated account");
         var eligiblePipes = Math.Max(0, score - 10);
-        var expectedCoins = eligiblePipes == 0 ? 0 : 2 + Math.Min(eligiblePipes, 20) + eligiblePipes / 25 * 5;
+        var expectedCoins = 25 + (eligiblePipes == 0 ? 0 : Math.Min(25, 2 + eligiblePipes + eligiblePipes / 25 * 5));
         Check(progress.GetProperty("coinsGained").GetInt64() == expectedCoins
             && accounts.GetWallet("SoloPilot")?.Coins == expectedCoins, "only the confirmed solo score awards coins");
     }

@@ -657,6 +657,60 @@ test('impact rays spread from the contact point into open space and fade', () =>
   assert.ok(burst({ ...pipe, x: 212, y: 285 }, 0).rays.every(ray => ray.end.y > ray.start.y && ray.start.y > 280));
 });
 
+test('Aurora stays fixed at the tail and More Birds emits miniature copies of the equipped bird', () => {
+  const scene = new WorldRenderer({ getContext: () => null });
+  const draw = (flags, time, angle) => {
+    scene.objects.length = 0;
+    scene.addBird('goose', true, -.5, flags, 100, 150, 28, 2, angle, time);
+    return [...scene.objects];
+  };
+  const [ribbon] = draw(1 << 16, 0, 0);
+  const [later] = draw(1 << 16, .4, 0);
+  assert.deepEqual([ribbon.x, ribbon.y], [76, 158]);
+  assert.deepEqual([later.x, later.y], [ribbon.x, ribbon.y]);
+  assert.equal(draw(1 << 16, .4, Math.PI / 2)[0].y, 126);
+  let tipMoved = false;
+  for (let i = 0; i < ribbon.mesh.length; i += 6) {
+    if (ribbon.mesh[i] >= -6) assert.equal(later.mesh[i+1], ribbon.mesh[i+1]);
+    if (ribbon.mesh[i] < -50 && Math.abs(later.mesh[i+1] - ribbon.mesh[i+1]) > 1) tipMoved = true;
+  }
+  assert.ok(tipMoved);
+  const flags = (1 << 24) | (1 << 19);
+  const flock = draw(flags, .2, 0);
+  assert.equal(flock.length, 4);
+  const parent = flock.at(-1);
+  for (const clone of flock.slice(0, -1)) {
+    assert.equal(clone.mesh, parent.mesh);
+    assert.ok(clone.sx > 0 && clone.sx < parent.sx && clone.x < parent.x);
+  }
+});
+
+test('the pinwheel spins on its wing mount, antenna tips flex and paper planes bank away', () => {
+  const scene = new WorldRenderer({ getContext: () => null });
+  const flags = (1 << 19) | (1 << 21) | (1 << 22);
+  for (const skin of ['default', 'goose', 'liopleurodon']) {
+    scene.objects.length = 0;
+    scene.addBird(skin, false, 0, flags, 150, 100, 20, 1, 0, 0);
+    scene.addBird(skin, false, 0, flags, 150, 100, 20, 1, 0, .2);
+    scene.addBird(skin, false, -1, flags, 150, 100, 20, 1, 0, .2);
+    const [body, rotor, , spinning, , flapping] = scene.objects;
+    assert.ok(body.mesh.every(Number.isFinite));
+    assert.equal(rotor.mesh, spinning.mesh);
+    assert.notEqual(rotor.angle, spinning.angle);
+    assert.notEqual(spinning.x, flapping.x);
+    const stalks = birdModel(skin, false, 0, 1 << 21);
+    const bent = birdModel(skin, false, -1, 1 << 21);
+    let top = 1;
+    for (let i = 7; i < stalks.length; i += 6) if (stalks[i] < stalks[top]) top = i;
+    assert.notEqual(stalks[top], bent[top]);
+  }
+  scene.objects.length = 0;
+  scene.addTrail(1 << 23, 150, 100, 20, 1, 0);
+  const planes = scene.objects;
+  assert.ok(planes.length > 1 && planes.every(p => p.x < 150));
+  assert.ok(planes.at(-1).y > planes[0].y && planes.at(-1).angle < planes[0].angle);
+});
+
 test('bacon and coffee add distinct wing-mounted meshes and can be equipped together', () => {
   for (const skin of ['default', 'liopleurodon']) {
     const base = birdModel(skin);

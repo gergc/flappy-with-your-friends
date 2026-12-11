@@ -1,5 +1,5 @@
 import { BIRD_R, GROUND, H, PHASE, PIPE_W, TICK, W, clampBirdAngle } from './sim.js';
-import { birdModel, wingBeat } from './birds.js';
+import { birdModel, pinwheelHub, pinwheelRotor, wingBeat } from './birds.js';
 import { DEPTH_Y, bakeMeshSprite, makeMesh } from './mesh.js';
 
 import { snowPine, kelp, drawThemeHorizon, drawRoadside, drawThemeAtmosphere, drawCityPipe } from './theme-scenery.js';
@@ -9,11 +9,16 @@ const trails = [
   [256, 'spark', ['#fff2aa', '#ffba48']],
   [16384, 'ember', ['#ff713a', '#ffd050']],
   [32768, 'bubble', ['#74e4ef', '#a3bcff']],
-  [65536, 'aurora', ['#47f1be', '#8994ff', '#f698e4']],
   [131072, 'petal', ['#ff97b1', '#ffcfdf']],
   [262144, 'pulse', ['#5af9ff', '#ff69db']],
+  [1 << 23, 'planes', ['#fff6dc', '#e4f5ff']],
 ].map(([flag, shape, colors]) => ({ flag, shape, meshes: colors.map(color => makeMesh(m => {
-  if (shape === 'pulse') {
+  if (shape === 'planes') {
+    const nose = [-7, 0, 0], fold = [3, 1.4, 0];
+    m.triangle(nose, fold, [5, -2.5, 3.5], color);
+    m.triangle(nose, [5, -3, -3.5], fold, '#adc9dc');
+    m.triangle(nose, [3, 2.8, 0], fold, '#718fa6');
+  } else if (shape === 'pulse') {
     m.box(-2,-2,0,4,4,2,color);
   } else if (shape === 'spark') {
     m.oval(0,0,0,4,1,1,color);
@@ -22,11 +27,32 @@ const trails = [
     m.oval(0,0,0,3,3,2,color);
     m.oval(-1,-1,2,1,.7,.5,'#f6ffff');
   } else {
-    const length = shape === 'aurora' ? 8 : 4;
-    m.oval(0,0,0,length,2,1.5,color);
+    m.oval(0,0,0,4,2,1.5,color);
   }
 })) }));
 const trailMeshes = new Set(trails.flatMap(trail => trail.meshes));
+const AURORA = 1 << 16, MORE_BIRDS = 1 << 24;
+// Reuse one strip per animation phase in both WebGL and the sprite fallback.
+const auroraFrames = Array.from({ length: 48 }, (_, frame) => makeMesh(m => {
+  const phase = frame * Math.PI * 2 / 48;
+  const colors = ['#64f2c9', '#849fff', '#f2a4ee'];
+  const edge = (step, band) => {
+    const t = step / 24;
+    const gain = Math.max(0, (t - .12) / .88);
+    const wave = 8 * gain * Math.sin(t * 8 - phase);
+    const width = (1 - t) * (3 + Math.sin(t * Math.PI) * 4);
+    return [-68 * t, wave + (band / 3 - .5) * width, 0];
+  };
+  for (let step = 0; step < 24; step++) {
+    for (let band = 0; band < colors.length; band++) {
+      const a = edge(step, band), b = edge(step, band + 1);
+      const c = edge(step + 1, band + 1), d = edge(step + 1, band);
+      m.triangle(a, b, c, colors[band]);
+      m.triangle(a, c, d, colors[band]);
+    }
+  }
+}));
+for (const mesh of auroraFrames) trailMeshes.add(mesh);
 const snowman = makeMesh(m => {
   m.oval(0,-7,0,10,8,9,'#e9f9ff');
   m.oval(0,-18,0,7,7,6,'#fbffff');
@@ -462,21 +488,64 @@ export class WorldRenderer {
     this.add(band, x, bottom + 18, 0, scale, 4);
   }
 
+  addBird(skin, admin, wing, flags, x, y, z, scale, angle, time) {
+    if (flags & (AURORA | MORE_BIRDS)) {
+      // Rotate the attachment with the body, independent of the flapping wings.
+      const tailX = x + scale * (-12 * Math.cos(angle) - 4 * Math.sin(angle));
+      const tailY = y + scale * (-12 * Math.sin(angle) + 4 * Math.cos(angle));
+      if (flags & AURORA) {
+        const frame = Math.floor(time * 32) % auroraFrames.length;
+        this.add(auroraFrames[frame], tailX, tailY, z - scale, scale, scale, scale, angle);
+      } else {
+        for (let i = 0; i < 3; i++) {
+          const age = (time * .72 + i / 3) % 1;
+          const size = scale * .42 * Math.min(1, age * 9) * (1 - age ** 2);
+          if (!size) continue;
+          const pitch = .28 - age * .45;
+          this.addBirdModel(skin, admin, wing, flags, tailX - 78 * age * scale,
+            tailY + (24 * age * age + 4 * Math.sin(age * Math.PI * 2)) * scale, z - 2 * scale,
+            size, pitch, time);
+        }
+      }
+    } else {
+      this.addTrail(flags, x, y, z, scale, time);
+    }
+    this.addBirdModel(skin, admin, wing, flags, x, y, z, scale, angle, time);
+  }
+
+  addBirdModel(skin, admin, wing, flags, x, y, z, scale, angle, time) {
+    const mesh = birdModel(skin, admin, wing, flags);
+    this.add(mesh, x, y, z, scale, scale, scale, angle);
+    const hub = pinwheelHub(mesh);
+    if (!hub) return;
+    const [hx, hy, hz] = hub;
+    this.add(pinwheelRotor, x + scale * (hx * Math.cos(angle) - hy * Math.sin(angle)),
+      y + scale * (hx * Math.sin(angle) + hy * Math.cos(angle)), z + hz * scale,
+      scale, scale, scale, angle + time * 7);
+  }
+
   addTrail(flags, x, y, z, scale, time) {
     const trail = trails.find(effect => flags & effect.flag);
     if (!trail) return;
-    const count = trail.shape === 'aurora' ? 15 : 9;
+    const count = trail.shape === 'planes' ? 5 : 9;
     for (let i = 0; i < count; i++) {
       const age = (time * .9 + i / count) % 1;
       const phase = age * 7 + time * 2;
+      if (trail.shape === 'planes') {
+        const bank = Math.sin(age * Math.PI * 2 + i);
+        const size = scale * (1 - age * .55);
+        this.add(trail.meshes[i % trail.meshes.length], x - (20 + age * 68) * scale,
+          y + (28 * age * age + bank * age * 7) * scale, z - 2, size, size, size,
+          -.65 * age + bank * .14, 1 - age * .8);
+        continue;
+      }
       let dy = Math.sin(phase + i) * age * 9;
       if (trail.shape === 'bubble' || trail.shape === 'ember') dy -= age * age * 15;
       if (trail.shape === 'petal') dy += age * age * 14;
-      if (trail.shape === 'aurora') dy = Math.sin(phase) * 7;
       if (trail.shape === 'pulse') dy = (i % 2 ? 1 : -1) * Math.sin(phase) * 7;
       const size = scale * (1 - .85 * age);
       this.add(trail.meshes[i % trail.meshes.length], x - (16 + age * 54) * scale,
-        y + dy * scale, z - 2, size, size, size, trail.shape === 'aurora' ? 0 : phase, 1 - age * .75);
+        y + dy * scale, z - 2, size, size, size, phase, 1 - age * .75);
     }
   }
 
@@ -492,10 +561,9 @@ export class WorldRenderer {
     }
     this.addPipe(width * .8, 200, 372, 1.25);
     const scale = Math.min(5, width / 160);
-    this.addTrail(accessories, width / 2, 288, 28, scale, seconds);
     drawThemeAtmosphere(this, width, now / 1000);
     const wing = wingBeat((now % 420) * TICK / 1000, 0);
-    this.add(birdModel(skin, admin, wing, accessories), width / 2, 288, 28, scale, scale, scale, -0.10);
+    this.addBird(skin, admin, wing, accessories, width / 2, 288, 28, scale, -.10, seconds);
     this.paint(width);
   }
 
@@ -526,15 +594,13 @@ export class WorldRenderer {
       const x = worldX == null ? width - (W - sim.birdX) : worldX - cameraX;
       const y = sim.renderY ?? sim.birdY;
       const visibleY = sim.multiplayer && sim.state === PHASE.Playing ? Math.max(-BIRD_R, Math.min(FLOOR - BIRD_R, y)) : y;
-      this.addTrail(accessories, x, visibleY - 28 * DEPTH_Y, 28, 1, time);
-      this.add(birdModel(skin, admin, wing, accessories), x, visibleY - 28 * DEPTH_Y, 28, 1, 1, 1, clampBirdAngle(sim.renderAngle ?? sim.birdAngle));
+      this.addBird(skin, admin, wing, accessories, x, visibleY - 28 * DEPTH_Y, 28, 1, clampBirdAngle(sim.renderAngle ?? sim.birdAngle), time);
     }
     for (const ghost of ghosts) {
       // Rivals are solid birds, not translucent ghosts — and they sit well
       // behind the local bird (player z=28) so overlaps read as depth,
       // never as "am I in front of myself?" confusion.
-      this.addTrail(ghost.Accessories, ghost.ScreenX, ghost.Y - 12 * DEPTH_Y, 12, 1, time);
-      this.add(birdModel(ghost.Skin, ghost.Admin, ghost.Wing, ghost.Accessories), ghost.ScreenX, ghost.Y - 12 * DEPTH_Y, 12, 1, 1, 1, ghost.Angle);
+      this.addBird(ghost.Skin, ghost.Admin, ghost.Wing, ghost.Accessories, ghost.ScreenX, ghost.Y - 12 * DEPTH_Y, 12, 1, ghost.Angle, time);
     }
     this.paint(width);
   }

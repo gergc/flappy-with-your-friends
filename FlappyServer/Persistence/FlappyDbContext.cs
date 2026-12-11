@@ -59,6 +59,12 @@ public partial class FlappyDbContext : DbContext
             entity.HasKey(e => e.ItemId);
         });
 
+        modelBuilder.Entity<RewardSetting>(entity =>
+        {
+            entity.ToTable("flappy_reward_settings");
+            entity.HasKey(e => e.Key);
+        });
+
         modelBuilder.Entity<StoreOrder>(entity =>
         {
             entity.ToTable("flappy_store_order");

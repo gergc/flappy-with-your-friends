@@ -598,6 +598,19 @@ namespace FlappyServer.Persistence.Migrations
                     b.ToTable("flappy_guest_devices", (string)null);
                 });
 
+            modelBuilder.Entity("FlappyServer.Persistence.Entities.RewardSetting", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasColumnType("text");
+
+                    b.Property<decimal>("Value")
+                        .HasColumnType("numeric");
+
+                    b.HasKey("Key");
+
+                    b.ToTable("flappy_reward_settings", (string)null);
+                });
+
             modelBuilder.Entity("FlappyServer.Persistence.Entities.StoreOrder", b =>
                 {
                     b.Property<string>("Category")

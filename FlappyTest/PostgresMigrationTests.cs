@@ -82,7 +82,8 @@ internal static class PostgresMigrationTests
             var signup = accounts.Signup("TestFlyer", "test-secret-test-passphrase");
             check(signup.Error is null, "PostgreSQL saves new accounts");
             token = signup.Token;
-            check(accounts.AwardXp("TestFlyer", 2700, coinAwardId, earnsXp: false) is { CoinsGained: 557 }
+            accounts.UpdateUser("TestFlyer", false, BirdAccessory.None, coins: 532);
+            check(accounts.AwardXp("TestFlyer", 2700, coinAwardId, earnsXp: false) is { CoinsGained: 25 }
                 && accounts.ChangeCustomization("TestFlyer", "golden-hour", "buy").Wallet is { Coins: 7 }
                 && accounts.ChangeCustomization("TestFlyer", "golden-hour", "equip").Wallet is { Theme: "golden-hour" },
                 "PostgreSQL saves coin earnings, purchases, and equipped themes");

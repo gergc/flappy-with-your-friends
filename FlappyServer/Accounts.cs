@@ -73,9 +73,12 @@ public class Accounts
 
     /// <summary>Result of crediting one run's XP to an account.</summary>
     public sealed record XpAward(int Score, long XpGained, int LevelBefore, int LevelAfter, long Xp, long XpIntoLevel,
-        long XpForNextLevel, long CoinsGained = 0)
+        long XpForNextLevel, long CoinsGained = 0, long LevelBonus = 0)
     {
         public bool LevelUp => LevelAfter > LevelBefore;
+        public Protocol.RunProgress Progress() => new(XpGained, LevelBefore, LevelAfter, XpIntoLevel, XpForNextLevel,
+            CoinsGained, LevelBonus, LevelUp ? Skins.All.Where(s => !s.Special && s.UnlockLevel > LevelBefore &&
+                s.UnlockLevel <= LevelAfter).Select(s => s.Name).ToArray() : []);
     }
 
     // ---- XP / level math ----
@@ -122,6 +125,10 @@ public class Accounts
     internal Accounts(SnapshotStore store)
     {
         _store = store;
+        _rewardValues = StoreRewards.Fields.Concat(CoinPacks.Fields).ToDictionary(f => f.Key, f => f.DefaultValue);
+        if (Database is { } dbStore)
+            foreach (var row in dbStore.Read(db => db.Set<RewardSetting>().ToList()))
+                _rewardValues[row.Key] = row.Value;
         var overrides = Database?.Read(db => db.Set<StorePrice>().ToDictionary(row => row.ItemId, row => row.Price));
         var orders = Database?.Read(db => db.Set<StoreOrder>().ToDictionary(row => row.Category, row => row.ItemIds)) ?? [];
         var pricedItems = Customization.Items.Select(item => item.IsStoreItem && overrides?.TryGetValue(item.Id, out var price) == true
@@ -404,7 +411,7 @@ public class Accounts
     private static Profile MakeAdminProfile(Account account) => MakeProfile(account) with { Wallet = MakeWallet(account) };
 
     public Profile? UpdateUser(string? name, bool grantAdmin, BirdAccessory accessories, long? xp = null,
-        Customization.AdminEdit? appearance = null, bool revokeAdmin = false)
+        Customization.AdminEdit? appearance = null, bool revokeAdmin = false, long? coins = null)
     {
         lock (_lock)
         {
@@ -416,6 +423,7 @@ public class Accounts
             var oldXp = account.Xp;
             var oldSkin = account.Skin;
             var oldWallet = MakeWallet(account);
+            if (coins.HasValue) account.Coins = coins.Value;
             account.Accessories = accessories;
             account.Admin = !revokeAdmin && (account.Admin || grantAdmin);
             if (xp is { } total)
@@ -465,6 +473,7 @@ public class Accounts
                 account.Accessories = oldAccessories;
                 account.Admin = oldAdmin;
                 account.Xp = oldXp;
+                account.Coins = oldWallet.Coins;
                 account.Skin = oldSkin;
                 account.EquippedCosmetics = oldWallet.Equipped;
                 account.Theme = oldWallet.Theme;
@@ -576,7 +585,8 @@ public class Accounts
     /// Credit a completed run to the account (server-authoritative: only ever
     /// called with the session-resolved name). Returns null for guests.
     /// </summary>
-    public XpAward? AwardXp(string? name, int score, Guid? coinAwardId = null, bool multiplayer = false, bool earnsXp = true)
+    public XpAward? AwardXp(string? name, int score, Guid? coinAwardId = null, bool multiplayer = false, bool earnsXp = true,
+        RunRewards? rules = null, bool earnsPipeCoins = true)
     {
         name = CleanName(name);
         if (name.Length == 0 || score < 0) return null;
@@ -595,16 +605,16 @@ public class Accounts
             var previousCoins = acc.Coins;
             var previousPipes = acc.CoinPipes;
             var before = LevelForXp(previousXp);
-            var gained = earnsXp ? XpForRun(score) : 0;
+            rules ??= RewardsFor(multiplayer ? "private" : "easy");
+            var gained = earnsXp ? (long)decimal.Floor(XpForRun(score) * rules.XpMultiplier) : 0;
             acc.Xp = Math.Min(long.MaxValue / 2, previousXp + gained);
-            if (coinAwardId.HasValue && score > Customization.PipesBeforeCoins)
+            var after = LevelForXp(acc.Xp);
+            long levelBonus = 0;
+            if (coinAwardId.HasValue)
             {
-                var pipes = Math.Min(score, Leaderboard.MaxScore) - Customization.PipesBeforeCoins;
-                acc.CoinPipes = Math.Min(long.MaxValue / 2, previousPipes + pipes);
-                var milestones = acc.CoinPipes / Customization.PipesPerMilestone
-                    - previousPipes / Customization.PipesPerMilestone;
-                var runCoins = (multiplayer ? 3 : 2) + Math.Min(pipes, 20);
-                acc.Coins = Math.Min(MaxEditableXp, previousCoins + runCoins + milestones * Customization.MilestoneCoins);
+                if (earnsPipeCoins) (acc.Coins, acc.CoinPipes) = CoinTotals(acc, score, multiplayer, rules);
+                levelBonus = Math.Min(MaxEditableXp - acc.Coins, rules.ScaleCoins((long)(after - before) * rules.CoinsPerLevel));
+                acc.Coins += levelBonus;
             }
             if (coinAwardId is Guid receiptId && _store is not RelationalStore) acc.CoinAwardIds.Add(receiptId);
             if (!Save(acc, coinAwardId: coinAwardId))
@@ -615,9 +625,30 @@ public class Accounts
                 if (coinAwardId is Guid failedId) acc.CoinAwardIds.Remove(failedId);
                 return null;
             }
-            var after = LevelForXp(acc.Xp);
             return new XpAward(score, gained, before, after, acc.Xp, acc.Xp - XpForLevel(after),
-                after >= MaxLevel ? 0 : XpToNext(after), acc.Coins - previousCoins);
+                after >= MaxLevel ? 0 : XpToNext(after), acc.Coins - previousCoins, levelBonus);
+        }
+    }
+
+    private static (long Coins, long Pipes) CoinTotals(Account acc, int score, bool multiplayer, RunRewards rules)
+    {
+        if (score <= Customization.PipesBeforeCoins) return (acc.Coins, acc.CoinPipes);
+        int pipes = Math.Min(score, Leaderboard.MaxScore) - Customization.PipesBeforeCoins;
+        long totalPipes = Math.Min(long.MaxValue / 2, acc.CoinPipes + pipes);
+        long milestones = totalPipes / Customization.PipesPerMilestone - acc.CoinPipes / Customization.PipesPerMilestone;
+        long baseCoins = (multiplayer ? 3 : 2) + pipes + milestones * Customization.MilestoneCoins;
+        long award = Math.Min(rules.MaxCoins, rules.ScaleCoins(baseCoins));
+        return (Math.Min(MaxEditableXp, acc.Coins + award), totalPipes);
+    }
+
+    internal Protocol.CoinProgressMsg? CoinProgress(string? name, int roundId, int score, bool multiplayer, RunRewards? rules = null)
+    {
+        lock (_lock)
+        {
+            if (name is null || !_accounts.TryGetValue(name, out var acc) || acc.Banned) return null;
+            rules ??= RewardsFor(multiplayer ? "private" : "easy");
+            var (total, _) = CoinTotals(acc, score, multiplayer, rules);
+            return new() { RoundId = roundId, Balance = total, Earned = total - acc.Coins };
         }
     }
 
@@ -628,27 +659,52 @@ public class Accounts
     }
 
     private volatile Customization.Item[] _catalog;
+    private readonly Dictionary<string, decimal> _rewardValues;
+    internal RunRewards RewardsFor(string mode)
+    {
+        lock (_lock) return new((int)_rewardValues[mode + "Cap"], _rewardValues[mode + "Xp"], (int)_rewardValues["levelCoins"],
+            _rewardValues[mode + "Coins"]);
+    }
+
+    internal object StoreCatalog()
+    {
+        object Describe(StoreRewards.Field f) => new { f.Key, f.Label, f.Group, f.Min, f.Step, f.Max, f.Optional, value = _rewardValues[f.Key] };
+        lock (_lock) return new { items = _catalog, rewards = StoreRewards.Fields.Select(Describe).ToArray(),
+            coinPacks = CoinPacks.Catalog.Select(p => new { p.Id, p.Name, coins = (int)_rewardValues[p.AmountKey],
+                priceUsd = _rewardValues[p.PriceKey], salePriceUsd = _rewardValues[p.SaleKey] > 0 ? _rewardValues[p.SaleKey] : (decimal?)null }).ToArray(),
+            packFields = CoinPacks.Fields.Select(Describe).ToArray(),
+            pipesBeforeCoins = Customization.PipesBeforeCoins, milestonePipes = Customization.PipesPerMilestone,
+            milestoneCoins = Customization.MilestoneCoins };
+    }
     internal IReadOnlyList<Customization.Item> Catalog => _catalog;
 
-    internal string? SaveStore(Dictionary<string, (int Previous, int Price)> prices,
-        Dictionary<string, (string[] Previous, string[] ItemIds)> orders, AdminAuditEntry entry)
+    internal (string? Conflict, string? ValidationError) SaveStore(Dictionary<string, (int Previous, int Price)> prices,
+        Dictionary<string, (string[] Previous, string[] ItemIds)> orders, AdminAuditEntry entry,
+        Dictionary<string, (decimal Previous, decimal Value)> rewards)
     {
         lock (_lock)
         {
             var items = _catalog.Where(i => prices.ContainsKey(i.Id)).ToArray();
-            if (items.Any(i => i.Price != prices[i.Id].Previous)) return "a price";
+            if (items.Any(i => i.Price != prices[i.Id].Previous)) return ("a price", null);
             foreach (var (category, order) in orders)
                 if (!_catalog.Where(i => Customization.StoreCategory(i) == category).Select(i => i.Id).SequenceEqual(order.Previous))
-                    return "the item order";
+                    return ("the item order", null);
 
-            var singlePrice = items.Length == 1 && orders.Count == 0;
+            if (rewards.Any(pair => _rewardValues[pair.Key] != pair.Value.Previous)) return ("a store setting", null);
+            decimal ProposedValue(string key) => rewards.TryGetValue(key, out var edit) ? edit.Value : _rewardValues[key];
+            foreach (var pack in CoinPacks.Catalog)
+                if (ProposedValue(pack.SaleKey) >= ProposedValue(pack.PriceKey))
+                    return (null, $"The sale price for {pack.Name} must be lower than its regular price.");
+            var singlePrice = items.Length == 1 && orders.Count == 0 && rewards.Count == 0;
             var target = singlePrice ? items[0].Name : "Store";
             var fields = items.Select(i => $"{(singlePrice ? "Price" : i.Name)}: {i.Price} -> {prices[i.Id].Price} coins").ToList();
             foreach (var (category, order) in orders)
             {
-                var label = category switch { "themes" => "Themes", "trails" => "Trails", _ => "Accessories" };
+                var label = category switch { "handhelds" => "Hand-held items", _ => char.ToUpperInvariant(category[0]) + category[1..] };
                 fields.Add($"{label} order: {ItemNames(order.Previous)} -> {ItemNames(order.ItemIds)}");
             }
+            foreach (var field in StoreRewards.Fields.Concat(CoinPacks.Fields))
+                if (rewards.TryGetValue(field.Key, out var change)) fields.Add($"{field.Group} {field.Label}: {change.Previous} -> {change.Value}");
             var summary = string.Join(", ", fields);
             if (Database is { } database) database.Read(db =>
             {
@@ -665,6 +721,12 @@ public class Accounts
                     if (row == null) db.Add(new StoreOrder { Category = category, ItemIds = order.ItemIds });
                     else row.ItemIds = order.ItemIds;
                 }
+                foreach (var (key, change) in rewards)
+                {
+                    var row = db.Set<RewardSetting>().Find(key);
+                    if (row == null) db.Add(new RewardSetting { Key = key, Value = change.Value });
+                    else row.Value = change.Value;
+                }
                 var log = db.Set<AdminAuditEntry>().Find(entry.Id) ?? throw new IOException("Missing store audit entry.");
                 log.Target = target;
                 log.Fields = summary;
@@ -676,9 +738,10 @@ public class Accounts
                 entry.Fields = summary;
                 Audit.Finish(entry, "Succeeded", target);
             }
+            foreach (var (key, change) in rewards) _rewardValues[key] = change.Value;
             var pricedItems = _catalog.Select(i => prices.TryGetValue(i.Id, out var edit) ? i with { Price = edit.Price } : i);
             _catalog = Customization.OrderStoreItems(pricedItems, orders.ToDictionary(pair => pair.Key, pair => pair.Value.ItemIds));
-            return null;
+            return (null, null);
         }
     }
 
@@ -701,7 +764,7 @@ public class Accounts
                     // Older clients displayed the original catalog price.
                     if (item.Price != (expectedPrice ?? Customization.Find(id)!.Price))
                         return (null, "The price changed. Review the new price and try again.");
-                    if (acc.Coins < item.Price) return (null, "You need more coins for that item.");
+                    if (acc.Coins < item.Price) return (null, InsufficientCoins);
                     acc.Coins -= item.Price;
                     acc.OwnedCosmetics = [.. acc.OwnedCosmetics, item.Id];
                     break;
@@ -730,6 +793,7 @@ public class Accounts
         }
     }
 
+    internal const string InsufficientCoins = "You need more coins for that item.";
     private static Wallet MakeWallet(Account acc) => new(acc.Coins, acc.OwnedCosmetics, acc.EquippedCosmetics, acc.Theme);
 
     /// <summary>

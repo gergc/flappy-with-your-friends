@@ -23,4 +23,10 @@ public enum BirdAccessory
     Aurora = 65536,
     Petal = 131072,
     Pulse = 262144,
+    StarShades = 1 << 19,
+    SharkFin = 1 << 20,
+    AntennaHeadband = 1 << 21,
+    Pinwheel = 1 << 22,
+    PaperPlanes = 1 << 23,
+    MoreBirds = 1 << 24,
 }

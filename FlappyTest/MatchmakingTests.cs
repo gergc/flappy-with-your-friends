@@ -223,7 +223,7 @@ internal static class MatchmakingTests
                 "ranked admission seats only human participants");
             cara.Input(Join("Cara"));
             await cara.Receive("matchmaking", timeout.Token, m => m.GetProperty("queued").GetInt32() == 1);
-            check(Names(pair).SetEquals(new[] { "Alice", "Bob" }) && mm.LobbyCount() == 1 && mm.PlayerCount() == 3,
+            check(Names(pair).SetEquals(new[] { "Alice", "Bob" }) && mm.LobbyCount() == 1 && mm.PlayerCount() == 3 && mm.QueueCount() == 1,
                 "a third player waits instead of turning a Competitive pair into a larger lobby");
             dan.Input(Join("Dan"));
             await cara.Receive("joined", timeout.Token);

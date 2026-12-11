@@ -45,6 +45,8 @@ On a Linux Docker host, run `sh tools/test-schema-cutover.sh "$PREVIOUS_IMAGE" "
 
 ## Rollback
 
+With separate migration and runtime logins, the `StoreRewards` migration requires `SELECT, INSERT, UPDATE` on `flappy_reward_settings` for the runtime login. Apply that grant after migrating and before starting the new image. Downgrading past this migration drops reward overrides.
+
 If a candidate fails before admission, stop it and restart the previous image with its retained database connection. Check both `/ready` and `/health` before reopening traffic. Verify an existing session and a game write on the test installation. The original pre-ORM PostgreSQL image exposes only `/health` and uses its original owner connection for startup DDL. If the candidate admitted players or activation is uncertain, preserve its database and reconcile new writes before switching back.
 
 For a schema downgrade, stop writers, take a fresh backup, and use the **newer** image with `--migrate-to 20261209191558_Genesis` or another supported full ID. Review the scripts in `FlappyServer/Persistence/Sql`. Downgrading to Genesis drops the new device identity and counter retry tables. Returning to the earlier image on the expanded schema preserves those tables. Genesis is the adoption floor. Recover a pre-Genesis installation by restoring the verified dump into a separate database and switching the connection after validation. Account for writes made since that dump before switching.

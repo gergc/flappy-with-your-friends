@@ -110,6 +110,7 @@ public sealed class Matchmaker : IDisposable
 
     /// <summary>Live lobbies right now — the "as many as we need" count.</summary>
     public int LobbyCount() { lock (_gate) return _lobbies.Count; }
+    public int QueueCount() { lock (_gate) return _queue.Count(t => t.Socket.State == WebSocketState.Open); }
 
     public GameHub.AdminGame[] ActiveGames()
     {

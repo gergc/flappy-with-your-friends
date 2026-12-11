@@ -13,6 +13,7 @@ public static class Customization
         BirdAccessory Accessory = BirdAccessory.None)
     {
         public bool IsStoreItem { get; } = Price > 0;
+        public string Category => StoreCategory(this);
     }
 
     public static readonly IReadOnlyList<Item> Items =
@@ -31,6 +32,12 @@ public static class Customization
         new("aurora", "Aurora Ribbon", "trail", 850, BirdAccessory.Aurora),
         new("petal", "Cherry Petals", "trail", 650, BirdAccessory.Petal),
         new("pulse", "Arcade Pulse", "trail", 750, BirdAccessory.Pulse),
+        new("star-shades", "Star Shades", "face", 450, BirdAccessory.StarShades),
+        new("shark-fin", "Shark Fin", "head", 400, BirdAccessory.SharkFin),
+        new("antenna-headband", "Antenna Headband", "head", 500, BirdAccessory.AntennaHeadband),
+        new("pinwheel", "Pinwheel", "hand", 500, BirdAccessory.Pinwheel),
+        new("paper-planes", "Paper Planes", "trail", 700, BirdAccessory.PaperPlanes),
+        new("more-birds", "More Birds", "trail", 750, BirdAccessory.MoreBirds),
         new(ClassicTheme, "Classic", "theme", 0),
         new("golden-hour", "Golden Hour", "theme", 550),
         new("winter", "Winter", "theme", 800),
@@ -60,12 +67,19 @@ public static class Customization
 
     public static Item? Find(string? id) => Items.FirstOrDefault(item => item.Id == id);
 
-    internal static string StoreCategory(Item item) => item.Slot switch { "theme" => "themes", "trail" => "trails", _ => "accessories" };
+    internal static string StoreCategory(Item item) => item.Slot switch
+    {
+        "head" => "hats", "face" => "glasses", "hand" => "handhelds", "trail" => "trails", "theme" => "themes",
+        _ => throw new ArgumentOutOfRangeException(nameof(item))
+    };
 
     internal static Item[] OrderStoreItems(IEnumerable<Item> items, IReadOnlyDictionary<string, string[]> orders) =>
-        items.OrderBy(item => item.Slot switch { "theme" => 2, "trail" => 1, _ => 0 }).ThenBy(item =>
+        items.OrderBy(item => item.Slot switch { "head" => 0, "face" => 1, "hand" => 2, "trail" => 3, _ => 4 }).ThenBy(item =>
         {
-            var index = orders.TryGetValue(StoreCategory(item), out var ids) ? Array.IndexOf(ids, item.Id) : -1;
+            // Honor the relative order from stores saved before accessories were split.
+            if (!orders.TryGetValue(item.Category, out var ids) && item.Slot is "head" or "face" or "hand")
+                orders.TryGetValue("accessories", out ids);
+            var index = ids is null ? -1 : Array.IndexOf(ids, item.Id);
             return index < 0 ? int.MaxValue : index;
         }).ToArray();
 }
